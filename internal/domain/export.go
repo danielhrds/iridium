@@ -1,0 +1,112 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+)
+
+type ExportMode string
+
+const (
+	StreamCopy ExportMode = "stream_copy"
+	Reencode   ExportMode = "reencode"
+)
+
+type Container string
+
+const (
+	MP4 Container = "mp4"
+	MKV Container = "mkv"
+)
+
+type ExportSettings struct {
+	Mode      ExportMode `json:"mode"`
+	Container Container  `json:"container"`
+	// A nil frame rate preserves source cadence, including VFR.
+	FrameRate *Rational `json:"frame_rate,omitempty"`
+	MaxBytes  *int64    `json:"max_bytes,omitempty"`
+}
+
+func (settings ExportSettings) Validate() error {
+	if settings.Mode != StreamCopy && settings.Mode != Reencode {
+		return fmt.Errorf("unknown export mode %q", settings.Mode)
+	}
+
+	if settings.Container != MP4 && settings.Container != MKV {
+		return fmt.Errorf("unsupported output container %q", settings.Container)
+	}
+
+	if settings.FrameRate != nil {
+		if err := settings.FrameRate.Validate(); err != nil {
+			return fmt.Errorf("output frame rate: %w", err)
+		}
+	}
+
+	if settings.MaxBytes != nil && *settings.MaxBytes <= 0 {
+		return errors.New("maximum output size must be a positive byte count")
+	}
+
+	if settings.Mode == StreamCopy && (settings.FrameRate != nil || settings.MaxBytes != nil) {
+		return errors.New("stream copy requires Source FPS and no maximum-size encoding request")
+	}
+
+	return nil
+}
+
+type ExportRequest struct {
+	Project      Project        `json:"project"`
+	VideoStream  int            `json:"video_stream"`
+	AudioStreams []int          `json:"audio_streams"`
+	Settings     ExportSettings `json:"settings"`
+}
+
+func (request ExportRequest) Validate() error {
+	if err := request.Project.Validate(); err != nil {
+		return err
+	}
+
+	if len(request.Project.Clips) == 0 {
+		return errors.New("export requires at least one kept clip")
+	}
+
+	if err := request.Settings.Validate(); err != nil {
+		return err
+	}
+
+	sourceID := request.Project.Clips[0].AssetID
+	for _, clip := range request.Project.Clips[1:] {
+		if clip.AssetID != sourceID {
+			return errors.New("initial export supports clips from one source asset")
+		}
+	}
+
+	var streams []Stream
+	for _, asset := range request.Project.Assets {
+		if asset.ID == sourceID {
+			streams = asset.Streams
+			break
+		}
+	}
+
+	byIndex := make(map[int]Stream, len(streams))
+	for _, stream := range streams {
+		byIndex[stream.Index] = stream
+	}
+
+	video, exists := byIndex[request.VideoStream]
+	if !exists || video.Kind != VideoStream || video.AttachedPicture {
+		return errors.New("selected video stream is missing or is not playable video")
+	}
+
+	seen := make(map[int]bool, len(request.AudioStreams))
+	for _, index := range request.AudioStreams {
+		stream, exists := byIndex[index]
+		if !exists || stream.Kind != AudioStream || seen[index] {
+			return fmt.Errorf("audio stream %d is missing, duplicated or not audio", index)
+		}
+
+		seen[index] = true
+	}
+
+	return nil
+}

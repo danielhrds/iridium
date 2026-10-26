@@ -1,0 +1,92 @@
+package domain
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func exampleExport() ExportRequest {
+	return ExportRequest{
+		Project: exampleProject(), VideoStream: 0, AudioStreams: []int{5, 2},
+		Settings: ExportSettings{Mode: StreamCopy, Container: MP4},
+	}
+}
+
+func TestExportAudioSelection(t *testing.T) {
+	for _, indices := range [][]int{{5, 2}, {2}, {5}, {}} {
+		request := exampleExport()
+		request.AudioStreams = indices
+		before := append([]int{}, indices...)
+
+		if err := request.Validate(); err != nil {
+			t.Fatal(err)
+		}
+
+		if !reflect.DeepEqual(request.AudioStreams, before) {
+			t.Fatal("validation changed the explicit audio selection/order")
+		}
+	}
+
+	request := exampleExport()
+	request.Project.Assets[0].Streams = request.Project.Assets[0].Streams[:1]
+	request.AudioStreams = nil
+	if err := request.Validate(); err != nil {
+		t.Fatalf("video without audio should be valid: %v", err)
+	}
+}
+
+func TestExportSettings(t *testing.T) {
+	for _, fps := range []int64{24, 30, 60, 120} {
+		for _, bytes := range []int64{20_000_000, 50_000_000, 200_000_000, 500_000_000, 12_345_678} {
+			settings := ExportSettings{Mode: Reencode, Container: MKV, FrameRate: &Rational{fps * 2, 2}, MaxBytes: &bytes}
+			if err := settings.Validate(); err != nil {
+				t.Fatalf("FPS %d, size %d: %v", fps, bytes, err)
+			}
+		}
+	}
+
+	if err := (ExportSettings{Mode: Reencode, Container: MP4}).Validate(); err != nil {
+		t.Fatalf("re-encode with Source FPS should be valid: %v", err)
+	}
+
+	if err := (ExportSettings{Mode: Reencode, Container: MP4, FrameRate: &Rational{30000, 1001}}).Validate(); err != nil {
+		t.Fatalf("valid fractional FPS must not be rounded or rejected: %v", err)
+	}
+}
+
+func TestInvalidExport(t *testing.T) {
+	for _, test := range []struct {
+		name, diagnostic string
+		change           func(*ExportRequest)
+	}{
+		{"empty edit", "kept clip", func(r *ExportRequest) { r.Project.Clips = nil }},
+		{"unknown mode", "mode", func(r *ExportRequest) { r.Settings.Mode = "hybrid" }},
+		{"unknown format", "container", func(r *ExportRequest) { r.Settings.Container = "avi" }},
+		{"copy plus FPS", "stream copy", func(r *ExportRequest) { r.Settings.FrameRate = &Rational{60, 1} }},
+		{"copy plus size", "stream copy", func(r *ExportRequest) { r.Settings.MaxBytes = new(int64(50_000_000)) }},
+		{"invalid FPS", "frame rate", func(r *ExportRequest) { r.Settings.FrameRate = &Rational{60, 0} }},
+		{"negative FPS", "frame rate", func(r *ExportRequest) { r.Settings.FrameRate = &Rational{-30, 1} }},
+		{"invalid size", "positive byte", func(r *ExportRequest) { r.Settings.MaxBytes = new(int64(0)) }},
+		{"wrong video", "video stream", func(r *ExportRequest) { r.VideoStream = 2 }},
+		{"cover art", "video stream", func(r *ExportRequest) { r.Project.Assets[0].Streams[0].AttachedPicture = true }},
+		{"unknown audio", "audio stream", func(r *ExportRequest) { r.AudioStreams = []int{99} }},
+		{"wrong audio type", "audio stream", func(r *ExportRequest) { r.AudioStreams = []int{0} }},
+		{"duplicate audio", "duplicated", func(r *ExportRequest) { r.AudioStreams = []int{2, 2} }},
+		{"multiple sources", "one source", func(r *ExportRequest) {
+			other := r.Project.Assets[0]
+			other.ID = "other"
+			r.Project.Assets = append(r.Project.Assets, other)
+			r.Project.Clips[1].AssetID = other.ID
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := exampleExport()
+			test.change(&request)
+
+			if err := request.Validate(); err == nil || !strings.Contains(err.Error(), test.diagnostic) {
+				t.Fatalf("expected %q error, got %v", test.diagnostic, err)
+			}
+		})
+	}
+}

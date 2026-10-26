@@ -1,11 +1,12 @@
 package probe
 
-import "time"
+import (
+	"time"
 
-type Rational struct {
-	Numerator   int64
-	Denominator int64
-}
+	"video-editor/internal/domain"
+)
+
+type Rational = domain.Rational
 
 type Metadata struct {
 	Path      string

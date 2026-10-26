@@ -60,7 +60,7 @@ func TestProbeIntegration(t *testing.T) {
 		t.Fatalf("incorrect container/streams: %#v", got)
 	}
 	video := got.Streams[0]
-	if video.Codec != "mpeg4" || video.Video.Width != 96 || video.Video.Height != 66 || video.TimeBase == nil || *video.Video.NominalFrameRate != (Rational{30000, 1001}) || *video.Video.AverageFrameRate != (Rational{30000, 1001}) || *video.Video.SampleAspectRatio != (Rational{4, 3}) {
+	if video.Codec != "mpeg4" || video.Video.Width != 96 || video.Video.Height != 66 || video.TimeBase == nil || *video.Video.NominalFrameRate != (Rational{Numerator: 30000, Denominator: 1001}) || *video.Video.AverageFrameRate != (Rational{Numerator: 30000, Denominator: 1001}) || *video.Video.SampleAspectRatio != (Rational{Numerator: 4, Denominator: 3}) {
 		t.Fatalf("incorrect real video metadata: %#v, %#v", video, video.Video)
 	}
 	for position, audio := range got.Streams[1:] {

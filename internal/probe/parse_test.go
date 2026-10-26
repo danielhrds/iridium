@@ -26,10 +26,10 @@ func TestParseMetadata(t *testing.T) {
 		t.Fatalf("incorrect container metadata: %#v", got)
 	}
 	video := got.Streams[0]
-	if video.Video.Width != 1920 || video.Video.Height != 1082 || video.Codec != "av1" || !video.Default || *video.StartPTS != -1280 || *video.DurationTS != 3517800 || *video.TimeBase != (Rational{1, 60000}) {
+	if video.Video.Width != 1920 || video.Video.Height != 1082 || video.Codec != "av1" || !video.Default || *video.StartPTS != -1280 || *video.DurationTS != 3517800 || *video.TimeBase != (Rational{Numerator: 1, Denominator: 60000}) {
 		t.Fatalf("incorrect video metadata: %#v", video)
 	}
-	if *video.Video.NominalFrameRate != (Rational{60000, 1001}) || !reflect.DeepEqual(video.Video.NominalFrameRate, video.Video.AverageFrameRate) || *video.Video.SampleAspectRatio != (Rational{4, 3}) {
+	if *video.Video.NominalFrameRate != (Rational{Numerator: 60000, Denominator: 1001}) || !reflect.DeepEqual(video.Video.NominalFrameRate, video.Video.AverageFrameRate) || *video.Video.SampleAspectRatio != (Rational{Numerator: 4, Denominator: 3}) {
 		t.Fatalf("fractions changed: %#v", video.Video)
 	}
 	if *video.Video.RotationCCW != 90 || video.Video.DisplayMatrix != "matrix values" {
