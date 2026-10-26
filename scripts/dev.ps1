@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Formats and checks the Go project, or builds the Windows release executable.
+Formats and checks the Go project, or builds the Windows release executables.
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 check
 .EXAMPLE
@@ -79,6 +79,12 @@ try {
             '-o', $outputPath, './cmd/video-editor'
         )
         Write-Output "Built $outputPath"
+        $diagnosticPath = Join-Path $outputDirectory 'media-tools.exe'
+        Invoke-Go -Arguments @(
+            'build', '-mod=readonly', '-trimpath', '-ldflags=-s -w',
+            '-o', $diagnosticPath, './cmd/media-tools'
+        )
+        Write-Output "Built $diagnosticPath"
     }
 } finally {
     foreach ($name in $previousEnvironment.Keys) {
