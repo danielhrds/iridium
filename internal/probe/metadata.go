@@ -1,0 +1,52 @@
+package probe
+
+import "time"
+
+type Rational struct {
+	Numerator   int64
+	Denominator int64
+}
+
+type Metadata struct {
+	Path      string
+	Format    string
+	Duration  *time.Duration
+	StartTime *time.Duration
+	Size      *int64
+	BitRate   *int64
+	Streams   []Stream
+}
+
+type Stream struct {
+	Index      int
+	Type       string
+	Codec      string
+	TimeBase   *Rational
+	StartPTS   *int64
+	DurationTS *int64
+	StartTime  *time.Duration
+	Duration   *time.Duration
+	BitRate    *int64
+	Default    bool
+	Title      string
+	Language   string
+	Video      *Video
+	Audio      *Audio
+}
+
+type Video struct {
+	Width             int
+	Height            int
+	SampleAspectRatio *Rational
+	NominalFrameRate  *Rational
+	AverageFrameRate  *Rational
+	RotationCCW       *float64
+	DisplayMatrix     string
+	AttachedPicture   bool
+}
+
+type Audio struct {
+	SampleRate    *int64
+	Channels      int
+	ChannelLayout string
+}
