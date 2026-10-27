@@ -1,0 +1,17 @@
+[
+  {
+    "path": "client.h",
+    "sha256": "3da9b8c61c3fb4e2d76bd248cebf72f3ee830331411b71a76adbd5e05660cc50",
+    "url": "https://raw.githubusercontent.com/mpv-player/mpv/e471496c56/include/mpv/client.h"
+  },
+  {
+    "path": "render.h",
+    "sha256": "f2550aa29b2e9b20988bd954b4383e9fa05fd9e40d1669fbc6edf2afac603f15",
+    "url": "https://raw.githubusercontent.com/mpv-player/mpv/e471496c56/include/mpv/render.h"
+  },
+  {
+    "path": "render_d3d11.h",
+    "sha256": "7b880453ee3c780b0d0f1c3f8ecaa1d23b289522f4c687e6857c8475f4a3f6fb",
+    "url": "https://raw.githubusercontent.com/mpv-player/mpv/e471496c56/include/mpv/render_d3d11.h"
+  }
+]

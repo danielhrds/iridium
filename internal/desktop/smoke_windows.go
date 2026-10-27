@@ -1,0 +1,245 @@
+//go:build native_smoke
+
+package desktop
+
+/*
+#cgo CPPFLAGS: -I${SRCDIR}/../../.cache/native/mpv/include
+#include <stdlib.h>
+#include "native_windows.h"
+#include "smoke_windows.h"
+*/
+import "C"
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync/atomic"
+	"unsafe"
+
+	"github.com/AllenDang/cimgui-go/imgui"
+)
+
+func smokeError() error { return errors.New(C.GoString(C.smoke_error())) }
+func openSmokeHost() (func() error, error) {
+	runtime.LockOSThread()
+	context := imgui.CreateContext()
+	close := func() error {
+		remaining := C.host_close()
+		imgui.DestroyContext()
+		runtime.UnlockOSThread()
+		if remaining != 0 {
+			return fmt.Errorf("device final Release: %d", remaining)
+		}
+		return nil
+	}
+	if C.host_open(unsafe.Pointer(context.CData)) == 0 {
+		err := nativeError()
+		_ = close()
+		return nil, err
+	}
+	return close, nil
+}
+func smokeEvents(timeout uint32) int { return int(C.host_events(C.uint(timeout))) }
+func smokeFrame() int                { return int(C.host_new_frame()) }
+func smokePresent() error {
+	imgui.Render()
+	C.host_draw()
+	if C.host_present() == 0 {
+		return nativeError()
+	}
+	return nil
+}
+func smokeDraw() { imgui.Render(); C.host_draw() }
+func smokePresentDrawn() error {
+	if C.host_present() == 0 {
+		return nativeError()
+	}
+	return nil
+}
+func smokeWindow(action, w, h int) { C.smoke_window(C.int(action), C.int(w), C.int(h)) }
+func smokePixel(x, y int) uint32   { return uint32(C.smoke_pixel(C.int(x), C.int(y))) }
+func smokeTexture(w, h int, pixels []byte) (*imgui.TextureRef, error) {
+	var data *C.uchar
+	if len(pixels) > 0 {
+		if w < 1 || h < 1 || len(pixels) != w*h*4 {
+			return nil, errors.New("invalid RGBA buffer size")
+		}
+		data = (*C.uchar)(unsafe.Pointer(&pixels[0]))
+	}
+	if C.host_texture(C.int(w), C.int(h), data) == 0 {
+		return nil, nativeError()
+	}
+	return imgui.NewTextureRefTextureID(imgui.TextureID(C.host_texture_id())), nil
+}
+func smokeReleaseTexture()         { C.host_texture_release() }
+func smokeWake()                   { C.host_wake() }
+func smokeSignal() uintptr         { return uintptr(C.signal_create()) }
+func smokeSet(signal uintptr) bool { return C.signal_set(C.uintptr_t(signal)) != 0 }
+func smokeWait(signal uintptr, timeout uint32) uint32 {
+	return uint32(C.signal_wait(C.uintptr_t(signal), C.uint(timeout)))
+}
+func smokeCloseSignal(signal uintptr) bool { return C.signal_close(C.uintptr_t(signal)) != 0 }
+
+type smokePlayerState struct {
+	Idle, Video, Paused     bool
+	Width, Height           int
+	Decoder, Version, Error string
+	Drops, DecoderDrops     int64
+}
+type smokeCommand struct{ action, value string }
+type smokePlayer struct {
+	handle   unsafe.Pointer
+	signal   uintptr
+	commands chan smokeCommand
+	state    atomic.Value
+	stop     atomic.Bool
+	done     chan struct{}
+}
+
+func newSmokePlayer(dll string) (*smokePlayer, error) {
+	if !filepath.IsAbs(dll) {
+		return nil, errors.New("VIDEO_EDITOR_MPV_DLL must be absolute")
+	}
+	p := &smokePlayer{commands: make(chan smokeCommand, 4), done: make(chan struct{})}
+	p.state.Store(smokePlayerState{})
+	ready := make(chan error, 1)
+	go p.worker(dll, ready)
+	if err := <-ready; err != nil {
+		<-p.done
+		return nil, err
+	}
+	return p, nil
+}
+func (p *smokePlayer) snapshot() smokePlayerState { return p.state.Load().(smokePlayerState) }
+func (p *smokePlayer) request(action, value string) error {
+	select {
+	case p.commands <- smokeCommand{action, value}:
+		C.signal_set(C.uintptr_t(p.signal))
+		return nil
+	default:
+		return errors.New("smoke command queue is full")
+	}
+}
+func (p *smokePlayer) close() { p.stop.Store(true); C.signal_set(C.uintptr_t(p.signal)); <-p.done }
+func (p *smokePlayer) worker(dll string, ready chan<- error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	defer close(p.done)
+	file, err := os.Open(dll)
+	if err != nil {
+		ready <- fmt.Errorf("open pinned libmpv DLL: %w", err)
+		return
+	}
+	digest := sha256.New()
+	_, hashErr := io.Copy(digest, file)
+	closeErr := file.Close()
+	if err := errors.Join(hashErr, closeErr); err != nil {
+		ready <- err
+		return
+	}
+	if fmt.Sprintf("%x", digest.Sum(nil)) != "04e4d27dc385dc18ddd93fbe69c75e635b864f3c6ec53a9122df54c2f7842f4a" {
+		ready <- errors.New("libmpv DLL SHA256 differs from the pinned migration input")
+		return
+	}
+	path := C.CString(dll)
+	loaded := C.smoke_load(path)
+	C.free(unsafe.Pointer(path))
+	defer C.smoke_library_close()
+	if loaded == 0 {
+		ready <- smokeError()
+		return
+	}
+	p.handle = C.smoke_player_create()
+	if p.handle == nil {
+		ready <- errors.New("mpv_create returned nil")
+		return
+	}
+	defer func() {
+		C.smoke_player_destroy(p.handle)
+		if p.signal != 0 {
+			C.signal_close(C.uintptr_t(p.signal))
+		}
+	}()
+	options := [][2]string{{"config", "no"}, {"terminal", "no"}, {"vo", "libmpv"}, {"hwdec", "d3d11va"}, {"video-rotate", "no"}, {"keepaspect", "no"}, {"idle", "yes"}, {"keep-open", "yes"}, {"pause", "yes"}, {"mute", "yes"}, {"osc", "no"}, {"input-default-bindings", "no"}, {"demuxer-max-bytes", "64MiB"}, {"demuxer-max-back-bytes", "16MiB"}}
+	for _, option := range options {
+		name, value := C.CString(option[0]), C.CString(option[1])
+		code := C.smoke_option(p.handle, name, value)
+		C.free(unsafe.Pointer(name))
+		C.free(unsafe.Pointer(value))
+		if code < 0 {
+			ready <- smokeError()
+			return
+		}
+	}
+	p.signal = smokeSignal()
+	if p.signal == 0 {
+		ready <- errors.New("CreateEventW failed")
+		return
+	}
+	if C.smoke_initialize(p.handle, C.uintptr_t(p.signal)) < 0 {
+		ready <- smokeError()
+		return
+	}
+	ready <- nil
+	var state C.smoke_state
+	for !p.stop.Load() {
+		select {
+		case command := <-p.commands:
+			state.error = 0
+			if command.action == "load" {
+				info, err := os.Stat(command.value)
+				if err != nil || !info.Mode().IsRegular() {
+					p.state.Store(smokePlayerState{Error: fmt.Sprintf("invalid local input: %s", command.value)})
+					C.host_wake()
+					continue
+				}
+			}
+			name, value := C.CString(command.action), C.CString(command.value)
+			code := C.smoke_command(p.handle, name, value)
+			C.free(unsafe.Pointer(name))
+			C.free(unsafe.Pointer(value))
+			if code < 0 {
+				p.state.Store(smokePlayerState{Error: smokeError().Error()})
+				C.host_wake()
+				continue
+			}
+		default:
+		}
+		changed := C.smoke_poll(p.handle, &state)
+		s := smokePlayerState{Idle: state.idle != 0, Video: state.vo != 0, Paused: state.paused != 0, Width: int(state.width), Height: int(state.height), Decoder: C.GoString(&state.decoder[0]), Version: C.GoString(&state.version[0]), Drops: int64(state.drops), DecoderDrops: int64(state.decoder_drops)}
+		if state.error < 0 {
+			s.Error = smokeError().Error()
+		}
+		p.state.Store(s)
+		if changed > 0 {
+			C.host_wake()
+		}
+		if len(p.commands) == 0 {
+			C.signal_wait(C.uintptr_t(p.signal), ^C.uint(0))
+		}
+	}
+}
+func (p *smokePlayer) attach() error {
+	if C.smoke_attach(p.handle) < 0 {
+		return smokeError()
+	}
+	return nil
+}
+func smokeDetach() { C.smoke_detach() }
+func smokeRender(discard bool) (bool, error) {
+	var skip C.int
+	if discard {
+		skip = 1
+	}
+	code := C.smoke_render(skip)
+	if code < 0 {
+		return false, smokeError()
+	}
+	return code > 0, nil
+}
+func smokeSwap() { C.smoke_report_swap() }

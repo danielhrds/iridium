@@ -1,0 +1,219 @@
+#include "native_windows.h"
+#include "imgui.h"
+#include "imgui_impl_win32.h"
+#include "imgui_impl_dx11.h"
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <atomic>
+#include <stdio.h>
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+extern "C" void desktop_resize_frame(void);
+
+namespace {
+const wchar_t *window_class = L"VideoEditorD3D11";
+HWND window;
+ID3D11Device *device;
+ID3D11DeviceContext *immediate;
+IDXGISwapChain *swapchain;
+ID3D11RenderTargetView *backbuffer;
+ID3D11Texture2D *texture;
+ID3D11ShaderResourceView *view;
+UINT resize_width, resize_height;
+bool platform_ready, renderer_ready, closing, minimized, registered;
+std::atomic<HWND> wake_window{nullptr};
+std::atomic<bool> wake_pending{false};
+char error_text[320];
+
+template<typename T> void release(T *&object) {
+    if (object) { object->Release(); object = nullptr; }
+}
+bool checked(HRESULT result, const char *operation) {
+    if (SUCCEEDED(result)) return true;
+    HRESULT removed = device ? device->GetDeviceRemovedReason() : S_OK;
+    snprintf(error_text, sizeof(error_text), "%s failed: HRESULT 0x%08lx; device reason 0x%08lx. Restart the application if the graphics device was lost.",
+             operation, (unsigned long)result, (unsigned long)removed);
+    return false;
+}
+bool win_error(const char *operation) {
+    snprintf(error_text, sizeof(error_text), "%s failed: Win32 error %lu", operation, GetLastError());
+    return false;
+}
+bool create_backbuffer() {
+    ID3D11Texture2D *buffer = nullptr;
+    if (!checked(swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&buffer), "GetBuffer")) return false;
+    HRESULT result = device->CreateRenderTargetView(buffer, nullptr, &backbuffer);
+    release(buffer);
+    return checked(result, "CreateRenderTargetView");
+}
+void scale_style(float scale) {
+    ImGui::GetStyle() = ImGuiStyle();
+    ImGui::StyleColorsDark();
+    ImGui::GetStyle().ScaleAllSizes(scale);
+    ImGui::GetStyle().FontScaleDpi = scale;
+}
+LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (platform_ready && ImGui_ImplWin32_WndProcHandler(hwnd, message, wparam, lparam)) return 1;
+    switch (message) {
+    case WM_APP + 1: wake_pending.store(false); return 0;
+    case WM_ENTERSIZEMOVE: SetTimer(hwnd, 1, 16, nullptr); return 0;
+    case WM_EXITSIZEMOVE: KillTimer(hwnd, 1); return 0;
+    case WM_TIMER:
+        if (wparam == 1) { desktop_resize_frame(); return 0; }
+        break;
+    case WM_PAINT: {
+        PAINTSTRUCT paint;
+        BeginPaint(hwnd, &paint); EndPaint(hwnd, &paint); return 0;
+    }
+    case WM_SIZE:
+        minimized = wparam == SIZE_MINIMIZED;
+        if (!minimized) { resize_width = LOWORD(lparam); resize_height = HIWORD(lparam); }
+        return 0;
+    case WM_GETMINMAXINFO: {
+        auto limits = (MINMAXINFO *)lparam;
+        float scale = ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd);
+        limits->ptMinTrackSize = {(LONG)(640 * scale), (LONG)(360 * scale)}; return 0;
+    }
+    case WM_DPICHANGED: {
+        scale_style(HIWORD(wparam) / 96.0f);
+        const RECT *bounds = (const RECT *)lparam;
+        SetWindowPos(hwnd, nullptr, bounds->left, bounds->top, bounds->right-bounds->left,
+                     bounds->bottom-bounds->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_SYSCOMMAND:
+        if ((wparam & 0xfff0) == SC_KEYMENU) return 0;
+        break;
+    case WM_CLOSE: case WM_DESTROY: closing = true; return 0;
+    }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+}
+extern "C" int host_open(void *context) {
+    error_text[0] = 0;
+    if (window || device) { snprintf(error_text, sizeof(error_text), "Desktop host is already open"); return 0; }
+    closing = minimized = false;
+    resize_width = resize_height = 0;
+    wake_pending.store(false);
+    if (!context || context != ImGui::GetCurrentContext() || !IMGUI_CHECKVERSION()) {
+        snprintf(error_text, sizeof(error_text), "Go/native ImGui context or ABI mismatch"); return 0;
+    }
+    ImGui_ImplWin32_EnableDpiAwareness();
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc); wc.style = CS_CLASSDC; wc.lpfnWndProc = window_proc;
+    wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = window_class;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    if (!RegisterClassExW(&wc)) return win_error("RegisterClassExW");
+    registered = true;
+    window = CreateWindowExW(0, window_class, L"Video Editor", WS_OVERLAPPEDWINDOW,
+                            CW_USEDEFAULT, CW_USEDEFAULT, 960, 640, nullptr, nullptr, wc.hInstance, nullptr);
+    if (!window) return win_error("CreateWindowExW");
+    DXGI_SWAP_CHAIN_DESC description = {};
+    description.BufferCount = 2; description.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    description.OutputWindow = window; description.SampleDesc.Count = 1;
+    description.Windowed = TRUE; description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    D3D_FEATURE_LEVEL requested = D3D_FEATURE_LEVEL_11_0;
+    if (!checked(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, &requested, 1, D3D11_SDK_VERSION, &description,
+        &swapchain, &device, nullptr, &immediate), "D3D11CreateDeviceAndSwapChain")) return 0;
+    if (!create_backbuffer()) return 0;
+    scale_style(ImGui_ImplWin32_GetDpiScaleForHwnd(window));
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
+    // Settings will own layout persistence; never write into the working directory.
+    ImGui::GetIO().IniFilename = nullptr;
+    platform_ready = ImGui_ImplWin32_Init(window);
+    if (!platform_ready) { snprintf(error_text, sizeof(error_text), "ImGui Win32 initialization failed"); return 0; }
+    renderer_ready = ImGui_ImplDX11_Init(device, immediate);
+    if (!renderer_ready) { snprintf(error_text, sizeof(error_text), "ImGui DX11 initialization failed"); return 0; }
+    wake_window.store(window);
+    ShowWindow(window, SW_SHOW);
+    return 1;
+}
+extern "C" int host_events(unsigned timeout_ms) {
+    if (timeout_ms) {
+        DWORD result = MsgWaitForMultipleObjectsEx(0, nullptr, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (result == WAIT_FAILED) { win_error("MsgWaitForMultipleObjectsEx"); return -2; }
+    }
+    MSG message;
+    bool changed = false;
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&message); DispatchMessageW(&message); changed = true;
+        if (message.message == WM_QUIT) closing = true;
+    }
+    return closing ? -1 : (changed ? 1 : 0);
+}
+extern "C" int host_new_frame() {
+    if (minimized) return 0;
+    if (resize_width && resize_height) {
+        immediate->ClearState(); release(backbuffer);
+        if (!checked(swapchain->ResizeBuffers(0, resize_width, resize_height, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers")) return -1;
+        resize_width = resize_height = 0;
+        if (!create_backbuffer()) return -1;
+    }
+    ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame(); return 1;
+}
+extern "C" void host_draw() {
+    const float black[4] = {0.03f, 0.03f, 0.03f, 1};
+    immediate->OMSetRenderTargets(1, &backbuffer, nullptr);
+    immediate->ClearRenderTargetView(backbuffer, black);
+    ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+}
+extern "C" int host_present() {
+    return checked(swapchain->Present(1, 0), "Present");
+}
+extern "C" void host_wake() {
+    HWND target = wake_window.load();
+    if (target && !wake_pending.exchange(true) && !PostMessageW(target, WM_APP+1, 0, 0)) wake_pending.store(false);
+}
+extern "C" unsigned host_wait_timeout() { return ImGui::GetIO().WantTextInput ? 50 : INFINITE; }
+extern "C" uintptr_t host_context() { return (uintptr_t)ImGui::GetCurrentContext(); }
+extern "C" uintptr_t host_window_handle() { return (uintptr_t)window; }
+extern "C" const char *host_error() { return error_text; }
+extern "C" void host_clear_state() { immediate->ClearState(); }
+extern "C" void *host_device() { return device; }
+extern "C" void *host_video_texture() { return texture; }
+extern "C" void host_texture_release() {
+    if (immediate) immediate->ClearState();
+    release(view); release(texture);
+}
+extern "C" int host_texture(int width, int height, const unsigned char *pixels) {
+    if (width < 1 || height < 1 || width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
+        snprintf(error_text, sizeof(error_text), "Unsupported D3D11 texture dimensions"); return 0;
+    }
+    host_texture_release();
+    D3D11_TEXTURE2D_DESC description = {};
+    description.Width = width; description.Height = height;
+    description.MipLevels = description.ArraySize = description.SampleDesc.Count = 1;
+    description.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    description.Usage = D3D11_USAGE_DEFAULT;
+    description.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA initial = {};
+    initial.pSysMem = pixels; initial.SysMemPitch = width * 4;
+    if (!checked(device->CreateTexture2D(&description, pixels ? &initial : nullptr, &texture), "CreateTexture2D")) return 0;
+    if (!checked(device->CreateShaderResourceView(texture, nullptr, &view), "CreateShaderResourceView")) {
+        host_texture_release(); return 0;
+    }
+    return 1;
+}
+extern "C" uintptr_t host_texture_id() { return (uintptr_t)view; }
+extern "C" unsigned host_close() {
+    wake_window.store(nullptr);
+    if (window) KillTimer(window, 1);
+    if (renderer_ready) ImGui_ImplDX11_Shutdown();
+    if (platform_ready) ImGui_ImplWin32_Shutdown();
+    renderer_ready = platform_ready = false;
+    host_texture_release();
+    if (immediate) immediate->Flush();
+    release(backbuffer); release(swapchain); release(immediate);
+    unsigned remaining = 0;
+    if (device) { remaining = device->Release(); device = nullptr; }
+    if (window) { DestroyWindow(window); window = nullptr; }
+    if (registered) { UnregisterClassW(window_class, GetModuleHandleW(nullptr)); registered = false; }
+    return remaining;
+}
+extern "C" uintptr_t signal_create() { return (uintptr_t)CreateEventW(nullptr, FALSE, FALSE, nullptr); }
+extern "C" int signal_set(uintptr_t signal) { return SetEvent((HANDLE)signal); }
+extern "C" int signal_wait(uintptr_t signal, unsigned timeout_ms) { return (int)WaitForSingleObject((HANDLE)signal, timeout_ms); }
+extern "C" int signal_close(uintptr_t signal) { return CloseHandle((HANDLE)signal); }

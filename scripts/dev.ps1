@@ -2,17 +2,20 @@
 .SYNOPSIS
 Formats and checks the Go project, or builds the Windows release executables.
 .EXAMPLE
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 check
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 check -ToolchainDirectory C:\Tools\w64devkit
 .EXAMPLE
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 build -GoExecutable C:\Go\bin\go.exe
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 build -GoExecutable C:\Go\bin\go.exe -ToolchainDirectory C:\Tools\w64devkit
 #>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('check', 'build')]
+    [ValidateSet('check', 'build', 'native-check')]
     [string]$Task = 'check',
 
-    [string]$GoExecutable = 'go'
+    [string]$GoExecutable = 'go',
+
+    [Parameter(Mandatory = $true)]
+    [string]$ToolchainDirectory
 )
 
 Set-StrictMode -Version Latest
@@ -24,11 +27,26 @@ if (-not $goCommand) {
 }
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$compilerDirectory = (Resolve-Path -LiteralPath (Join-Path $ToolchainDirectory 'bin')).Path
+$toolchain = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'toolchain-inputs.json') | ConvertFrom-Json
+foreach ($compiler in $toolchain.executables) {
+    $compilerPath = Join-Path $compilerDirectory $compiler.name
+    if (-not (Test-Path -LiteralPath $compilerPath)) {
+        throw "Missing portable compiler: $($compiler.name)"
+    }
+    if ((Get-FileHash -LiteralPath $compilerPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $compiler.sha256) { throw "Pinned compiler SHA256 mismatch: $compilerPath" }
+}
+& (Join-Path $PSScriptRoot 'native-deps.ps1') -WithMpv:($Task -eq 'native-check')
 $cacheRoot = Join-Path $projectRoot '.cache'
 $configRoot = Join-Path $cacheRoot 'config'
 $environment = @{
     APPDATA = $configRoot
-    CGO_ENABLED = '0'
+    CGO_ENABLED = '1'
+    CC = Join-Path $compilerDirectory 'gcc.exe'
+    CXX = Join-Path $compilerDirectory 'g++.exe'
+    PATH = "$compilerDirectory;$env:PATH"
+    GOPROXY = 'off'
+    GOSUMDB = 'off'
     GOARCH = 'amd64'
     GOCACHE = Join-Path $cacheRoot 'build'
     GOENV = 'off'
@@ -37,6 +55,8 @@ $environment = @{
     GOPATH = Join-Path $cacheRoot 'gopath'
     GOROOT = $null
     GOTMPDIR = Join-Path $cacheRoot 'tmp'
+    TEMP = Join-Path $cacheRoot 'tmp'
+    TMP = Join-Path $cacheRoot 'tmp'
     GOTOOLCHAIN = 'local'
 }
 $previousEnvironment = @{}
@@ -65,7 +85,10 @@ try {
     [IO.File]::WriteAllText((Join-Path $telemetryDirectory 'mode'), 'off')
 
     Invoke-Go -Arguments @('version')
-    if ($Task -eq 'check') {
+    if ($Task -eq 'native-check') {
+        Invoke-Go -Arguments @('vet', '-mod=readonly', '-tags=native_smoke', './internal/desktop')
+        Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke', '-count=1', '-v', '-timeout=90s', './internal/desktop')
+    } elseif ($Task -eq 'check') {
         Invoke-Go -Arguments @('mod', 'verify')
         Invoke-Go -Arguments @('fmt', './...')
         Invoke-Go -Arguments @('vet', '-mod=readonly', './...')

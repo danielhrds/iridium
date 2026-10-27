@@ -1,0 +1,35 @@
+# Video Editor
+
+Offline video editor for Windows 11 x64, written in Go. The current build contains the Dear ImGui/D3D11 desktop shell.
+
+## Build
+
+Requires Go 1.27.3 and w64devkit 2.10.1 (GCC 16.2.0). From the repository root, adjust the paths to your retained tools and dependency snapshot:
+
+```powershell
+$tools = @{
+    GoExecutable = '<path-to-go.exe>'
+    ToolchainDirectory = '<path-to-w64devkit>'
+}
+.\scripts\native-deps.ps1 -BindingSource '<path-to-pinned-cimgui-go>'
+.\scripts\dev.ps1 check @tools
+.\scripts\dev.ps1 build @tools
+.\bin\video-editor.exe
+```
+
+Versions and SHA256 hashes are recorded in `scripts/native-inputs.json` and `scripts/toolchain-inputs.json`. Dependencies are copied into `.cache/`; the build runs offline.
+
+`go mod tidy` currently fails on the upstream `rquired` build tag because the selected snapshot omits its packaging files. The build and checks use the verified subset directly.
+
+## Media smoke test
+
+Requires the pinned libmpv v0.41.0-1227-ge471496c5 runtime and matching headers:
+
+```powershell
+.\scripts\native-deps.ps1 -WithMpv -MpvHeaderSource '<path-to-include/mpv>'
+$env:VIDEO_EDITOR_MPV_DLL = '<absolute-path-to-libmpv-2.dll>'
+$env:VIDEO_EDITOR_SMOKE_VIDEO = '<absolute-path-to-local-video>'
+.\scripts\dev.ps1 native-check @tools
+```
+
+Third-party notices are in `third_party/licenses/`. libmpv redistribution still requires review before packaging.
