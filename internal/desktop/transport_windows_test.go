@@ -22,6 +22,7 @@ type transportHarness struct {
 	draws                uint64
 	before, after        func()
 	input                func()
+	traceInput           func(string)
 	capture              bool
 	pixel                uint32
 	sliderMin, sliderMax imgui.Vec2
@@ -41,7 +42,7 @@ func newTransportHarness(t *testing.T, video string) *transportHarness {
 		t.Fatal(err)
 	}
 	smokeFocus(true)
-	h := &transportHarness{t: t, v: newPreview(&VideoOptions{MediaPath: video, LibraryPath: dll})}
+	h := &transportHarness{t: t, v: newPreview(&VideoOptions{MediaPath: video, LibraryPath: dll, FFprobePath: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")})}
 	t.Cleanup(func() {
 		smokeFocus(true)
 		if err := h.v.close(); err != nil {

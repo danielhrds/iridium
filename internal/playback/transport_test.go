@@ -171,3 +171,33 @@ func TestRangePlaybackIsBoundedAndManualCommandsCancelResume(t *testing.T) {
 		t.Fatal("newer ordinary seek was lost")
 	}
 }
+
+func TestStaleMoveCompletionCannotFinishNewerRequest(t *testing.T) {
+	var control transport
+	first := control.seek(time.Second)
+	control.take(false, true)
+	control.finishMove(first)
+	latest := control.seek(2 * time.Second)
+	if _, next := control.take(false, true); next.id != latest {
+		t.Fatal("new request was not delivered")
+	}
+	pending := control.seek(3 * time.Second)
+	if _, next := control.take(false, true); next.id != 0 || control.ready(false, true) {
+		t.Fatal("mailbox exceeded its in-flight move limit")
+	}
+	control.finishMove(first)
+	if moving, completed := control.status(); !moving || completed != first {
+		t.Fatal("stale completion finished the current move")
+	}
+	control.finishMove(latest)
+	_, next := control.take(false, true)
+	if next.id != pending {
+		t.Fatal("stale completion lost the pending target")
+	}
+	control.finishMove(pending)
+	control.close()
+	control.finishMove(first)
+	if moving, completed := control.status(); moving || completed != pending {
+		t.Fatal("completion after close changed the final state")
+	}
+}

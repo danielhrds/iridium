@@ -64,13 +64,16 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 	preview := newPreview(options)
 	defer func() { err = errors.Join(err, preview.close()) }()
 	rendering := false
+	frameAvailable := true
 	render := func() {
 		if err != nil || rendering {
 			return
 		}
 		rendering = true
 		defer func() { rendering = false }()
-		switch C.host_new_frame() {
+		frame := C.host_new_frame()
+		frameAvailable = frame > 0
+		switch frame {
 		case -1:
 			err = nativeError()
 			return
@@ -94,6 +97,10 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 	redraw := 3
 	for err == nil {
 		preview.pickFile()
+		// ImGui may spread one OS input burst over more than three frames.
+		if redraw == 0 && frameAvailable && context.InputEventsQueue().Size > 0 {
+			redraw = 1
+		}
 		var timeout C.uint
 		if redraw == 0 {
 			timeout = C.host_wait_timeout()

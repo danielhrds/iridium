@@ -297,7 +297,8 @@ func (p *Player) worker() {
 				fail(err)
 			}
 		}
-		if C.video_poll(client, &native) > 0 {
+		polled := C.video_poll(client, &native)
+		if polled > 0 {
 			s.Idle = native.idle != 0
 			s.Video = native.video != 0
 			s.Paused = native.paused != 0
@@ -330,7 +331,8 @@ func (p *Player) worker() {
 				s.Decoder = ""
 			}
 		}
-		if !stopping && s.Loaded {
+		// Drain earlier events before associating restart/position with a new command.
+		if !stopping && s.Loaded && polled < C.VIDEO_EVENT_BATCH_LIMIT {
 			controls.update(p, client, &native, &s)
 		}
 		s.Moving, s.CompletedMove = p.transport.status()

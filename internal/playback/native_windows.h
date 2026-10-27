@@ -5,6 +5,7 @@ extern "C" {
 #endif
 typedef struct video_client video_client;
 typedef struct video_renderer video_renderer;
+enum { VIDEO_EVENT_BATCH_LIMIT = 64 };
 typedef struct video_state {
     int idle, video, paused, loaded, ended, error;
     int seekable, seeking, eof, position_valid, duration_valid;

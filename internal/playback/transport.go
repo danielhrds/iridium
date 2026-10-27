@@ -45,6 +45,7 @@ type transport struct {
 	pause     pauseRequest
 	desired   pauseRequest
 	move      moveRequest
+	active    uint64
 	moving    bool
 	completed uint64
 	rangeID   uint64
@@ -144,8 +145,9 @@ func (t *transport) take(pauseReady, moveReady bool) (pauseRequest, moveRequest)
 	if pauseReady {
 		pause, t.pause = t.pause, pauseRequest{}
 	}
-	if moveReady {
+	if moveReady && t.active == 0 {
 		move, t.move = t.move, moveRequest{}
+		t.active = move.id
 	}
 	return pause, move
 }
@@ -153,7 +155,7 @@ func (t *transport) take(pauseReady, moveReady bool) (pauseRequest, moveRequest)
 func (t *transport) ready(pauseReady, moveReady bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return (pauseReady && t.pause.id != 0) || (moveReady && t.move.id != 0)
+	return (pauseReady && t.pause.id != 0) || (moveReady && t.active == 0 && t.move.id != 0)
 }
 
 func (t *transport) finishPause(id uint64) {
@@ -167,6 +169,10 @@ func (t *transport) finishPause(id uint64) {
 func (t *transport) finishMove(id uint64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.closed || id == 0 || id != t.active {
+		return
+	}
+	t.active = 0
 	t.completed = id
 	t.moving = t.move.id != 0
 }
@@ -182,6 +188,7 @@ func (t *transport) close() {
 	defer t.mu.Unlock()
 	t.closed = true
 	t.pause, t.desired, t.move = pauseRequest{}, pauseRequest{}, moveRequest{}
+	t.active = 0
 	t.moving = false
 	t.rangeID, t.rangeEnd = 0, 0
 }

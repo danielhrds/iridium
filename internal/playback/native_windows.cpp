@@ -83,6 +83,11 @@ extern "C" video_client *video_client_open(const char *path,char *error,int capa
 }
 extern "C" int video_option(video_client *c,const char *name,const char *value) {return c->mpv_set_option_string_fn(c->handle,name,value);}
 extern "C" int video_initialize(video_client *c) {
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+    // Preserve audio-stream coverage without emitting sound during native validation.
+    int muted=c->mpv_set_option_string_fn(c->handle,"mute","yes");
+    if (muted<0) return muted;
+#endif
     int result=c->mpv_initialize_fn(c->handle);
     if (result<0) return result;
     c->mpv_set_wakeup_callback_fn(c->handle,client_wake,c->signal);
@@ -109,7 +114,7 @@ extern "C" int video_poll(video_client *c,video_state *s) {
     s->loaded=s->ended=0;
     int changed=0;
     bool sync_position=false;
-    for (;;) {
+    while (changed<VIDEO_EVENT_BATCH_LIMIT) {
         auto event=c->mpv_wait_event_fn(c->handle,0);
         if (event->event_id==MPV_EVENT_NONE) break;
         ++changed;
@@ -119,6 +124,7 @@ extern "C" int video_poll(video_client *c,video_state *s) {
         } else if (event->error<0) s->error=event->error;
         if (event->event_id==MPV_EVENT_PLAYBACK_RESTART) { ++s->restart; sync_position=true; }
         if (event->event_id==MPV_EVENT_FILE_LOADED) s->loaded=1;
+        if (event->event_id==MPV_EVENT_QUEUE_OVERFLOW) s->error=MPV_ERROR_EVENT_QUEUE_FULL;
         if (event->event_id==MPV_EVENT_END_FILE) {
             auto end=(mpv_event_end_file*)event->data;
             s->ended=1;
@@ -156,6 +162,8 @@ extern "C" int video_poll(video_client *c,video_state *s) {
             }
         }
     }
+    // Let the worker handle stop/cancellation before draining more events.
+    if (changed==VIDEO_EVENT_BATCH_LIMIT) SetEvent(c->signal);
     if (!changed) return 0;
     if (sync_position) {
         // Property notifications may lag the command/restart event in this batch.
@@ -201,3 +209,49 @@ extern "C" void video_renderer_close(video_renderer *r) {
     c->renderers.fetch_sub(1);
     delete r;
 }
+
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+namespace {
+thread_local int test_events_remaining;
+thread_local double test_position;
+thread_local bool test_overflow;
+static mpv_event *test_wait_event(mpv_handle *, double) {
+    thread_local mpv_event event;
+    thread_local mpv_event_property property;
+    event={};
+    if (test_events_remaining-- > 0) {
+        property={"time-pos",MPV_FORMAT_DOUBLE,&test_position};
+        ++test_position;
+        event.event_id=test_overflow?MPV_EVENT_QUEUE_OVERFLOW:MPV_EVENT_PROPERTY_CHANGE;
+        event.reply_userdata=9;
+        event.data=&property;
+    }
+    return &event;
+}
+}
+extern "C" int video_test_event_batches(int *maximum, int *wakeups) {
+    video_client client;
+    client.signal=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    if (!client.signal) return -1;
+    client.mpv_wait_event_fn=test_wait_event;
+    video_state state={};
+    const int expected_limit=VIDEO_EVENT_BATCH_LIMIT, total=expected_limit*3+5;
+    test_position=0; test_events_remaining=total; test_overflow=false;
+    int result=0;
+    while (test_events_remaining>0) {
+        int count=video_poll(&client,&state);
+        if (count>*maximum) *maximum=count;
+        if (count<=0 || count>expected_limit) { result=-2; break; }
+        if (count==expected_limit) {
+            if (WaitForSingleObject(client.signal,0)!=WAIT_OBJECT_0) { result=-3; break; }
+            ++*wakeups;
+        }
+    }
+    if (!result && (state.position!=total || WaitForSingleObject(client.signal,0)!=WAIT_TIMEOUT)) result=-4;
+    test_events_remaining=1; test_overflow=true;
+    video_poll(&client,&state);
+    if (!result && state.error!=MPV_ERROR_EVENT_QUEUE_FULL) result=-5;
+    CloseHandle(client.signal);
+    return result;
+}
+#endif

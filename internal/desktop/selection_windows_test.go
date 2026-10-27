@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,15 +31,39 @@ func selectionHarness(t *testing.T) *transportHarness {
 
 func selectionKey(h *transportHarness, key imgui.Key) {
 	h.t.Helper()
+	processSelectionInput(h)
 	io := imgui.CurrentIO()
 	io.AddKeyEvent(key, true)
 	h.step()
+	processSelectionInput(h)
+	if h.traceInput != nil {
+		h.traceInput(fmt.Sprintf("key %d down", key))
+	}
 	io.AddKeyEvent(key, false)
 	h.step()
+	processSelectionInput(h)
+	if h.traceInput != nil {
+		h.traceInput(fmt.Sprintf("key %d up", key))
+	}
+}
+
+func processSelectionInput(h *transportHarness) {
+	h.t.Helper()
+	// ImGui can spread queued key transitions and text over multiple frames.
+	for frame := 0; frame < 32 && imgui.CurrentContext().InputEventsQueue().Size > 0; frame++ {
+		h.step()
+		if h.traceInput != nil {
+			h.traceInput("processing queued input")
+		}
+	}
+	if queued := imgui.CurrentContext().InputEventsQueue().Size; queued != 0 {
+		h.t.Fatalf("input did not settle: %d queued events", queued)
+	}
 }
 
 func selectionField(h *transportHarness, edge selectionEdge) {
 	h.t.Helper()
+	processSelectionInput(h)
 	for n := 0; n < 24 && !h.v.selection.editing[edge-1]; n++ {
 		selectionKey(h, imgui.KeyTab)
 	}
@@ -52,11 +77,44 @@ func selectionText(h *transportHarness, edge selectionEdge, text string) {
 	selectionField(h, edge)
 	imgui.CurrentIO().AddInputCharactersUTF8(text)
 	h.step()
+	processSelectionInput(h)
+	if h.traceInput != nil {
+		h.traceInput("typed " + text)
+	}
+	if got := h.v.selection.text[edge-1]; got != text || !h.v.selection.editing[edge-1] {
+		h.t.Fatalf("text input did not reach field %d: got %q, want %q; editing=%v", edge, got, text, h.v.selection.editing)
+	}
 	selectionKey(h, imgui.KeyEnter)
+}
+
+func traceSelectionInput(h *transportHarness) {
+	h.t.Helper()
+	const limit = 128
+	var trace [limit]string
+	count := 0
+	h.traceInput = func(action string) {
+		u := &h.v.selection
+		io, context := imgui.CurrentIO(), imgui.CurrentContext()
+		active := imgui.InternalActiveID()
+		selection := ""
+		if state := imgui.InternalInputTextState(active); state.CData != nil {
+			selection = fmt.Sprintf(" input=%q cursor=%d selection=%d..%d", state.InternalText(), state.InternalCursorPos(), state.InternalSelectionStart(), state.InternalSelectionEnd())
+		}
+		trace[count%limit] = fmt.Sprintf("%s frame=%d draws=%d active=%v focus=%v focused=%t lost=%t queued=%d enter=%t tab=%t mods=%t/%t/%t/%t text=%q editing=%v dirty=%v errors=%q%s", action, imgui.FrameCount(), h.draws, active, imgui.InternalFocusID(), windowFocused(), io.AppFocusLost(), context.InputEventsQueue().Size, imgui.IsKeyDown(imgui.KeyEnter), imgui.IsKeyDown(imgui.KeyTab), io.KeyCtrl(), io.KeyShift(), io.KeyAlt(), io.KeySuper(), u.text, u.editing, u.dirty, u.errors, selection)
+		count++
+	}
+	h.t.Cleanup(func() {
+		if h.t.Failed() {
+			for n := max(0, count-limit); n < count; n++ {
+				h.t.Log(trace[n%limit])
+			}
+		}
+	})
 }
 
 func TestSelectionWorkflow(t *testing.T) {
 	h := selectionHarness(t)
+	traceSelectionInput(h)
 	v, u := h.v, &h.v.selection
 	if u.rangeValue.start() != 0 || u.rangeValue.end() != v.state.Duration {
 		t.Fatal("initial range did not include whole media")
@@ -82,7 +140,7 @@ func TestSelectionWorkflow(t *testing.T) {
 	}
 	selectionText(h, selectionOut, "00:00:04.000")
 	if u.errors != [2]string{} || u.rangeValue.end() != 4*time.Second {
-		t.Fatal("valid input did not recover from errors")
+		t.Fatalf("valid input did not recover from errors: text=%v errors=%v end=%s editing=%v dirty=%v", u.text, u.errors, u.rangeValue.end(), u.editing, u.dirty)
 	}
 	selectionField(h, selectionIn)
 	imgui.CurrentIO().AddInputCharactersUTF8("00:00:01.750")
@@ -153,6 +211,49 @@ func TestSelectionWorkflow(t *testing.T) {
 		t.Fatal("source replacement retained draft fields")
 	}
 	t.Log("numeric validation, Go/Set boundaries, duration, reset and source replacement passed without audio")
+}
+
+func TestSelectionQueuedInput(t *testing.T) {
+	for _, pairs := range []int{1, 6, 12} {
+		t.Run(fmt.Sprintf("%d_key_transitions", pairs*2), func(t *testing.T) {
+			h := selectionHarness(t)
+			traceSelectionInput(h)
+			io := imgui.CurrentIO()
+			for range pairs {
+				io.AddKeyEvent(imgui.KeyF24, true)
+				io.AddKeyEvent(imgui.KeyF24, false)
+			}
+			selectionText(h, selectionIn, "00:00:01.250")
+			selectionText(h, selectionOut, "00:00:04.500")
+			u := &h.v.selection
+			if u.rangeValue.start() != 1250*time.Millisecond || u.rangeValue.end() != 4500*time.Millisecond || u.errors != [2]string{} {
+				t.Fatalf("queued input moved focus or lost text: range=%+v text=%v errors=%v", u.rangeValue, u.text, u.errors)
+			}
+		})
+	}
+}
+
+func TestSelectionQueuedRecovery(t *testing.T) {
+	h := selectionHarness(t)
+	traceSelectionInput(h)
+	selectionText(h, selectionIn, "00:00:01.250")
+	selectionText(h, selectionOut, "00:00:04.500")
+	selectionText(h, selectionOut, "00:00:00.500")
+	selectionText(h, selectionOut, "invalid")
+	selectionText(h, selectionIn, "00:00:01.500")
+	u := &h.v.selection
+	if u.rangeValue.end() != 4500*time.Millisecond || u.errors[1] == "" {
+		t.Fatal("invalid Out precondition was not established")
+	}
+	io := imgui.CurrentIO()
+	for range 6 {
+		io.AddKeyEvent(imgui.KeyF24, true)
+		io.AddKeyEvent(imgui.KeyF24, false)
+	}
+	selectionText(h, selectionOut, "00:00:04.000")
+	if u.errors != [2]string{} || u.rangeValue.start() != 1500*time.Millisecond || u.rangeValue.end() != 4*time.Second {
+		t.Fatalf("valid input did not recover with queued keys: text=%v errors=%v end=%s", u.text, u.errors, u.rangeValue.end())
+	}
 }
 
 func TestSelectionMarkerDrag(t *testing.T) {
