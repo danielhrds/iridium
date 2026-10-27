@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 )
 
@@ -33,6 +34,11 @@ type State struct {
 	Aspect                                      float64
 	Decoder, Error                              string
 	Drops, DecoderDrops                         int64
+	Position, Duration                          time.Duration
+	HasPosition, HasDuration, Seekable, Seeking bool
+	EOF, Moving                                 bool
+	CompletedMove                               uint64
+	ControlError                                string
 }
 
 type Options struct {
@@ -51,6 +57,7 @@ type Player struct {
 	done                chan struct{}
 	clientMu            sync.Mutex
 	client              *C.video_client
+	transport           transport
 }
 
 func New(options Options) *Player {
@@ -64,8 +71,40 @@ func (p *Player) Snapshot() State       { return p.state.Load().(State) }
 func (p *Player) Done() <-chan struct{} { return p.done }
 func (p *Player) Start()                { p.begin.Store(true); p.signal() }
 func (p *Player) BeginPlayback()        { p.resume.Store(true); p.signal() }
-func (p *Player) Stop()                 { p.stop.Store(true); p.signal() }
-func (p *Player) Shutdown()             { p.cancel(); p.signal() }
+func (p *Player) Stop()                 { p.transport.close(); p.stop.Store(true); p.signal() }
+func (p *Player) Shutdown()             { p.transport.close(); p.cancel(); p.signal() }
+func (p *Player) Paused() bool          { return p.transport.paused(p.Snapshot().Paused) }
+func (p *Player) SetPaused(paused bool) {
+	if p.Snapshot().Loaded && p.transport.setPaused(paused) {
+		p.signal()
+	}
+}
+func (p *Player) Seek(position time.Duration) uint64 {
+	s := p.Snapshot()
+	if !s.Loaded || !s.Seekable || position < 0 {
+		return 0
+	}
+	if s.HasDuration && position > s.Duration {
+		position = s.Duration
+	}
+	id := p.transport.seek(position)
+	if id != 0 {
+		p.signal()
+	}
+	return id
+}
+func (p *Player) Step(direction int) uint64 {
+	s := p.Snapshot()
+	if !s.Loaded || !s.Video || !s.HasPosition || s.Seeking || (direction < 0 && (!s.Seekable || s.Position <= 0)) || (direction > 0 && s.EOF) {
+		return 0
+	}
+	id := p.transport.step(direction)
+	if id != 0 {
+		p.signal()
+	}
+	return id
+}
+func (p *Player) Moving() bool { moving, _ := p.transport.status(); return moving }
 func (p *Player) signal() {
 	p.clientMu.Lock()
 	if p.client != nil {
@@ -74,11 +113,14 @@ func (p *Player) signal() {
 	p.clientMu.Unlock()
 }
 func (p *Player) publish(s State) {
-	if p.state.Load().(State) == s {
+	previous := p.state.Load().(State)
+	if previous == s {
 		return
 	}
 	p.state.Store(s)
-	if p.options.Notify != nil {
+	// Video frame callbacks already wake the UI for position-only updates.
+	previous.Position = s.Position
+	if previous != s && p.options.Notify != nil {
 		p.options.Notify()
 	}
 }
@@ -139,12 +181,15 @@ func option(client *C.video_client, name, value string) error {
 	return nil
 }
 func command(client *C.video_client, args ...string) error {
+	return requestCommand(client, 0, args...)
+}
+func requestCommand(client *C.video_client, request uint64, args ...string) error {
 	var values [3]*C.char
 	for i, arg := range args {
 		values[i] = C.CString(arg)
 		defer C.free(unsafe.Pointer(values[i]))
 	}
-	if code := C.video_command(client, values[0], values[1], values[2]); code < 0 {
+	if code := C.video_command(client, C.uint64_t(request), values[0], values[1], values[2]); code < 0 {
 		return clientError(client, code)
 	}
 	return nil
@@ -200,6 +245,7 @@ func (p *Player) worker() {
 	p.publish(s)
 	var native C.video_state
 	started, stopping := false, false
+	var controls transportWorker
 	for p.context.Err() == nil {
 		if p.stop.Swap(false) {
 			stopping = true
@@ -247,6 +293,13 @@ func (p *Player) worker() {
 			s.Decoder = C.GoString(&native.decoder[0])
 			s.Drops = int64(native.drops)
 			s.DecoderDrops = int64(native.decoder_drops)
+			s.Position, s.HasPosition = secondsDuration(float64(native.position))
+			s.HasPosition = s.HasPosition && native.position_valid != 0
+			s.Duration, s.HasDuration = secondsDuration(float64(native.duration))
+			s.HasDuration = s.HasDuration && native.duration_valid != 0 && s.Duration > 0
+			s.Seekable, s.Seeking, s.EOF = native.seekable != 0, native.seeking != 0, native.eof != 0
+			// keep-open can clear eof-reached while holding the reported end position.
+			s.EOF = s.EOF || (s.Paused && s.HasPosition && s.HasDuration && s.Position >= s.Duration)
 			if native.loaded != 0 && !stopping {
 				s.Loading = false
 				s.Loaded = true
@@ -261,9 +314,14 @@ func (p *Player) worker() {
 				s.Height = 0
 				s.Decoder = ""
 			}
-			p.publish(s)
 		}
-		if p.context.Err() == nil && !p.begin.Load() && !p.resume.Load() && !p.stop.Load() {
+		if !stopping && s.Loaded {
+			controls.update(p, client, &native, &s)
+		}
+		s.Moving, s.CompletedMove = p.transport.status()
+		p.publish(s)
+		controlsReady := !stopping && s.Loaded && controls.ready(p, s)
+		if p.context.Err() == nil && !p.begin.Load() && !p.resume.Load() && !p.stop.Load() && !controlsReady {
 			if C.video_wait(client, ^C.uint(0)) != 0 {
 				fail(errors.New("libmpv wake event failed"))
 				return

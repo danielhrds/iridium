@@ -25,6 +25,7 @@ ID3D11Texture2D *texture;
 ID3D11ShaderResourceView *view;
 UINT resize_width, resize_height;
 bool platform_ready, renderer_ready, closing, minimized, registered;
+bool focused;
 std::wstring dropped_path;
 const char *drop_error;
 std::atomic<HWND> wake_window{nullptr};
@@ -71,6 +72,8 @@ void scale_style(float scale) {
 LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
     if (platform_ready && ImGui_ImplWin32_WndProcHandler(hwnd, message, wparam, lparam)) return 1;
     switch (message) {
+    case WM_SETFOCUS: focused=true; return 0;
+    case WM_KILLFOCUS: focused=false; return 0;
     case WM_APP + 1: wake_pending.store(false); return 0;
     case WM_ENTERSIZEMOVE: SetTimer(hwnd, 1, 16, nullptr); return 0;
     case WM_EXITSIZEMOVE: KillTimer(hwnd, 1); return 0;
@@ -127,7 +130,7 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
 extern "C" int host_open(void *context) {
     error_text[0] = 0;
     if (window || device) { snprintf(error_text, sizeof(error_text), "Desktop host is already open"); return 0; }
-    closing = minimized = false;
+    closing = minimized = focused = false;
     resize_width = resize_height = 0;
     wake_pending.store(false);
     dropped_path.clear(); drop_error = nullptr;
@@ -203,6 +206,7 @@ extern "C" void host_wake() {
     HWND target = wake_window.load();
     if (target && !wake_pending.exchange(true) && !PostMessageW(target, WM_APP+1, 0, 0)) wake_pending.store(false);
 }
+extern "C" int host_focused() { return focused; }
 extern "C" int host_take_drop(char **path) {
     *path = nullptr;
     if (drop_error) {

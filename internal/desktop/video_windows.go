@@ -39,6 +39,10 @@ type Preview struct {
 	picker        *filePicker
 	closing       bool
 	importError   string
+	seekPosition  float32
+	scrubbing     bool
+	seekResume    bool
+	seekFinish    uint64
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -88,6 +92,7 @@ func (v *Preview) update(skip bool) {
 		return
 	}
 	v.state = v.player.Snapshot()
+	v.updateTransport()
 	if v.state.Error != "" {
 		v.fail(errors.New(v.state.Error))
 	}

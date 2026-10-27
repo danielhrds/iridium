@@ -84,6 +84,13 @@ func smokeWait(signal uintptr, timeout uint32) uint32 {
 	return uint32(C.signal_wait(C.uintptr_t(signal), C.uint(timeout)))
 }
 func smokeCloseSignal(signal uintptr) bool { return C.signal_close(C.uintptr_t(signal)) != 0 }
+func smokeFocus(focused bool) bool {
+	var value C.int
+	if focused {
+		value = 1
+	}
+	return C.smoke_focus(value) != 0
+}
 func smokeDrop(first, second string) error {
 	a := C.CString(first)
 	defer C.free(unsafe.Pointer(a))

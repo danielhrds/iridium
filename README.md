@@ -22,7 +22,9 @@ Versions and SHA256 hashes are recorded in `scripts/native-inputs.json` and `scr
 
 The first build copies the verified runtime beside the executable. Later builds reuse it. To use a different location, pass `-mpv '<DLL path>'` before the video path.
 
-Use **File → Open** or drop one video onto the window. The **Source** panel shows its path and streams. Metadata inspection uses `ffprobe.exe` beside the application or in PATH; pass `-ffprobe '<EXE path>'` to select it explicitly. Preview still works if ffprobe is missing. Playback controls are not available yet.
+Use **File → Open** or drop one video onto the window. The **Source** panel shows its path and streams. Metadata inspection uses `ffprobe.exe` beside the application or in PATH; pass `-ffprobe '<EXE path>'` to select it explicitly. Preview still works if ffprobe is missing.
+
+In **Preview**, use Play/Pause or **Space**. Holding the position slider pauses playback and requests precise previews; release resumes only if it was playing before, after the final seek finishes. Use **,** / **.** for the previous/next frame. Stepping pauses playback; backward stepping may be slow. Play restarts at the beginning after EOF. Timecodes use `HH:MM:SS.mmm`.
 
 `go mod tidy` currently fails on the upstream `rquired` build tag because the selected snapshot omits its packaging files. The build and checks use the verified subset directly.
 

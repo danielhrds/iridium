@@ -1,0 +1,131 @@
+package playback
+
+import (
+	"math"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestTransportRetainsLatestSeek(t *testing.T) {
+	var control transport
+	first := control.seek(time.Second)
+	_, active := control.take(true, true)
+	if active.id != first {
+		t.Fatal("first seek not delivered")
+	}
+	var last uint64
+	for i := 0; i < 10000; i++ {
+		last = control.seek(time.Duration(i) * time.Millisecond)
+	}
+	if control.step(1) != 0 {
+		t.Fatal("step accepted while seeking")
+	}
+	if control.ready(true, false) {
+		t.Fatal("pending seek bypassed the in-flight limit")
+	}
+	control.finishMove(first)
+	if moving, _ := control.status(); !moving {
+		t.Fatal("pending target was lost")
+	}
+	_, pending := control.take(true, true)
+	if pending.id != last || pending.position != 9999*time.Millisecond {
+		t.Fatalf("wrong latest seek: %+v", pending)
+	}
+	control.finishMove(last)
+	if moving, completed := control.status(); moving || completed != last {
+		t.Fatal("move did not finish")
+	}
+}
+
+func TestPauseAcknowledgementCannotOverwriteNewerRequest(t *testing.T) {
+	var control transport
+	control.setPaused(true)
+	first, _ := control.take(true, false)
+	control.setPaused(false)
+	control.finishPause(first.id)
+	if control.paused(true) {
+		t.Fatal("stale acknowledgement overwrote resume")
+	}
+	last, _ := control.take(true, false)
+	control.finishPause(last.id)
+	if !control.paused(true) {
+		t.Fatal("confirmed request did not return to actual state")
+	}
+}
+
+func TestStepsAreBoundedAndStopRejectsCommands(t *testing.T) {
+	var control transport
+	id := control.step(-1)
+	pause, move := control.take(true, true)
+	if id == 0 || move.id != id || move.kind != moveBackward || !pause.paused {
+		t.Fatal("step did not request pause and backward motion")
+	}
+	if control.step(1) != 0 {
+		t.Fatal("second step accepted while busy")
+	}
+	control.finishMove(id)
+	if control.step(1) == 0 {
+		t.Fatal("step refused after completion")
+	}
+	control.close()
+	if control.setPaused(false) || control.seek(time.Second) != 0 || control.step(1) != 0 || control.ready(true, true) {
+		t.Fatal("commands accepted after stop")
+	}
+}
+
+func TestConcurrentTransportRequests(t *testing.T) {
+	var control transport
+	var workers sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		workers.Go(func() {
+			for n := 0; n < 1000; n++ {
+				control.setPaused(n%2 == 0)
+				control.seek(time.Duration(n) * time.Millisecond)
+				control.paused(false)
+			}
+		})
+	}
+	workers.Wait()
+	last := control.seek(3 * time.Second)
+	_, move := control.take(true, true)
+	if move.id != last || move.position != 3*time.Second {
+		t.Fatal("concurrent requests lost the final target")
+	}
+}
+
+func TestScrubbingPreservesFinalExactSeek(t *testing.T) {
+	var control transport
+	first := control.seek(time.Second)
+	_, active := control.take(false, true)
+	if active.kind != moveSeek || active.id != first {
+		t.Fatal("exact preview request was not delivered")
+	}
+	for n := 0; n < 10000; n++ {
+		control.seek(time.Duration(n) * time.Millisecond)
+	}
+	final := control.seek(4250 * time.Millisecond)
+	if control.ready(false, false) {
+		t.Fatal("scrubbing bypassed the in-flight command limit")
+	}
+	control.finishMove(first)
+	_, pending := control.take(false, true)
+	if pending.id != final || pending.kind != moveSeek || pending.position != 4250*time.Millisecond {
+		t.Fatalf("final exact target was lost: %+v", pending)
+	}
+	control.finishMove(final)
+	if moving, completed := control.status(); moving || completed != final {
+		t.Fatal("final exact seek did not finish")
+	}
+}
+
+func TestPlaybackSecondsValidation(t *testing.T) {
+	for _, input := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -1, 1e100} {
+		if _, ok := secondsDuration(input); ok {
+			t.Fatalf("accepted invalid seconds %g", input)
+		}
+	}
+	if value, ok := secondsDuration(1.23456789); !ok || value != 1234567890*time.Nanosecond {
+		t.Fatalf("lost fractional timing: %s, %t", value, ok)
+	}
+}

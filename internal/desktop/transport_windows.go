@@ -1,0 +1,121 @@
+package desktop
+
+import (
+	"time"
+
+	"github.com/AllenDang/cimgui-go/imgui"
+)
+
+func (v *Preview) controlsAvailable() bool {
+	return v.player != nil && v.ready && v.playing && v.state.Loaded && v.failure == nil && !v.retiring && !v.closing
+}
+
+func (v *Preview) TogglePlayback() {
+	if !v.controlsAvailable() {
+		return
+	}
+	v.seekResume = false
+	v.seekFinish = 0
+	paused := v.player.Paused()
+	if paused && v.state.EOF && v.player.Seek(0) == 0 {
+		return
+	}
+	v.player.SetPaused(!paused)
+}
+
+func (v *Preview) Seek(position time.Duration) uint64 {
+	if !v.controlsAvailable() {
+		return 0
+	}
+	return v.player.Seek(position)
+}
+
+func (v *Preview) Step(direction int) uint64 {
+	if !v.controlsAvailable() {
+		return 0
+	}
+	v.seekResume = false
+	v.seekFinish = 0
+	return v.player.Step(direction)
+}
+
+func (v *Preview) updateTransport() {
+	if !v.controlsAvailable() || v.state.Error != "" {
+		v.scrubbing, v.seekResume, v.seekFinish = false, false, 0
+		return
+	}
+	if v.scrubbing && !windowFocused() {
+		v.scrubbing = false
+	}
+	if v.scrubbing || v.player.Moving() || v.state.Seeking || v.state.CompletedMove < v.seekFinish {
+		return
+	}
+	v.seekFinish = 0
+	if v.seekResume {
+		v.seekResume = false
+		if v.state.ControlError == "" {
+			v.player.SetPaused(false)
+		}
+	}
+}
+
+func (v *Preview) DrawTransport() {
+	available := v.controlsAvailable()
+	io := imgui.CurrentIO()
+	// ImGui's AppFocusLost is an event flag cleared at EndFrame, not persistent focus.
+	focused := windowFocused() && v.picker == nil && !v.wantDialog
+	imgui.BeginDisabledV(!available)
+	label := "Play"
+	if available && !v.player.Paused() {
+		label = "Pause"
+	}
+	if imgui.ButtonV(label+"###playback", imgui.Vec2{X: imgui.FrameHeight() * 3}) && focused {
+		v.TogglePlayback()
+	}
+	imgui.SameLine()
+	imgui.TextUnformatted(timecode(v.state.Position, available && v.state.HasPosition) + " / " + timecode(v.state.Duration, available && v.state.HasDuration))
+	imgui.EndDisabled()
+
+	imgui.BeginDisabledV(!available || !v.state.Seekable || !v.state.HasDuration)
+	if !v.scrubbing && (v.player == nil || !v.player.Moving()) {
+		v.seekPosition = float32(v.state.Position.Seconds())
+	}
+	imgui.SetNextItemWidth(-1)
+	changed := imgui.SliderFloatV("##position", &v.seekPosition, 0, float32(v.state.Duration.Seconds()), "", imgui.SliderFlagsNoInput)
+	if imgui.IsItemActivated() && available && focused {
+		if v.seekFinish == 0 && !v.seekResume {
+			v.seekResume = !v.player.Paused()
+		}
+		v.scrubbing = true
+		v.player.SetPaused(true)
+	}
+	if changed && available && focused {
+		v.seekFinish = v.Seek(time.Duration(float64(v.seekPosition) * float64(time.Second)))
+	}
+	if v.scrubbing && (!imgui.IsItemActive() || !focused) {
+		v.scrubbing = false
+		// The latest drag request is already exact; do not repeat it on release.
+		v.updateTransport()
+	}
+	if imgui.IsItemHovered() {
+		imgui.SetTooltip("Space: play/pause   ,: previous frame   .: next frame")
+	}
+	imgui.EndDisabled()
+	if available && v.state.ControlError != "" {
+		imgui.PushTextWrapPos()
+		imgui.TextUnformatted(v.state.ControlError)
+		imgui.PopTextWrapPos()
+	}
+	if !available || !focused || io.WantTextInput() || io.KeyCtrl() || io.KeyAlt() || io.KeyShift() || io.KeySuper() || imgui.IsAnyItemActive() || imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup) {
+		return
+	}
+	if imgui.IsKeyPressedBoolV(imgui.KeySpace, false) {
+		v.TogglePlayback()
+	}
+	if imgui.IsKeyPressedBoolV(imgui.KeyComma, false) {
+		v.Step(-1)
+	}
+	if imgui.IsKeyPressedBoolV(imgui.KeyPeriod, false) {
+		v.Step(1)
+	}
+}

@@ -53,6 +53,7 @@ func main() {
 			imgui.SetNextWindowSizeV(imgui.Vec2{X: size.X*0.68 - 15, Y: size.Y - menuHeight - 20}, imgui.CondOnce)
 			imgui.SetNextWindowPosV(imgui.Vec2{X: position.X + 10, Y: position.Y + menuHeight + 10}, imgui.CondOnce, imgui.Vec2{})
 			if imgui.BeginV("Preview", &showPreview, 0) {
+				preview.DrawTransport()
 				preview.Draw()
 			}
 			imgui.End()

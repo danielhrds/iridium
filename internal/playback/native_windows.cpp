@@ -15,8 +15,8 @@ struct video_client {
 #define API(name) decltype(&name) name##_fn = nullptr
     API(mpv_create); API(mpv_client_api_version); API(mpv_set_option_string);
     API(mpv_initialize); API(mpv_set_wakeup_callback); API(mpv_command_async);
-    API(mpv_wait_event); API(mpv_get_property); API(mpv_get_property_string);
-    API(mpv_free); API(mpv_terminate_destroy); API(mpv_error_string); API(mpv_observe_property);
+    API(mpv_wait_event); API(mpv_get_property);
+    API(mpv_terminate_destroy); API(mpv_error_string); API(mpv_observe_property);
     API(mpv_render_context_create); API(mpv_render_context_set_update_callback);
     API(mpv_render_context_free); API(mpv_render_context_update);
     API(mpv_render_context_render); API(mpv_render_context_report_swap);
@@ -64,8 +64,8 @@ extern "C" video_client *video_client_open(const char *path,char *error,int capa
 #define LOAD(name) c->name##_fn=(decltype(c->name##_fn))GetProcAddress(c->library,#name); if (!c->name##_fn) {snprintf(error,capacity,"Missing libmpv symbol: %s",#name);video_client_close(c);return nullptr;}
     LOAD(mpv_create); LOAD(mpv_client_api_version); LOAD(mpv_set_option_string);
     LOAD(mpv_initialize); LOAD(mpv_set_wakeup_callback); LOAD(mpv_command_async);
-    LOAD(mpv_wait_event); LOAD(mpv_get_property); LOAD(mpv_get_property_string);
-    LOAD(mpv_free); LOAD(mpv_terminate_destroy); LOAD(mpv_error_string); LOAD(mpv_observe_property);
+    LOAD(mpv_wait_event); LOAD(mpv_get_property);
+    LOAD(mpv_terminate_destroy); LOAD(mpv_error_string); LOAD(mpv_observe_property);
     LOAD(mpv_render_context_create); LOAD(mpv_render_context_set_update_callback);
     LOAD(mpv_render_context_free); LOAD(mpv_render_context_update);
     LOAD(mpv_render_context_render); LOAD(mpv_render_context_report_swap);
@@ -86,49 +86,82 @@ extern "C" int video_initialize(video_client *c) {
     int result=c->mpv_initialize_fn(c->handle);
     if (result<0) return result;
     c->mpv_set_wakeup_callback_fn(c->handle,client_wake,c->signal);
-    const char *properties[]={"idle-active","vo-configured","pause","video-params","video-dec-params","hwdec-current","frame-drop-count","decoder-frame-drop-count"};
+    const struct { const char *name; mpv_format format; } properties[] = {
+        {"idle-active",MPV_FORMAT_FLAG}, {"vo-configured",MPV_FORMAT_FLAG}, {"pause",MPV_FORMAT_FLAG},
+        {"video-params",MPV_FORMAT_NONE}, {"video-dec-params",MPV_FORMAT_NONE},
+        {"hwdec-current",MPV_FORMAT_STRING}, {"frame-drop-count",MPV_FORMAT_INT64}, {"decoder-frame-drop-count",MPV_FORMAT_INT64},
+        {"time-pos",MPV_FORMAT_DOUBLE}, {"duration",MPV_FORMAT_DOUBLE}, {"seekable",MPV_FORMAT_FLAG},
+        {"seeking",MPV_FORMAT_FLAG}, {"eof-reached",MPV_FORMAT_FLAG}
+    };
     for (unsigned i=0;i<sizeof(properties)/sizeof(properties[0]);++i) {
-        result=c->mpv_observe_property_fn(c->handle,i+1,properties[i],MPV_FORMAT_NONE);
+        result=c->mpv_observe_property_fn(c->handle,i+1,properties[i].name,properties[i].format);
         if (result<0) return result;
     }
     return 0;
 }
-extern "C" int video_command(video_client *c,const char *a,const char *b,const char *d) {
+extern "C" int video_command(video_client *c,uint64_t request,const char *a,const char *b,const char *d) {
     const char *args[]={a,b,d,nullptr};
-    return c->mpv_command_async_fn(c->handle,0,args);
+    return c->mpv_command_async_fn(c->handle,request,args);
 }
 extern "C" void video_signal(video_client *c) {SetEvent(c->signal);}
 extern "C" int video_wait(video_client *c,unsigned milliseconds) {return (int)WaitForSingleObject(c->signal,milliseconds);}
 extern "C" int video_poll(video_client *c,video_state *s) {
     s->loaded=s->ended=0;
     int changed=0;
+    bool sync_position=false;
     for (;;) {
         auto event=c->mpv_wait_event_fn(c->handle,0);
         if (event->event_id==MPV_EVENT_NONE) break;
         ++changed;
-        if (event->error<0) s->error=event->error;
+        if (event->event_id==MPV_EVENT_COMMAND_REPLY && event->reply_userdata) {
+            if (event->reply_userdata & 1) { s->pause_reply=event->reply_userdata; s->pause_error=event->error; }
+            else { s->move_reply=event->reply_userdata; s->move_error=event->error; sync_position=true; }
+        } else if (event->error<0) s->error=event->error;
+        if (event->event_id==MPV_EVENT_PLAYBACK_RESTART) { ++s->restart; sync_position=true; }
         if (event->event_id==MPV_EVENT_FILE_LOADED) s->loaded=1;
         if (event->event_id==MPV_EVENT_END_FILE) {
             auto end=(mpv_event_end_file*)event->data;
             s->ended=1;
             if (end->error<0) s->error=end->error;
         }
+        if (event->event_id==MPV_EVENT_PROPERTY_CHANGE) {
+            auto p=(mpv_event_property*)event->data;
+            bool valid=p->data && p->format!=MPV_FORMAT_NONE;
+            int flag=valid && p->format==MPV_FORMAT_FLAG ? *(int*)p->data : 0;
+            int64_t integer=valid && p->format==MPV_FORMAT_INT64 ? *(int64_t*)p->data : 0;
+            double number=valid && p->format==MPV_FORMAT_DOUBLE ? *(double*)p->data : 0;
+            switch (event->reply_userdata) {
+            case 1: s->idle=flag; break;
+            case 2: s->video=flag; break;
+            case 3: s->paused=flag; break;
+            case 4:
+                s->width=s->height=0; s->aspect=0;
+                c->mpv_get_property_fn(c->handle,"video-params/w",MPV_FORMAT_INT64,&s->width);
+                c->mpv_get_property_fn(c->handle,"video-params/h",MPV_FORMAT_INT64,&s->height);
+                c->mpv_get_property_fn(c->handle,"video-params/aspect",MPV_FORMAT_DOUBLE,&s->aspect);
+                break;
+            case 5:
+                // video-params reflects video-rotate=no; projection needs original metadata.
+                s->rotation=0;
+                c->mpv_get_property_fn(c->handle,"video-dec-params/rotate",MPV_FORMAT_INT64,&s->rotation);
+                break;
+            case 6: snprintf(s->decoder,sizeof(s->decoder),"%s",valid ? *(char**)p->data : ""); break;
+            case 7: s->drops=integer; break;
+            case 8: s->decoder_drops=integer; break;
+            case 9: s->position=number; s->position_valid=valid; break;
+            case 10: s->duration=number; s->duration_valid=valid; break;
+            case 11: s->seekable=flag; break;
+            case 12: s->seeking=flag; break;
+            case 13: s->eof=flag; break;
+            }
+        }
     }
     if (!changed) return 0;
-    c->mpv_get_property_fn(c->handle,"idle-active",MPV_FORMAT_FLAG,&s->idle);
-    c->mpv_get_property_fn(c->handle,"vo-configured",MPV_FORMAT_FLAG,&s->video);
-    c->mpv_get_property_fn(c->handle,"pause",MPV_FORMAT_FLAG,&s->paused);
-    s->width=s->height=s->rotation=0; s->aspect=0;
-    c->mpv_get_property_fn(c->handle,"video-params/w",MPV_FORMAT_INT64,&s->width);
-    c->mpv_get_property_fn(c->handle,"video-params/h",MPV_FORMAT_INT64,&s->height);
-    // video-params reflects video-rotate=no; the Go projection needs source metadata.
-    c->mpv_get_property_fn(c->handle,"video-dec-params/rotate",MPV_FORMAT_INT64,&s->rotation);
-    c->mpv_get_property_fn(c->handle,"video-params/aspect",MPV_FORMAT_DOUBLE,&s->aspect);
-    c->mpv_get_property_fn(c->handle,"frame-drop-count",MPV_FORMAT_INT64,&s->drops);
-    c->mpv_get_property_fn(c->handle,"decoder-frame-drop-count",MPV_FORMAT_INT64,&s->decoder_drops);
-    char *decoder=c->mpv_get_property_string_fn(c->handle,"hwdec-current");
-    snprintf(s->decoder,sizeof(s->decoder),"%s",decoder?decoder:"");
-    if (decoder) c->mpv_free_fn(decoder);
+    if (sync_position) {
+        // Property notifications may lag the command/restart event in this batch.
+        s->position_valid=c->mpv_get_property_fn(c->handle,"time-pos",MPV_FORMAT_DOUBLE,&s->position)>=0;
+        // Flags stay notification-owned: a transient query can mask coalesced pause updates.
+    }
     return changed;
 }
 extern "C" video_renderer *video_renderer_open(video_client *c,uintptr_t device,uintptr_t window,char *error,int capacity) {

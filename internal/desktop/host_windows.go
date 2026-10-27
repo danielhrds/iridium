@@ -28,7 +28,8 @@ func desktop_resize_frame() {
 	}
 }
 
-func nativeError() error { return errors.New(C.GoString(C.host_error())) }
+func nativeError() error  { return errors.New(C.GoString(C.host_error())) }
+func windowFocused() bool { return C.host_focused() != 0 }
 
 // Run owns Win32, ImGui and D3D11 calls on one OS thread until the window closes.
 // draw constructs Go widgets on that thread and must not block on I/O or player work.

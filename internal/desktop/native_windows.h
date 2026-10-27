@@ -14,6 +14,7 @@ uintptr_t host_context(void);
 uintptr_t host_window_handle(void);
 unsigned host_wait_timeout(void);
 void host_wake(void);
+int host_focused(void);
 int host_take_drop(char **path);
 typedef struct file_picker file_picker;
 file_picker *picker_create(uintptr_t owner);

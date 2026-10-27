@@ -11,6 +11,21 @@
 #include "mpv/client.h"
 #include "mpv/render_d3d11.h"
 
+extern "C" int smoke_focus(int focused) {
+    static HWND other;
+    HWND owner=(HWND)host_window_handle();
+    if (focused) {
+        if (other) { DestroyWindow(other); other=nullptr; }
+        SetActiveWindow(owner); SetFocus(owner);
+        return GetFocus()==owner;
+    }
+    if (!other) other=CreateWindowExW(0,L"STATIC",L"Video Editor focus test",WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,CW_USEDEFAULT,200,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!other) return 0;
+    ShowWindow(other,SW_SHOWNOACTIVATE); SetActiveWindow(other); SetFocus(other);
+    return GetFocus()==other;
+}
+
 extern "C" int smoke_drop(const char *first, const char *second) {
     wchar_t paths[65536] = {};
     int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, first, -1, paths, 32768);

@@ -27,6 +27,10 @@ func (v *Preview) Open(path string) {
 	v.pendingPath = path
 	v.importError = ""
 	v.ready = false
+	v.scrubbing = false
+	v.seekResume = false
+	v.seekFinish = 0
+	v.seekPosition = 0
 	if v.player != nil {
 		v.retiring = true
 		v.player.Stop()
