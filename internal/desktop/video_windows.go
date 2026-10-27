@@ -1,0 +1,225 @@
+package desktop
+
+/*
+#include "native_windows.h"
+*/
+import "C"
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/playback"
+)
+
+type VideoOptions struct{ MediaPath, LibraryPath string }
+
+type Preview struct {
+	player        *playback.Player
+	renderer      *playback.Renderer
+	texture       *imgui.TextureRef
+	state         playback.State
+	failure       error
+	width, height int
+	ready         bool
+	submitted     bool
+	suspended     bool
+	stopped       bool
+	started       bool
+	playing       bool
+	frames        uint64
+}
+
+func newPreview(options *VideoOptions) *Preview {
+	v := &Preview{}
+	if options != nil && options.MediaPath != "" {
+		v.player = playback.New(playback.Options{MediaPath: options.MediaPath, LibraryPath: options.LibraryPath, Notify: func() { C.host_wake() }})
+	}
+	return v
+}
+func (v *Preview) Snapshot() playback.State { return v.state }
+func (v *Preview) Frames() uint64           { return v.frames }
+func (v *Preview) fail(err error) {
+	if v.failure == nil {
+		v.failure = err
+		if v.player != nil {
+			v.player.Stop()
+		}
+	}
+}
+func (v *Preview) releaseVideo() {
+	if v.renderer != nil {
+		v.renderer.Close()
+		v.renderer = nil
+	}
+	if v.texture != nil {
+		v.texture.Destroy()
+		v.texture = nil
+	}
+	C.host_texture_release()
+	v.ready = false
+}
+func (v *Preview) update(skip bool) {
+	if v.player == nil || v.stopped {
+		return
+	}
+	v.state = v.player.Snapshot()
+	if v.state.Error != "" {
+		v.fail(errors.New(v.state.Error))
+	}
+	if v.failure != nil {
+		if v.renderer != nil {
+			rendered, _ := v.renderer.Render(0, false, true)
+			if rendered {
+				v.renderer.ReportSwap()
+			}
+		}
+		if v.state.Idle && !v.state.Video {
+			v.releaseVideo()
+			v.player.Shutdown()
+			v.stopped = true
+		}
+		return
+	}
+	if !v.state.Ready {
+		return
+	}
+	if v.started && v.state.Idle && !v.state.Video && !v.state.Loading {
+		v.releaseVideo()
+		v.player.Shutdown()
+		v.stopped = true
+		return
+	}
+	if v.renderer == nil {
+		renderer, err := v.player.NewRenderer(uintptr(C.host_device()), uintptr(C.host_window_handle()))
+		if err != nil {
+			v.fail(err)
+			return
+		}
+		v.renderer = renderer
+		v.player.Start()
+		v.started = true
+	}
+	dirty := false
+	if v.state.Video && v.state.Width > 0 && v.state.Height > 0 && (v.width != v.state.Width || v.height != v.state.Height) {
+		if C.host_texture(C.int(v.state.Width), C.int(v.state.Height), nil) == 0 {
+			v.fail(nativeError())
+			return
+		}
+		if v.texture == nil {
+			v.texture = imgui.NewTextureRefTextureID(imgui.TextureID(C.host_texture_id()))
+		} else {
+			v.texture.SetTexID(imgui.TextureID(C.host_texture_id()))
+		}
+		v.width, v.height = v.state.Width, v.state.Height
+		v.ready = false
+		dirty = true
+	}
+	discard := skip || v.texture == nil
+	rendered, err := v.renderer.Render(uintptr(C.host_video_texture()), dirty || v.suspended, discard)
+	v.suspended = discard
+	if err != nil {
+		v.fail(err)
+		return
+	}
+	if rendered {
+		if discard {
+			v.renderer.ReportSwap()
+		} else {
+			v.ready = true
+			v.submitted = true
+			v.frames++
+		}
+	}
+}
+func (v *Preview) presented() {
+	if v.submitted {
+		v.renderer.ReportSwap()
+		v.submitted = false
+	}
+	if v.ready && v.state.Loaded && !v.playing {
+		v.player.BeginPlayback()
+		v.playing = true
+	}
+}
+func (v *Preview) Draw() {
+	if v.failure != nil {
+		imgui.TextUnformatted("Cannot preview this video.")
+		imgui.PushTextWrapPos()
+		imgui.TextUnformatted(v.failure.Error())
+		imgui.PopTextWrapPos()
+		return
+	}
+	if v.player == nil || v.stopped {
+		imgui.TextUnformatted("No video loaded.")
+		return
+	}
+	if !v.ready {
+		message := "Loading video..."
+		if v.state.Loaded && !v.state.Video {
+			message = "This file has no video output."
+		}
+		imgui.TextUnformatted(message)
+		return
+	}
+	origin, size := imgui.CursorScreenPos(), imgui.ContentRegionAvail()
+	aspect := v.state.Aspect
+	if aspect <= 0 {
+		aspect = float64(v.width) / float64(v.height)
+	}
+	corners, ok := fitVideo(float64(size.X), float64(size.Y), aspect, v.state.Rotation)
+	if !ok {
+		return
+	}
+	points := [4]imgui.Vec2{}
+	for i, p := range corners {
+		points[i] = imgui.Vec2{X: origin.X + float32(p.X), Y: origin.Y + float32(p.Y)}
+	}
+	draw := imgui.WindowDrawList()
+	draw.PushClipRect(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y})
+	draw.AddRectFilled(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, 0xff000000)
+	draw.AddImageQuadV(*v.texture, points[0], points[1], points[2], points[3], imgui.Vec2{}, imgui.Vec2{X: 1}, imgui.Vec2{X: 1, Y: 1}, imgui.Vec2{Y: 1}, 0xffffffff)
+	draw.PopClipRect()
+	imgui.Dummy(size)
+}
+func (v *Preview) close() error {
+	if v.player == nil {
+		return nil
+	}
+	v.player.Stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s := v.player.Snapshot()
+		if !s.Ready || (s.Idle && !s.Video) {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("video did not stop before renderer shutdown")
+		}
+		C.host_events(10)
+		if v.renderer != nil {
+			rendered, err := v.renderer.Render(0, false, true)
+			if err != nil {
+				return err
+			}
+			if rendered {
+				v.renderer.ReportSwap()
+			}
+		}
+	}
+	v.releaseVideo()
+	v.player.Shutdown()
+	for {
+		select {
+		case <-v.player.Done():
+			return nil
+		default:
+		}
+		if time.Now().After(deadline) {
+			return errors.New("libmpv worker did not shut down")
+		}
+		C.host_events(10)
+	}
+}

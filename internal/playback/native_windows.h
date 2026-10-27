@@ -1,0 +1,29 @@
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct video_client video_client;
+typedef struct video_renderer video_renderer;
+typedef struct video_state {
+    int idle, video, paused, loaded, ended, error;
+    int64_t width, height, rotation, drops, decoder_drops;
+    double aspect;
+    char decoder[32];
+} video_state;
+video_client *video_client_open(const char *path, char *error, int capacity);
+int video_option(video_client *client, const char *name, const char *value);
+int video_initialize(video_client *client);
+int video_command(video_client *client, const char *a, const char *b, const char *c);
+int video_poll(video_client *client, video_state *state);
+void video_error(video_client *client, int code, char *error, int capacity);
+void video_signal(video_client *client);
+int video_wait(video_client *client, unsigned milliseconds);
+int video_client_close(video_client *client);
+video_renderer *video_renderer_open(video_client *client, uintptr_t device, uintptr_t window, char *error, int capacity);
+int video_render(video_renderer *renderer, uintptr_t target, int force, int skip);
+void video_swap(video_renderer *renderer);
+void video_renderer_close(video_renderer *renderer);
+#ifdef __cplusplus
+}
+#endif

@@ -1,6 +1,6 @@
 # Video Editor
 
-Offline video editor for Windows 11 x64, written in Go. The current build contains the Dear ImGui/D3D11 desktop shell.
+Offline video editor for Windows 11 x64, written in Go, with a Dear ImGui/D3D11 video preview.
 
 ## Build
 
@@ -12,12 +12,15 @@ $tools = @{
     ToolchainDirectory = '<path-to-w64devkit>'
 }
 .\scripts\native-deps.ps1 -BindingSource '<path-to-pinned-cimgui-go>'
+.\scripts\native-deps.ps1 -WithMpv -MpvHeaderSource '<path-to-include/mpv>'
 .\scripts\dev.ps1 check @tools
-.\scripts\dev.ps1 build @tools
-.\bin\video-editor.exe
+.\scripts\dev.ps1 build @tools -MpvDLL '<path-to-pinned-libmpv-2.dll>'
+.\bin\video-editor.exe 'C:\Videos\clip.mp4'
 ```
 
 Versions and SHA256 hashes are recorded in `scripts/native-inputs.json` and `scripts/toolchain-inputs.json`. Dependencies are copied into `.cache/`; the build runs offline.
+
+The first build copies the verified runtime beside the executable. Later builds reuse it. To use a different location, pass `-mpv '<DLL path>'` before the video path. Starting without a video opens an empty preview. File selection and playback controls are not available yet.
 
 `go mod tidy` currently fails on the upstream `rquired` build tag because the selected snapshot omits its packaging files. The build and checks use the verified subset directly.
 

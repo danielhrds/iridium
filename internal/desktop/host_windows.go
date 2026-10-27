@@ -33,6 +33,14 @@ func nativeError() error { return errors.New(C.GoString(C.host_error())) }
 // Run owns Win32, ImGui and D3D11 calls on one OS thread until the window closes.
 // draw constructs Go widgets on that thread and must not block on I/O or player work.
 func Run(draw func()) (err error) {
+	return run(nil, func(*Preview) { draw() })
+}
+
+func RunVideo(options VideoOptions, draw func(*Preview)) error {
+	return run(&options, draw)
+}
+
+func run(options *VideoOptions, draw func(*Preview)) (err error) {
 	if !running.CompareAndSwap(false, true) {
 		return errors.New("desktop host is already running")
 	}
@@ -52,23 +60,32 @@ func Run(draw func()) (err error) {
 	if uintptr(C.host_context()) != uintptr(unsafe.Pointer(imgui.CurrentContext().CData)) {
 		return errors.New("Go/native ImGui context identity mismatch")
 	}
+	preview := newPreview(options)
+	defer func() { err = errors.Join(err, preview.close()) }()
+	rendering := false
 	render := func() {
-		if err != nil {
+		if err != nil || rendering {
 			return
 		}
+		rendering = true
+		defer func() { rendering = false }()
 		switch C.host_new_frame() {
 		case -1:
 			err = nativeError()
 			return
 		case 0:
+			preview.update(true)
 			return
 		}
+		preview.update(false)
 		imgui.NewFrame()
-		draw()
+		draw(preview)
 		imgui.Render()
 		C.host_draw()
 		if C.host_present() == 0 {
 			err = nativeError()
+		} else {
+			preview.presented()
 		}
 	}
 	resizeFrame = render

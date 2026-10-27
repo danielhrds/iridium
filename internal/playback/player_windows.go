@@ -1,0 +1,313 @@
+package playback
+
+/*
+#cgo CPPFLAGS: -I${SRCDIR}/../../.cache/native/mpv/include
+#cgo CXXFLAGS: -std=c++17 -O2
+#cgo LDFLAGS: -static-libgcc -static-libstdc++
+#include <stdlib.h>
+#include "native_windows.h"
+*/
+import "C"
+
+import (
+	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"unsafe"
+)
+
+//go:embed runtime.json
+var runtimeJSON []byte
+
+type State struct {
+	Ready, Loading, Loaded, Idle, Video, Paused bool
+	Width, Height, Rotation                     int
+	Aspect                                      float64
+	Decoder, Error                              string
+	Drops, DecoderDrops                         int64
+}
+
+type Options struct {
+	MediaPath, LibraryPath string
+	Notify                 func()
+}
+
+// Player owns one immutable media request. Client calls run only on its worker.
+// Its renderer must be freed on the render thread before Shutdown is called.
+type Player struct {
+	options             Options
+	context             context.Context
+	cancel              context.CancelFunc
+	state               atomic.Value
+	begin, resume, stop atomic.Bool
+	done                chan struct{}
+	clientMu            sync.Mutex
+	client              *C.video_client
+}
+
+func New(options Options) *Player {
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &Player{options: options, context: ctx, cancel: cancel, done: make(chan struct{})}
+	p.state.Store(State{Loading: true, Idle: true})
+	go p.worker()
+	return p
+}
+func (p *Player) Snapshot() State       { return p.state.Load().(State) }
+func (p *Player) Done() <-chan struct{} { return p.done }
+func (p *Player) Start()                { p.begin.Store(true); p.signal() }
+func (p *Player) BeginPlayback()        { p.resume.Store(true); p.signal() }
+func (p *Player) Stop()                 { p.stop.Store(true); p.signal() }
+func (p *Player) Shutdown()             { p.cancel(); p.signal() }
+func (p *Player) signal() {
+	p.clientMu.Lock()
+	if p.client != nil {
+		C.video_signal(p.client)
+	}
+	p.clientMu.Unlock()
+}
+func (p *Player) publish(s State) {
+	if p.state.Load().(State) == s {
+		return
+	}
+	p.state.Store(s)
+	if p.options.Notify != nil {
+		p.options.Notify()
+	}
+}
+func libraryPath(path string) (string, error) {
+	if path == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(filepath.Dir(exe), "libmpv-2.dll")
+	}
+	return filepath.Abs(path)
+}
+func verifyLibrary(ctx context.Context, path string) error {
+	var pin struct{ Version, SHA256 string }
+	if err := json.Unmarshal(runtimeJSON, &pin); err != nil {
+		return err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open libmpv-2.dll at %q: %w; provide -mpv with its location", path, err)
+	}
+	defer file.Close()
+	digest := sha256.New()
+	buffer := make([]byte, 64<<10)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, readErr := file.Read(buffer)
+		if n > 0 {
+			_, _ = digest.Write(buffer[:n])
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+	if fmt.Sprintf("%x", digest.Sum(nil)) != pin.SHA256 {
+		return fmt.Errorf("libmpv DLL does not match the pinned %s build", pin.Version)
+	}
+	return nil
+}
+func clientError(client *C.video_client, code C.int) error {
+	var message [256]C.char
+	C.video_error(client, code, &message[0], C.int(len(message)))
+	return errors.New(C.GoString(&message[0]))
+}
+func option(client *C.video_client, name, value string) error {
+	n, v := C.CString(name), C.CString(value)
+	defer C.free(unsafe.Pointer(n))
+	defer C.free(unsafe.Pointer(v))
+	if code := C.video_option(client, n, v); code < 0 {
+		return fmt.Errorf("option %s: %w", name, clientError(client, code))
+	}
+	return nil
+}
+func command(client *C.video_client, args ...string) error {
+	var values [3]*C.char
+	for i, arg := range args {
+		values[i] = C.CString(arg)
+		defer C.free(unsafe.Pointer(values[i]))
+	}
+	if code := C.video_command(client, values[0], values[1], values[2]); code < 0 {
+		return clientError(client, code)
+	}
+	return nil
+}
+func (p *Player) worker() {
+	defer close(p.done)
+	s := State{Loading: true, Idle: true}
+	fail := func(err error) { s.Loading = false; s.Error = err.Error(); p.publish(s) }
+	path, err := libraryPath(p.options.LibraryPath)
+	if err == nil {
+		err = verifyLibrary(p.context, path)
+	}
+	if err != nil {
+		fail(err)
+		return
+	}
+	name := C.CString(path)
+	var message [256]C.char
+	client := C.video_client_open(name, &message[0], C.int(len(message)))
+	C.free(unsafe.Pointer(name))
+	if client == nil {
+		fail(errors.New(C.GoString(&message[0])))
+		return
+	}
+	defer func() {
+		p.clientMu.Lock()
+		p.client = nil
+		p.clientMu.Unlock()
+		if C.video_client_close(client) != 0 {
+			fail(errors.New("libmpv renderer remained active during player shutdown"))
+		}
+	}()
+	p.clientMu.Lock()
+	p.client = client
+	p.clientMu.Unlock()
+	options := [][2]string{{"config", "no"}, {"terminal", "no"}, {"vo", "libmpv"}, {"hwdec", "d3d11va"}, {"video-rotate", "no"}, {"keepaspect", "no"}, {"idle", "yes"}, {"keep-open", "yes"}, {"pause", "yes"}, {"osc", "no"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"access-references", "no"}, {"demuxer-max-bytes", "64MiB"}, {"demuxer-max-back-bytes", "16MiB"}}
+	for _, pair := range options {
+		if err := option(client, pair[0], pair[1]); err != nil {
+			fail(err)
+			return
+		}
+	}
+	if code := C.video_initialize(client); code < 0 {
+		fail(clientError(client, code))
+		return
+	}
+	s.Ready = true
+	p.publish(s)
+	var native C.video_state
+	started, stopping := false, false
+	for p.context.Err() == nil {
+		if p.stop.Swap(false) {
+			stopping = true
+			p.begin.Store(false)
+			s.Loaded = false
+			s.Loading = false
+			p.publish(s)
+			if err := command(client, "stop"); err != nil {
+				fail(err)
+			}
+		}
+		if p.begin.Swap(false) && !started && !stopping {
+			started = true
+			input, err := filepath.Abs(p.options.MediaPath)
+			if err == nil {
+				var info os.FileInfo
+				info, err = os.Stat(input)
+				if err == nil && !info.Mode().IsRegular() {
+					err = errors.New("input must be a regular local video file")
+				}
+			}
+			if err == nil {
+				err = p.context.Err()
+			}
+			if err == nil {
+				err = command(client, "loadfile", input, "replace")
+			}
+			if err != nil {
+				fail(err)
+			}
+		}
+		if p.resume.Swap(false) && started && !stopping {
+			if err := command(client, "set", "pause", "no"); err != nil {
+				fail(err)
+			}
+		}
+		if C.video_poll(client, &native) > 0 {
+			s.Idle = native.idle != 0
+			s.Video = native.video != 0
+			s.Paused = native.paused != 0
+			s.Width = int(native.width)
+			s.Height = int(native.height)
+			s.Rotation = int(native.rotation)
+			s.Aspect = float64(native.aspect)
+			s.Decoder = C.GoString(&native.decoder[0])
+			s.Drops = int64(native.drops)
+			s.DecoderDrops = int64(native.decoder_drops)
+			if native.loaded != 0 && !stopping {
+				s.Loading = false
+				s.Loaded = true
+			}
+			if native.error < 0 {
+				s.Loading = false
+				s.Loaded = false
+				s.Error = clientError(client, native.error).Error()
+			}
+			if stopping && s.Idle && !s.Video {
+				s.Width = 0
+				s.Height = 0
+				s.Decoder = ""
+			}
+			p.publish(s)
+		}
+		if p.context.Err() == nil && !p.begin.Load() && !p.resume.Load() && !p.stop.Load() {
+			if C.video_wait(client, ^C.uint(0)) != 0 {
+				fail(errors.New("libmpv wake event failed"))
+				return
+			}
+		}
+	}
+}
+
+// Renderer is confined to the application's D3D11 render thread.
+type Renderer struct {
+	native *C.video_renderer
+	client *C.video_client
+}
+
+func (p *Player) NewRenderer(device, window uintptr) (*Renderer, error) {
+	if !p.Snapshot().Ready || p.context.Err() != nil {
+		return nil, errors.New("libmpv player is not ready")
+	}
+	p.clientMu.Lock()
+	client := p.client
+	p.clientMu.Unlock()
+	if client == nil {
+		return nil, errors.New("libmpv player has closed")
+	}
+	var message [256]C.char
+	native := C.video_renderer_open(client, C.uintptr_t(device), C.uintptr_t(window), &message[0], C.int(len(message)))
+	if native == nil {
+		return nil, errors.New(C.GoString(&message[0]))
+	}
+	return &Renderer{native, client}, nil
+}
+func (r *Renderer) Render(target uintptr, force, skip bool) (bool, error) {
+	var f, s C.int
+	if force {
+		f = 1
+	}
+	if skip {
+		s = 1
+	}
+	code := C.video_render(r.native, C.uintptr_t(target), f, s)
+	if code < 0 {
+		return false, clientError(r.client, code)
+	}
+	return code > 0, nil
+}
+func (r *Renderer) ReportSwap() { C.video_swap(r.native) }
+func (r *Renderer) Close() {
+	if r != nil && r.native != nil {
+		C.video_renderer_close(r.native)
+		r.native = nil
+	}
+}

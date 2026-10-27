@@ -15,7 +15,9 @@ param(
     [string]$GoExecutable = 'go',
 
     [Parameter(Mandatory = $true)]
-    [string]$ToolchainDirectory
+    [string]$ToolchainDirectory,
+
+    [string]$MpvDLL
 )
 
 Set-StrictMode -Version Latest
@@ -36,7 +38,7 @@ foreach ($compiler in $toolchain.executables) {
     }
     if ((Get-FileHash -LiteralPath $compilerPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $compiler.sha256) { throw "Pinned compiler SHA256 mismatch: $compilerPath" }
 }
-& (Join-Path $PSScriptRoot 'native-deps.ps1') -WithMpv:($Task -eq 'native-check')
+& (Join-Path $PSScriptRoot 'native-deps.ps1') -WithMpv
 $cacheRoot = Join-Path $projectRoot '.cache'
 $configRoot = Join-Path $cacheRoot 'config'
 $environment = @{
@@ -96,6 +98,15 @@ try {
     } else {
         $outputDirectory = Join-Path $projectRoot 'bin'
         New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null
+        $runtimePath = Join-Path $outputDirectory 'libmpv-2.dll'
+        $runtimePin = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'internal/playback/runtime.json') | ConvertFrom-Json
+        if ($MpvDLL) {
+            $sourceDLL = (Resolve-Path -LiteralPath $MpvDLL).Path
+            if ((Get-FileHash -LiteralPath $sourceDLL -Algorithm SHA256).Hash.ToLowerInvariant() -ne $runtimePin.sha256) { throw 'libmpv runtime SHA256 mismatch.' }
+            if (-not (Test-Path -LiteralPath $runtimePath)) { Copy-Item -LiteralPath $sourceDLL -Destination $runtimePath }
+        }
+        if (-not (Test-Path -LiteralPath $runtimePath)) { throw 'Provide -MpvDLL with the pinned libmpv-2.dll path for the first build.' }
+        if ((Get-FileHash -LiteralPath $runtimePath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $runtimePin.sha256) { throw 'Existing bin/libmpv-2.dll differs from the pinned runtime; it was preserved.' }
         $outputPath = Join-Path $outputDirectory 'video-editor.exe'
         Invoke-Go -Arguments @(
             'build', '-mod=readonly', '-trimpath', '-ldflags=-s -w -H=windowsgui',
