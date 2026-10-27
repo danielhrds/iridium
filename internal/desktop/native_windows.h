@@ -1,0 +1,29 @@
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+int host_open(void *context);
+int host_events(unsigned timeout_ms);
+int host_new_frame(void);
+void host_draw(void);
+int host_present(void);
+unsigned host_close(void);
+const char *host_error(void);
+uintptr_t host_context(void);
+uintptr_t host_window_handle(void);
+unsigned host_wait_timeout(void);
+void host_wake(void);
+int host_texture(int width, int height, const unsigned char *pixels);
+uintptr_t host_texture_id(void);
+void host_texture_release(void);
+void *host_device(void);
+void *host_video_texture(void);
+void host_clear_state(void);
+uintptr_t signal_create(void);
+int signal_set(uintptr_t signal);
+int signal_wait(uintptr_t signal, unsigned timeout_ms);
+int signal_close(uintptr_t signal);
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,17 @@
+{
+  "version": "16.2.0",
+  "target": "x86_64-w64-mingw32",
+  "distribution": "w64devkit 2.10.1",
+  "archiveUrl": "https://github.com/skeeto/w64devkit/releases/download/v2.10.1/w64devkit-x64-2.10.1.7z.exe",
+  "archiveSha256": "add1edf984ce4d473cfeb7c52e0ab38db73a855bba6c7f564d5e16648eb2896a",
+  "executables": [
+    {
+      "name": "gcc.exe",
+      "sha256": "e47ff11a48f1dd4546a0e5ae14913ea582f0c77a4c9a48ceb35ad8d2880fe27d"
+    },
+    {
+      "name": "g++.exe",
+      "sha256": "671ca52a98e6f0c44411f72ad1be386f03c193f83970f7dbd235f4b974e728d2"
+    }
+  ]
+}

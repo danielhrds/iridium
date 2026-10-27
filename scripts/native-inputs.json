@@ -1,0 +1,255 @@
+{
+  "revision": "d048a6c60089ed6908163a4901451ea84e8f51a6",
+  "files": [
+    {
+      "path": "cwrappers/cimgui.h",
+      "sha256": "86cd9daa3df8f65699d3681c81c2bed0e6cf9b9b551837ec9392e443c18c84c1",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/cimgui.h"
+    },
+    {
+      "path": "cwrappers/imgui/backends/imgui_impl_dx11.cpp",
+      "sha256": "e950e61cd5fdcd4db8e79f172e7297703201493c535b74c0ce536a958e389447",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/backends/imgui_impl_dx11.cpp"
+    },
+    {
+      "path": "cwrappers/imgui/backends/imgui_impl_dx11.h",
+      "sha256": "05801209595c1a9e6e47a885106a6e0aebcf477cf389833a87ccf67aa1ba4caa",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/backends/imgui_impl_dx11.h"
+    },
+    {
+      "path": "cwrappers/imgui/backends/imgui_impl_win32.cpp",
+      "sha256": "fc5b0d7b45d49051e0543d41c308a41e7b4ad817d81a91c7570e63c541698188",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/backends/imgui_impl_win32.cpp"
+    },
+    {
+      "path": "cwrappers/imgui/backends/imgui_impl_win32.h",
+      "sha256": "2aaac5531d6b24e2408689203f2eb4a03fcf9f2094bc00794b31e17ce7ca0ad0",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/backends/imgui_impl_win32.h"
+    },
+    {
+      "path": "cwrappers/imgui/docs/BACKENDS.md",
+      "sha256": "a918968c0a677d3eca0907cb75d659304dfb332c67b12e351100b9f5d471b02a",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/docs/BACKENDS.md"
+    },
+    {
+      "path": "cwrappers/imgui/examples/example_win32_directx11/main.cpp",
+      "sha256": "2b2b9facb8187d44ce1bcbbd66c2853ab264bf93f7c8e606aecd7b69a4101b64",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/examples/example_win32_directx11/main.cpp"
+    },
+    {
+      "path": "cwrappers/imgui/imconfig.h",
+      "sha256": "ba5ea77d5f03d943f0a94271dd66f0188e6d48159e551894d2f96bc428748d80",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/imconfig.h"
+    },
+    {
+      "path": "cwrappers/imgui/imgui_internal.h",
+      "sha256": "162b476b635394defe25bdd939781a795741cc6824ce0c4e38cc053582d2411c",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/imgui_internal.h"
+    },
+    {
+      "path": "cwrappers/imgui/imgui.h",
+      "sha256": "b70374310c6ea546ace90dbff934f2c79b07b4ea03d7f12b9af54f152044e32e",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/imgui.h"
+    },
+    {
+      "path": "cwrappers/imgui/imstb_rectpack.h",
+      "sha256": "889b396795202d1457560a797a7242e96f6f132d4b88ca2d69be58bf05e1771f",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/imstb_rectpack.h"
+    },
+    {
+      "path": "cwrappers/imgui/imstb_textedit.h",
+      "sha256": "a985f5fa0ed97353d493b497961e9eef52082edcd045cf6954b69990ec9d0741",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/imstb_textedit.h"
+    },
+    {
+      "path": "cwrappers/imgui/imstb_truetype.h",
+      "sha256": "c51a0f7e7ea760f2366bd3752635ec58e21fccfec4a832501639990ba6ce0528",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/imstb_truetype.h"
+    },
+    {
+      "path": "cwrappers/imgui/LICENSE.txt",
+      "sha256": "173506a2d6f7fb67990d257fb2507f188690eca39060c39469ae7bef43aae2a3",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/cwrappers/imgui/LICENSE.txt"
+    },
+    {
+      "path": "go.mod",
+      "sha256": "3fbe5e4eef9ade929ae9e66732a826dfa0742387f54b45501f2890ebbef1ae2f",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/go.mod"
+    },
+    {
+      "path": "go.sum",
+      "sha256": "e6399b03a63da4c0b19a2b8b7653048d11ab1fec40b2725a05225fb9c6dc5bf2",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/go.sum"
+    },
+    {
+      "path": "imgui/assert.go",
+      "sha256": "7c2e49db714f97960673f68b8695d7cba27bc08dcd331717766676e0fb031f26",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/assert.go"
+    },
+    {
+      "path": "imgui/callbacks.go",
+      "sha256": "cf7394072a8390a9f152bab2dacf34ce423c2d52a7c6125a5dcf795076cfe56b",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/callbacks.go"
+    },
+    {
+      "path": "imgui/cflags.go",
+      "sha256": "93eda45579888877d9fef7da13e503844e43d4f97564518791d432a7c812a8d8",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/cflags.go"
+    },
+    {
+      "path": "imgui/clipboard.go",
+      "sha256": "41b28e5752c21f7567e60713576ebb2241120b6921eba7663c84b3bd601f82e6",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/clipboard.go"
+    },
+    {
+      "path": "imgui/dummy.go",
+      "sha256": "94a40eeaec37869fe95b3d436fff257ac4e3298d624f5c055203601aa3b145ec",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/dummy.go"
+    },
+    {
+      "path": "imgui/enums.go",
+      "sha256": "25b402fa188171ec79ac6470bcdfa6cc1f5074d0c7fef28fe3617dd9597c452b",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/enums.go"
+    },
+    {
+      "path": "imgui/extra_types.go",
+      "sha256": "cc137c88f5aae7f74aeb5a9f9fe63d19f328207486412397be69e03e808b341e",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/extra_types.go"
+    },
+    {
+      "path": "imgui/extra_types.h",
+      "sha256": "8351682e07324e44b80dbea85c6ed20fe7d6ab3b287713707b06b75d1b8632f5",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/extra_types.h"
+    },
+    {
+      "path": "imgui/funcs.go",
+      "sha256": "86a6a7d529332050e5d199d214c3c1418fe24b7be080771b664aedbffd8271bc",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/funcs.go"
+    },
+    {
+      "path": "imgui/input_text.go",
+      "sha256": "60e63a15b0f4cc7b3966cc25c7aed1b22acdb0451e7475b6a23b760734cf551e",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/input_text.go"
+    },
+    {
+      "path": "imgui/structs_accessor.cpp",
+      "sha256": "42c00f6fd3c61b7ed805eb10b1a191cde06919ba9e578a77269ac4aac815f4cf",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/structs_accessor.cpp"
+    },
+    {
+      "path": "imgui/structs_accessor.h",
+      "sha256": "ac79d56877694b4986c85c9a5a0cda0545d2194aeacc294f3c14e43161bdb532",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/structs_accessor.h"
+    },
+    {
+      "path": "imgui/type_accessor.go",
+      "sha256": "0e0af780f8420be14a7f2792d192063f396c46929e7f5323addd553cb77d6c78",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/type_accessor.go"
+    },
+    {
+      "path": "imgui/typedefs.cpp",
+      "sha256": "0efc600cbbdff38926cf1029f902d92f18bf2bf69b2e50dcb7ae6221a538ab4e",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/typedefs.cpp"
+    },
+    {
+      "path": "imgui/typedefs.go",
+      "sha256": "295e1ea8a933c214b9e5b64f99a1fd1d44622ce2e5d98a3d439734db6f7dbdc6",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/typedefs.go"
+    },
+    {
+      "path": "imgui/typedefs.h",
+      "sha256": "2718d56347d9c9fb735bcbc06c66b05ba30596273478b1dad106aa4576ff2f5c",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/typedefs.h"
+    },
+    {
+      "path": "imgui/util.cpp",
+      "sha256": "399041f1be42e6f4581d8e66b39d7c5941da2ffee1e4b11bce154c10a755eef1",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/util.cpp"
+    },
+    {
+      "path": "imgui/util.go",
+      "sha256": "598d9af841e102255994ea46ce56d199f7cde4b3c228bac02c2124c2df5c0b54",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/util.go"
+    },
+    {
+      "path": "imgui/util.h",
+      "sha256": "107a34ce25db0e8f9575a2d77c386c729414b2aac36477600177dbc257f14013",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/util.h"
+    },
+    {
+      "path": "imgui/vector_helpers_test.go",
+      "sha256": "86dac57551e7c023ce7124b021a5ab4965c4c3de7d2265ee882931fa2df8091c",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/vector_helpers_test.go"
+    },
+    {
+      "path": "imgui/vector_helpers.go",
+      "sha256": "9b9a37d05acf1f6d9e6c3613a35361ac2c5f3e249b6d0b23738042f5da7ca608",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/vector_helpers.go"
+    },
+    {
+      "path": "imgui/wrapper.cpp",
+      "sha256": "e1d11ea62d287b48554aa07519d5e24cf1045f928cc35c07c9e831fd1a5ddbf7",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/wrapper.cpp"
+    },
+    {
+      "path": "imgui/wrapper.h",
+      "sha256": "066d0a85d55a5c7b3b4648ecf992fbbaf237fa30b08874d3c6934a6284490fbb",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/imgui/wrapper.h"
+    },
+    {
+      "path": "internal/number.go",
+      "sha256": "393532d6e8207f62c874569f3c88e44c912cdbac7800382ed1fb9b7144839db7",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/internal/number.go"
+    },
+    {
+      "path": "internal/pool.go",
+      "sha256": "5bccd8ee84bf10f52b1323720e8489e536a411eefdefc011f3232fb0f9e5edbc",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/internal/pool.go"
+    },
+    {
+      "path": "internal/string_buffer.go",
+      "sha256": "f7c7b8325df697eedd40334c7d242923e6f17fa3beeaf665ae6064a1e59684e3",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/internal/string_buffer.go"
+    },
+    {
+      "path": "internal/type_wrapper.go",
+      "sha256": "63410ada3bd64e2b560d3fa4fc62e7396b61b88c17516ff84c9ce92506520253",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/internal/type_wrapper.go"
+    },
+    {
+      "path": "internal/wrappable_types.go",
+      "sha256": "d0241c424dbeca68b67a89e004e9c74a941e87c0701b977ef6301220ea4c606c",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/internal/wrappable_types.go"
+    },
+    {
+      "path": "lib/windows/x64/cimgui.a",
+      "sha256": "119e4d1ee7a878766afc216aad373d5f895885a4d4cb1595941841843dd5ccb5",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/lib/windows/x64/cimgui.a"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "01cad15e6ea658dd7164008ef6b71442208455a2bd13769e476963d82267beee",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/LICENSE"
+    },
+    {
+      "path": "README.md",
+      "sha256": "880fd55c74b2c8ebe36dde52080d0d70173099b4f188ec91eca0316824d2706b",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/README.md"
+    },
+    {
+      "path": "utils/helpers.go",
+      "sha256": "042092a42971a1a14a1eaf5ac25fdd232080eba36337e5303417063dc923cd35",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/utils/helpers.go"
+    },
+    {
+      "path": "utils/ptr.go",
+      "sha256": "3c56a8c74ce6357e2fa6392355fc4414fd6b786e20e73e6ba245dcce37b63d13",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/utils/ptr.go"
+    },
+    {
+      "path": "utils/vectors/vector.go",
+      "sha256": "a9f52746dd2c8f6736628c5f91b5e42c8977136bb90737a71c6109e941c163a5",
+      "url": "https://raw.githubusercontent.com/AllenDang/cimgui-go/d048a6c60089ed6908163a4901451ea84e8f51a6/utils/vectors/vector.go"
+    }
+  ]
+}
