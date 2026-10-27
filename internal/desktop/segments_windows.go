@@ -1,0 +1,152 @@
+package desktop
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/editing"
+)
+
+type segmentControls struct {
+	list               editing.Segments
+	selected           int
+	error              string
+	validationDuration time.Duration
+	validation         string
+}
+
+func (v *Preview) loadSegment(index int) {
+	u := &v.segments
+	if index < 0 || index >= u.list.Len() {
+		return
+	}
+	start, end := u.list.At(index)
+	if err := v.selection.rangeValue.set(start, end); err != nil {
+		u.error = err.Error()
+		return
+	}
+	u.selected, u.error = index, ""
+	v.selection.text = [2]string{timecode(start, true), timecode(end, true)}
+	v.selection.dirty, v.selection.errors = [2]bool{}, [2]string{}
+	if v.player.RangeEnd() > 0 {
+		v.player.SetPaused(true)
+	}
+}
+
+func (v *Preview) DrawSegments() {
+	u := &v.segments
+	available := v.controlsAvailable() && v.state.HasDuration && v.selection.rangeValue.ready()
+	focused := windowFocused() && v.picker == nil && !v.wantDialog
+	u.selected = min(max(0, u.selected), max(0, u.list.Len()-1))
+	changed := false
+	imgui.BeginDisabledV(!available)
+	draftValid := v.selection.errors == [2]string{} && v.selection.dirty == [2]bool{}
+	imgui.BeginDisabledV(!draftValid)
+	if imgui.Button("Add selection") && focused {
+		if err := u.list.Add(v.selection.rangeValue.start(), v.selection.rangeValue.end(), v.state.Duration); err != nil {
+			u.error = err.Error()
+		} else {
+			u.selected, u.error = u.list.Len()-1, ""
+			changed = true
+		}
+	}
+	imgui.SameLine()
+	imgui.BeginDisabledV(u.list.Len() == 0)
+	if imgui.Button("Update selected") && focused {
+		if err := u.list.Update(u.selected, v.selection.rangeValue.start(), v.selection.rangeValue.end(), v.state.Duration); err != nil {
+			u.error = err.Error()
+		} else {
+			u.error = ""
+			changed = true
+		}
+	}
+	imgui.EndDisabled()
+	imgui.EndDisabled()
+	imgui.BeginDisabledV(u.list.Len() == 0 || u.selected == 0)
+	if imgui.Button("Up") && focused && u.list.Move(u.selected, u.selected-1) {
+		u.selected--
+		u.error = ""
+		changed = true
+	}
+	imgui.EndDisabled()
+	imgui.SameLine()
+	imgui.BeginDisabledV(u.list.Len() == 0 || u.selected >= u.list.Len()-1)
+	if imgui.Button("Down") && focused && u.list.Move(u.selected, u.selected+1) {
+		u.selected++
+		u.error = ""
+		changed = true
+	}
+	imgui.EndDisabled()
+	imgui.SameLine()
+	imgui.BeginDisabledV(u.list.Len() == 0)
+	if imgui.Button("Remove") && focused && u.list.Remove(u.selected) {
+		u.error = ""
+		changed = true
+	}
+	imgui.EndDisabled()
+	imgui.SameLine()
+	imgui.BeginDisabledV(!u.list.CanUndo())
+	if imgui.Button("Undo") && focused && u.list.Undo() {
+		u.error = ""
+		changed = true
+	}
+	imgui.EndDisabled()
+	imgui.SameLine()
+	imgui.BeginDisabledV(!u.list.CanRedo())
+	if imgui.Button("Redo") && focused && u.list.Redo() {
+		u.error = ""
+		changed = true
+	}
+	imgui.EndDisabled()
+	imgui.EndDisabled()
+	u.selected = min(u.selected, max(0, u.list.Len()-1))
+	imgui.TextUnformatted(fmt.Sprintf("Kept ranges: %d · Output: %s", u.list.Len(), timecode(u.list.Duration(), available)))
+	if available && (changed || u.validationDuration != v.state.Duration) {
+		u.validationDuration, u.validation = v.state.Duration, ""
+		if err := u.list.Validate(v.state.Duration); err != nil {
+			u.validation = err.Error()
+		}
+	}
+	message := u.error
+	if message == "" && available {
+		message = u.validation
+	}
+	if message != "" {
+		imgui.PushTextWrapPos()
+		imgui.TextUnformatted(message)
+		imgui.PopTextWrapPos()
+	}
+	if u.list.Len() == 0 {
+		imgui.TextWrapped("Set In/Out in Preview, then add the selection here.")
+		return
+	}
+	imgui.BeginDisabledV(!available)
+	flags := imgui.TableFlagsRowBg | imgui.TableFlagsScrollY | imgui.TableFlagsSizingFixedFit
+	if imgui.BeginTableV("kept ranges", 3, flags, imgui.Vec2{Y: max(imgui.FrameHeight()*3, imgui.ContentRegionAvail().Y)}, 0) {
+		imgui.TableSetupColumn("#")
+		imgui.TableSetupColumn("In")
+		imgui.TableSetupColumn("Out")
+		imgui.TableSetupScrollFreeze(0, 1)
+		imgui.TableHeadersRow()
+		clipper := imgui.NewListClipper()
+		clipper.Begin(int32(u.list.Len()))
+		for clipper.Step() {
+			for index := int(clipper.DisplayStart()); index < int(clipper.DisplayEnd()); index++ {
+				imgui.TableNextRow()
+				imgui.TableNextColumn()
+				if imgui.SelectableBoolV(fmt.Sprintf("%d", index+1), index == u.selected, imgui.SelectableFlagsSpanAllColumns, imgui.Vec2{}) && focused {
+					v.loadSegment(index)
+				}
+				start, end := u.list.At(index)
+				imgui.TableNextColumn()
+				imgui.TextUnformatted(timecode(start, true))
+				imgui.TableNextColumn()
+				imgui.TextUnformatted(timecode(end, true))
+			}
+		}
+		clipper.Destroy()
+		imgui.EndTable()
+	}
+	imgui.EndDisabled()
+}

@@ -28,6 +28,8 @@ In **Preview**, use Play/Pause or **Space**. Holding the position slider pauses 
 
 Drag the yellow In/Out markers below the position slider to select a range, or edit its timecodes and press Enter or leave the field. **Set In/Out** marks the current frame; **Go In/Out** seeks to that boundary. **Selected** shows the interval duration; **Reset range** selects the whole video. **Play selection** plays the interval once and pauses at its end; editing the range cancels that playback. Normal playback can continue outside the selection.
 
+In **Segments**, use **Add selection** to keep multiple non-overlapping ranges. Click a row to load its In/Out into Preview; **Update selected** applies changes to that row. **Up/Down**, **Remove** and **Undo/Redo** edit the output order and total duration. The list and its last 100 edits stay in memory and reset when opening another source.
+
 `go mod tidy` currently fails on the upstream `rquired` build tag because the selected snapshot omits its packaging files. The build and checks use the verified subset directly.
 
 ## Media smoke test

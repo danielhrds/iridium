@@ -23,6 +23,7 @@ func main() {
 	}
 	showPreview := true
 	showSource := true
+	showSegments := true
 	err := desktop.RunVideo(options, func(preview *desktop.Preview) {
 		imgui.DockSpaceOverViewport()
 		position, size := imgui.MainViewport().Pos(), imgui.MainViewport().Size()
@@ -37,12 +38,13 @@ func main() {
 			if imgui.BeginMenu("View") {
 				imgui.Checkbox("Preview", &showPreview)
 				imgui.Checkbox("Source", &showSource)
+				imgui.Checkbox("Segments", &showSegments)
 				imgui.EndMenu()
 			}
 			imgui.EndMainMenuBar()
 		}
 		if showSource {
-			imgui.SetNextWindowSizeV(imgui.Vec2{X: size.X*0.32 - 15, Y: size.Y - menuHeight - 20}, imgui.CondOnce)
+			imgui.SetNextWindowSizeV(imgui.Vec2{X: size.X*0.32 - 15, Y: (size.Y - menuHeight - 30) * 0.4}, imgui.CondOnce)
 			imgui.SetNextWindowPosV(imgui.Vec2{X: position.X + size.X*0.68 + 5, Y: position.Y + menuHeight + 10}, imgui.CondOnce, imgui.Vec2{})
 			if imgui.BeginV("Source", &showSource, 0) {
 				preview.DrawSource()
@@ -57,6 +59,14 @@ func main() {
 				preview.DrawSelection()
 				preview.HandleTransportShortcuts()
 				preview.Draw()
+			}
+			imgui.End()
+		}
+		if showSegments {
+			imgui.SetNextWindowSizeV(imgui.Vec2{X: size.X*0.32 - 15, Y: (size.Y - menuHeight - 30) * 0.6}, imgui.CondOnce)
+			imgui.SetNextWindowPosV(imgui.Vec2{X: position.X + size.X*0.68 + 5, Y: position.Y + menuHeight + 20 + (size.Y-menuHeight-30)*0.4}, imgui.CondOnce, imgui.Vec2{})
+			if imgui.BeginV("Segments", &showSegments, 0) {
+				preview.DrawSegments()
 			}
 			imgui.End()
 		}

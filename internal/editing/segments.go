@@ -1,0 +1,150 @@
+package editing
+
+import (
+	"errors"
+	"slices"
+	"time"
+
+	"video-editor/internal/domain"
+)
+
+const historyLimit = 100
+
+// Segments stores ordered, non-overlapping source ranges in nanoseconds.
+// The zero value is an empty sequence. Only successful edits enter its history.
+type Segments struct {
+	items        []domain.TimeRange
+	past, future [][]domain.TimeRange
+	total        time.Duration
+}
+
+func (s *Segments) Len() int                { return len(s.items) }
+func (s *Segments) Duration() time.Duration { return s.total }
+func (s *Segments) CanUndo() bool           { return len(s.past) > 0 }
+func (s *Segments) CanRedo() bool           { return len(s.future) > 0 }
+func (s *Segments) At(index int) (start, end time.Duration) {
+	r := s.items[index]
+	return time.Duration(r.Start.Ticks), time.Duration(r.End.Ticks)
+}
+
+func timestamp(value time.Duration) domain.Timestamp {
+	return domain.Timestamp{Ticks: int64(value), TimeBase: domain.Rational{Numerator: 1, Denominator: int64(time.Second)}}
+}
+
+func (s *Segments) Validate(duration time.Duration) error {
+	for _, r := range s.items {
+		if err := r.Validate(timestamp(duration)); err != nil {
+			return errors.New("A kept range is outside this video's duration. Update or remove it.")
+		}
+	}
+	return nil
+}
+
+func (s *Segments) validateRange(start, end, duration time.Duration, except int) (domain.TimeRange, error) {
+	r := domain.TimeRange{Start: timestamp(start), End: timestamp(end)}
+	if duration <= 0 || r.Validate(timestamp(duration)) != nil {
+		return domain.TimeRange{}, errors.New("Keep In before Out, within the video.")
+	}
+	for index, other := range s.items {
+		if index != except && r.Start.Ticks < other.End.Ticks && other.Start.Ticks < r.End.Ticks {
+			return domain.TimeRange{}, errors.New("This selection overlaps a kept range.")
+		}
+	}
+	return r, nil
+}
+
+func (s *Segments) Add(start, end, duration time.Duration) error {
+	if err := s.Validate(duration); err != nil {
+		return err
+	}
+	r, err := s.validateRange(start, end, duration, -1)
+	if err != nil {
+		return err
+	}
+	s.record()
+	s.items = append(s.items, r)
+	s.total += end - start
+	return nil
+}
+
+func (s *Segments) Update(index int, start, end, duration time.Duration) error {
+	if index < 0 || index >= s.Len() {
+		return errors.New("Select a kept range first.")
+	}
+	r, err := s.validateRange(start, end, duration, index)
+	if err != nil {
+		return err
+	}
+	if r == s.items[index] {
+		return nil
+	}
+	s.record()
+	s.items[index] = r
+	s.recount()
+	return nil
+}
+
+func (s *Segments) Remove(index int) bool {
+	if index < 0 || index >= s.Len() {
+		return false
+	}
+	s.record()
+	s.items = slices.Delete(s.items, index, index+1)
+	s.recount()
+	return true
+}
+
+func (s *Segments) Move(from, to int) bool {
+	if from < 0 || to < 0 || from >= s.Len() || to >= s.Len() || from == to {
+		return false
+	}
+	s.record()
+	r := s.items[from]
+	s.items = slices.Delete(s.items, from, from+1)
+	s.items = slices.Insert(s.items, to, r)
+	return true
+}
+
+func (s *Segments) record() {
+	s.past = pushHistory(s.past, s.items)
+	s.future = nil
+}
+
+func pushHistory(history [][]domain.TimeRange, items []domain.TimeRange) [][]domain.TimeRange {
+	if len(history) == historyLimit {
+		copy(history, history[1:])
+		history = history[:historyLimit-1]
+	}
+	return append(history, slices.Clone(items))
+}
+
+func (s *Segments) Undo() bool {
+	if !s.CanUndo() {
+		return false
+	}
+	s.future = pushHistory(s.future, s.items)
+	s.items = s.past[len(s.past)-1]
+	s.past[len(s.past)-1] = nil
+	s.past = s.past[:len(s.past)-1]
+	s.recount()
+	return true
+}
+
+func (s *Segments) Redo() bool {
+	if !s.CanRedo() {
+		return false
+	}
+	s.past = pushHistory(s.past, s.items)
+	s.items = s.future[len(s.future)-1]
+	s.future[len(s.future)-1] = nil
+	s.future = s.future[:len(s.future)-1]
+	s.recount()
+	return true
+}
+
+func (s *Segments) recount() {
+	s.total = 0
+	for _, r := range s.items {
+		s.total += time.Duration(r.End.Ticks - r.Start.Ticks)
+	}
+}

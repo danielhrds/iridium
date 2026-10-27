@@ -44,6 +44,7 @@ type Preview struct {
 	seekResume    bool
 	seekFinish    uint64
 	selection     selectionControls
+	segments      segmentControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
