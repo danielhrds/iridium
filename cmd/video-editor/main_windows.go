@@ -54,6 +54,8 @@ func main() {
 			imgui.SetNextWindowPosV(imgui.Vec2{X: position.X + 10, Y: position.Y + menuHeight + 10}, imgui.CondOnce, imgui.Vec2{})
 			if imgui.BeginV("Preview", &showPreview, 0) {
 				preview.DrawTransport()
+				preview.DrawSelection()
+				preview.HandleTransportShortcuts()
 				preview.Draw()
 			}
 			imgui.End()

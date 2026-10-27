@@ -18,6 +18,7 @@ type moveKind uint8
 const (
 	moveNone moveKind = iota
 	moveSeek
+	moveRange
 	moveForward
 	moveBackward
 )
@@ -26,11 +27,13 @@ type moveRequest struct {
 	id       uint64
 	kind     moveKind
 	position time.Duration
+	end      time.Duration
 }
 
 type pauseRequest struct {
-	id     uint64
-	paused bool
+	id        uint64
+	paused    bool
+	keepRange bool
 }
 
 // transport retains one pending pause and one pending move. The worker submits
@@ -44,6 +47,8 @@ type transport struct {
 	move      moveRequest
 	moving    bool
 	completed uint64
+	rangeID   uint64
+	rangeEnd  time.Duration
 }
 
 func (t *transport) setPaused(paused bool) bool {
@@ -52,13 +57,14 @@ func (t *transport) setPaused(paused bool) bool {
 	if t.closed {
 		return false
 	}
-	t.queuePause(paused)
+	t.rangeID, t.rangeEnd = 0, 0
+	t.queuePause(paused, false)
 	return true
 }
 
-func (t *transport) queuePause(paused bool) {
+func (t *transport) queuePause(paused, keepRange bool) {
 	t.sequence++
-	t.pause = pauseRequest{id: t.sequence*2 + 1, paused: paused}
+	t.pause = pauseRequest{id: t.sequence*2 + 1, paused: paused, keepRange: keepRange}
 	t.desired = t.pause
 }
 
@@ -78,9 +84,38 @@ func (t *transport) seek(position time.Duration) uint64 {
 		return 0
 	}
 	t.sequence++
+	t.rangeID, t.rangeEnd = 0, 0
 	t.move = moveRequest{id: t.sequence * 2, kind: moveSeek, position: position}
 	t.moving = true
 	return t.move.id
+}
+
+func (t *transport) playRange(start, end time.Duration) uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || start < 0 || end <= start {
+		return 0
+	}
+	t.queuePause(true, true)
+	t.sequence++
+	t.move = moveRequest{id: t.sequence * 2, kind: moveRange, position: start, end: end}
+	t.rangeID, t.rangeEnd = t.move.id, end
+	t.moving = true
+	return t.move.id
+}
+
+func (t *transport) requestedRange() (uint64, time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.rangeID, t.rangeEnd
+}
+
+func (t *transport) resumeRange(id uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.closed && t.rangeID == id && t.sequence*2 == id {
+		t.queuePause(false, true)
+	}
 }
 
 func (t *transport) step(direction int) uint64 {
@@ -89,7 +124,8 @@ func (t *transport) step(direction int) uint64 {
 	if t.closed || t.moving || (direction != -1 && direction != 1) {
 		return 0
 	}
-	t.queuePause(true)
+	t.rangeID, t.rangeEnd = 0, 0
+	t.queuePause(true, false)
 	t.sequence++
 	kind := moveForward
 	if direction < 0 {
@@ -147,4 +183,5 @@ func (t *transport) close() {
 	t.closed = true
 	t.pause, t.desired, t.move = pauseRequest{}, pauseRequest{}, moveRequest{}
 	t.moving = false
+	t.rangeID, t.rangeEnd = 0, 0
 }

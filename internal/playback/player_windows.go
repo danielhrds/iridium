@@ -35,6 +35,7 @@ type State struct {
 	Decoder, Error                              string
 	Drops, DecoderDrops                         int64
 	Position, Duration                          time.Duration
+	RangeEnd                                    time.Duration
 	HasPosition, HasDuration, Seekable, Seeking bool
 	EOF, Moving                                 bool
 	CompletedMove                               uint64
@@ -93,9 +94,22 @@ func (p *Player) Seek(position time.Duration) uint64 {
 	}
 	return id
 }
+func (p *Player) PlayRange(start, end time.Duration) uint64 {
+	s := p.Snapshot()
+	if !s.Loaded || !s.Seekable || !s.HasDuration || start < 0 || end <= start || end > s.Duration {
+		return 0
+	}
+	id := p.transport.playRange(start, end)
+	if id != 0 {
+		p.signal()
+	}
+	return id
+}
+func (p *Player) RangeEnd() time.Duration { _, end := p.transport.requestedRange(); return end }
 func (p *Player) Step(direction int) uint64 {
 	s := p.Snapshot()
-	if !s.Loaded || !s.Video || !s.HasPosition || s.Seeking || (direction < 0 && (!s.Seekable || s.Position <= 0)) || (direction > 0 && s.EOF) {
+	fileEnd := s.EOF && (s.RangeEnd == 0 || !s.HasDuration || s.RangeEnd >= s.Duration)
+	if !s.Loaded || !s.Video || !s.HasPosition || s.Seeking || (direction < 0 && (!s.Seekable || s.Position <= 0)) || (direction > 0 && fileEnd) {
 		return 0
 	}
 	id := p.transport.step(direction)
@@ -251,6 +265,7 @@ func (p *Player) worker() {
 			stopping = true
 			p.begin.Store(false)
 			s.Loaded = false
+			s.RangeEnd = 0
 			s.Loading = false
 			p.publish(s)
 			if err := command(client, "stop"); err != nil {

@@ -26,6 +26,8 @@ Use **File → Open** or drop one video onto the window. The **Source** panel sh
 
 In **Preview**, use Play/Pause or **Space**. Holding the position slider pauses playback and requests precise previews; release resumes only if it was playing before, after the final seek finishes. Use **,** / **.** for the previous/next frame. Stepping pauses playback; backward stepping may be slow. Play restarts at the beginning after EOF. Timecodes use `HH:MM:SS.mmm`.
 
+Drag the yellow In/Out markers below the position slider to select a range, or edit its timecodes and press Enter or leave the field. **Set In/Out** marks the current frame; **Go In/Out** seeks to that boundary. **Selected** shows the interval duration; **Reset range** selects the whole video. **Play selection** plays the interval once and pauses at its end; editing the range cancels that playback. Normal playback can continue outside the selection.
+
 `go mod tidy` currently fails on the upstream `rquired` build tag because the selected snapshot omits its packaging files. The build and checks use the verified subset directly.
 
 ## Media smoke test

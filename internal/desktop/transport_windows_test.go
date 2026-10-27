@@ -25,6 +25,7 @@ type transportHarness struct {
 	capture              bool
 	pixel                uint32
 	sliderMin, sliderMax imgui.Vec2
+	rangeMin, rangeMax   imgui.Vec2
 	origin, size         imgui.Vec2
 }
 
@@ -91,6 +92,10 @@ func (h *transportHarness) step() {
 	imgui.BeginV("Preview", nil, imgui.WindowFlagsNoDecoration)
 	h.v.DrawTransport()
 	h.sliderMin, h.sliderMax = imgui.ItemRectMin(), imgui.ItemRectMax()
+	h.rangeMin = imgui.CursorScreenPos()
+	h.rangeMax = imgui.Vec2{X: h.rangeMin.X + imgui.ContentRegionAvail().X, Y: h.rangeMin.Y + imgui.FrameHeight()}
+	h.v.DrawSelection()
+	h.v.HandleTransportShortcuts()
 	origin, size := imgui.CursorScreenPos(), imgui.ContentRegionAvail()
 	h.origin, h.size = origin, size
 	h.v.Draw()

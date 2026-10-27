@@ -31,6 +31,7 @@ func (v *Preview) Open(path string) {
 	v.seekResume = false
 	v.seekFinish = 0
 	v.seekPosition = 0
+	v.selection = selectionControls{}
 	if v.player != nil {
 		v.retiring = true
 		v.player.Stop()

@@ -65,4 +65,11 @@ func TestSteppedFrameComposition(t *testing.T) {
 	h.move(v.Step(-1), before)
 	compare(5)
 	t.Log("composed D3D11 frame colors matched independently decoded frames 5 -> 6 -> 5")
+	if err := v.selection.rangeValue.set(200*time.Millisecond, 600*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	id := v.PlaySelection()
+	h.wait(func() bool { return v.state.CompletedMove >= id && v.state.Paused && v.state.EOF })
+	compare(5)
+	t.Log("selection playback retained the decoded frame immediately before exclusive Out")
 }

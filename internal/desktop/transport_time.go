@@ -1,7 +1,11 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -11,4 +15,37 @@ func timecode(value time.Duration, available bool) string {
 	}
 	milliseconds := value.Milliseconds()
 	return fmt.Sprintf("%02d:%02d:%02d.%03d", milliseconds/3600000, milliseconds/60000%60, milliseconds/1000%60, milliseconds%1000)
+}
+
+func parseTimecode(text string) (time.Duration, error) {
+	invalid := errors.New("Use HH:MM:SS.mmm.")
+	parts := strings.Split(strings.TrimSpace(text), ":")
+	if len(parts) != 3 || len(parts[0]) < 2 || len(parts[1]) != 2 {
+		return 0, invalid
+	}
+	seconds := strings.Split(parts[2], ".")
+	if len(seconds) != 2 || len(seconds[0]) != 2 || len(seconds[1]) != 3 {
+		return 0, invalid
+	}
+	var values [4]uint64
+	for i, part := range []string{parts[0], parts[1], seconds[0], seconds[1]} {
+		for _, digit := range part {
+			if digit < '0' || digit > '9' {
+				return 0, invalid
+			}
+		}
+		value, err := strconv.ParseUint(part, 10, 64)
+		if err != nil {
+			return 0, invalid
+		}
+		values[i] = value
+	}
+	if values[0] > uint64(math.MaxInt64/int64(time.Hour)) || values[1] >= 60 || values[2] >= 60 {
+		return 0, invalid
+	}
+	milliseconds := values[0]*3600000 + values[1]*60000 + values[2]*1000 + values[3]
+	if milliseconds > uint64(math.MaxInt64/int64(time.Millisecond)) {
+		return 0, invalid
+	}
+	return time.Duration(milliseconds) * time.Millisecond, nil
 }

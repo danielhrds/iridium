@@ -43,6 +43,7 @@ type Preview struct {
 	scrubbing     bool
 	seekResume    bool
 	seekFinish    uint64
+	selection     selectionControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -92,6 +93,9 @@ func (v *Preview) update(skip bool) {
 		return
 	}
 	v.state = v.player.Snapshot()
+	if v.state.Loaded && v.state.HasDuration {
+		v.selection.rangeValue.updateDuration(v.state.Duration)
+	}
 	v.updateTransport()
 	if v.state.Error != "" {
 		v.fail(errors.New(v.state.Error))

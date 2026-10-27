@@ -82,6 +82,9 @@ func TestConcurrentTransportRequests(t *testing.T) {
 			for n := 0; n < 1000; n++ {
 				control.setPaused(n%2 == 0)
 				control.seek(time.Duration(n) * time.Millisecond)
+				if n%4 == 0 {
+					control.playRange(0, 2*time.Second)
+				}
 				control.paused(false)
 			}
 		})
@@ -127,5 +130,44 @@ func TestPlaybackSecondsValidation(t *testing.T) {
 	}
 	if value, ok := secondsDuration(1.23456789); !ok || value != 1234567890*time.Nanosecond {
 		t.Fatalf("lost fractional timing: %s, %t", value, ok)
+	}
+}
+
+func TestRangePlaybackIsBoundedAndManualCommandsCancelResume(t *testing.T) {
+	var control transport
+	id := control.playRange(time.Second, 2*time.Second)
+	pause, move := control.take(true, true)
+	if id == 0 || !pause.paused || !pause.keepRange || move.kind != moveRange || move.end != 2*time.Second {
+		t.Fatal("range playback did not queue pause and bounded seek")
+	}
+	control.resumeRange(id)
+	resume, _ := control.take(true, false)
+	if resume.paused || !resume.keepRange || resume.id == 0 {
+		t.Fatal("range seek did not queue bounded playback")
+	}
+	control.finishMove(id)
+	id = control.playRange(time.Second, 3*time.Second)
+	control.take(true, true)
+	control.setPaused(true)
+	control.resumeRange(id)
+	pause, _ = control.take(true, false)
+	if !pause.paused || pause.keepRange {
+		t.Fatal("stale range completion overwrote manual pause")
+	}
+	if _, end := control.requestedRange(); end != 0 {
+		t.Fatal("manual pause retained range mode")
+	}
+	control.finishMove(id)
+	id = control.playRange(0, time.Second)
+	control.take(true, true)
+	latest := control.seek(4 * time.Second)
+	control.resumeRange(id)
+	if control.ready(true, false) {
+		t.Fatal("old range resumed after a newer seek")
+	}
+	control.finishMove(id)
+	_, move = control.take(true, true)
+	if move.id != latest || move.kind != moveSeek {
+		t.Fatal("newer ordinary seek was lost")
 	}
 }

@@ -17,8 +17,14 @@ func (v *Preview) TogglePlayback() {
 	v.seekResume = false
 	v.seekFinish = 0
 	paused := v.player.Paused()
-	if paused && v.state.EOF && v.player.Seek(0) == 0 {
-		return
+	if paused && (v.state.EOF || v.state.RangeEnd > 0) {
+		target := v.state.Position
+		if v.state.EOF && (v.state.RangeEnd == 0 || !v.state.HasDuration || v.state.RangeEnd >= v.state.Duration) {
+			target = 0
+		}
+		if v.player.Seek(target) == 0 {
+			return
+		}
 	}
 	v.player.SetPaused(!paused)
 }
@@ -61,7 +67,6 @@ func (v *Preview) updateTransport() {
 
 func (v *Preview) DrawTransport() {
 	available := v.controlsAvailable()
-	io := imgui.CurrentIO()
 	// ImGui's AppFocusLost is an event flag cleared at EndFrame, not persistent focus.
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
 	imgui.BeginDisabledV(!available)
@@ -106,7 +111,12 @@ func (v *Preview) DrawTransport() {
 		imgui.TextUnformatted(v.state.ControlError)
 		imgui.PopTextWrapPos()
 	}
-	if !available || !focused || io.WantTextInput() || io.KeyCtrl() || io.KeyAlt() || io.KeyShift() || io.KeySuper() || imgui.IsAnyItemActive() || imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup) {
+}
+
+func (v *Preview) HandleTransportShortcuts() {
+	io := imgui.CurrentIO()
+	focused := windowFocused() && v.picker == nil && !v.wantDialog
+	if !v.controlsAvailable() || !focused || io.WantTextInput() || io.KeyCtrl() || io.KeyAlt() || io.KeyShift() || io.KeySuper() || imgui.IsAnyItemActive() || imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup) {
 		return
 	}
 	if imgui.IsKeyPressedBoolV(imgui.KeySpace, false) {

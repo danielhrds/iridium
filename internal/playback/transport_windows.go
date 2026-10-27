@@ -16,6 +16,7 @@ type transportWorker struct {
 	move     moveRequest
 	restart  uint64
 	position time.Duration
+	end      time.Duration
 }
 
 func (w *transportWorker) ready(p *Player, s State) bool {
@@ -43,13 +44,32 @@ func (w *transportWorker) update(p *Player, client *C.video_client, native *C.vi
 			if native.move_error < 0 {
 				s.ControlError = clientError(client, native.move_error).Error()
 			}
+			if w.move.kind == moveRange && native.move_error >= 0 {
+				p.transport.resumeRange(w.move.id)
+			}
 			p.transport.finishMove(w.move.id)
 			w.move = moveRequest{}
 		}
 	}
 	pause, move := p.transport.take(w.pause.id == 0, w.move.id == 0 && !s.Seeking)
+	setEnd := func(end time.Duration) bool {
+		value := "none"
+		if end > 0 {
+			value = strconv.FormatFloat(end.Seconds(), 'f', 9, 64)
+		}
+		if err := command(client, "set", "end", value); err != nil {
+			s.ControlError = err.Error()
+			return false
+		}
+		w.end = end
+		return true
+	}
 	sendPause := func() {
 		if pause.id == 0 {
+			return
+		}
+		if !pause.keepRange && w.end > 0 && !setEnd(0) {
+			p.transport.finishPause(pause.id)
 			return
 		}
 		s.ControlError = ""
@@ -65,15 +85,27 @@ func (w *transportWorker) update(p *Player, client *C.video_client, native *C.vi
 		}
 	}
 	// Pause before positioning; an EOF replay must seek before resuming.
-	pauseFirst := pause.paused || move.kind != moveSeek
+	pauseFirst := pause.paused || (move.kind != moveSeek && move.kind != moveRange)
 	if pauseFirst {
 		sendPause()
 	}
 	if move.id != 0 {
 		s.ControlError = ""
+		if move.kind == moveRange {
+			id, _ := p.transport.requestedRange()
+			if id != move.id || !setEnd(move.end) {
+				p.transport.finishMove(move.id)
+				move = moveRequest{}
+			}
+		} else if w.end > 0 && !setEnd(0) {
+			p.transport.finishMove(move.id)
+			move = moveRequest{}
+		}
+	}
+	if move.id != 0 {
 		var err error
 		switch move.kind {
-		case moveSeek:
+		case moveSeek, moveRange:
 			err = requestCommand(client, move.id, "seek", strconv.FormatFloat(move.position.Seconds(), 'f', 9, 64), "absolute+exact")
 		case moveForward:
 			err = requestCommand(client, move.id, "frame-step", "1", "mute")
@@ -91,4 +123,5 @@ func (w *transportWorker) update(p *Player, client *C.video_client, native *C.vi
 	if !pauseFirst {
 		sendPause()
 	}
+	s.RangeEnd = w.end
 }
