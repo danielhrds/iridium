@@ -25,6 +25,7 @@ int smoke_render(int discard);
 void smoke_report_swap(void);
 void smoke_window(int action, int width, int height);
 uint32_t smoke_pixel(int x, int y);
+int smoke_drop(const char *first, const char *second);
 #ifdef __cplusplus
 }
 #endif

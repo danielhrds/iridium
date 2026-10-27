@@ -84,6 +84,19 @@ func smokeWait(signal uintptr, timeout uint32) uint32 {
 	return uint32(C.signal_wait(C.uintptr_t(signal), C.uint(timeout)))
 }
 func smokeCloseSignal(signal uintptr) bool { return C.signal_close(C.uintptr_t(signal)) != 0 }
+func smokeDrop(first, second string) error {
+	a := C.CString(first)
+	defer C.free(unsafe.Pointer(a))
+	var b *C.char
+	if second != "" {
+		b = C.CString(second)
+		defer C.free(unsafe.Pointer(b))
+	}
+	if C.smoke_drop(a, b) == 0 {
+		return errors.New("cannot construct native file drop")
+	}
+	return nil
+}
 
 type smokePlayerState struct {
 	Idle, Video, Paused     bool

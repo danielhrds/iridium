@@ -20,7 +20,9 @@ $tools = @{
 
 Versions and SHA256 hashes are recorded in `scripts/native-inputs.json` and `scripts/toolchain-inputs.json`. Dependencies are copied into `.cache/`; the build runs offline.
 
-The first build copies the verified runtime beside the executable. Later builds reuse it. To use a different location, pass `-mpv '<DLL path>'` before the video path. Starting without a video opens an empty preview. File selection and playback controls are not available yet.
+The first build copies the verified runtime beside the executable. Later builds reuse it. To use a different location, pass `-mpv '<DLL path>'` before the video path.
+
+Use **File → Open** or drop one video onto the window. The **Source** panel shows its path and streams. Metadata inspection uses `ffprobe.exe` beside the application or in PATH; pass `-ffprobe '<EXE path>'` to select it explicitly. Preview still works if ffprobe is missing. Playback controls are not available yet.
 
 `go mod tidy` currently fails on the upstream `rquired` build tag because the selected snapshot omits its packaging files. The build and checks use the verified subset directly.
 

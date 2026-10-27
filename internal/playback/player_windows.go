@@ -150,7 +150,12 @@ func command(client *C.video_client, args ...string) error {
 	return nil
 }
 func (p *Player) worker() {
-	defer close(p.done)
+	defer func() {
+		close(p.done)
+		if p.options.Notify != nil {
+			p.options.Notify()
+		}
+	}()
 	s := State{Loading: true, Idle: true}
 	fail := func(err error) { s.Loading = false; s.Error = err.Error(); p.publish(s) }
 	path, err := libraryPath(p.options.LibraryPath)

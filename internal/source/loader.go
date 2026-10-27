@@ -1,0 +1,134 @@
+package source
+
+import (
+	"context"
+	"path/filepath"
+	"sync"
+
+	"video-editor/internal/mediatools"
+	"video-editor/internal/probe"
+)
+
+type State struct {
+	Generation uint64
+	Path       string
+	Loading    bool
+	Metadata   probe.Metadata
+	Error      string
+}
+
+// Loader inspects one source at a time and retains only the latest request.
+// Published metadata is immutable; callers must not modify its slices or pointers.
+type Loader struct {
+	mu     sync.Mutex
+	state  State
+	cancel context.CancelFunc
+	closed bool
+	wake   chan struct{}
+	done   chan struct{}
+	notify func()
+	read   func(context.Context, string) (probe.Metadata, error)
+}
+
+func New(ffprobe string, notify func()) *Loader {
+	var executable string
+	return newLoader(func(ctx context.Context, path string) (probe.Metadata, error) {
+		if executable == "" {
+			binary, err := mediatools.DiscoverFFprobe(ctx, ffprobe)
+			if err != nil {
+				return probe.Metadata{}, err
+			}
+			executable = binary.Path
+		}
+		return probe.Read(ctx, executable, path)
+	}, notify)
+}
+
+func newLoader(read func(context.Context, string) (probe.Metadata, error), notify func()) *Loader {
+	l := &Loader{wake: make(chan struct{}, 1), done: make(chan struct{}), read: read, notify: notify}
+	go l.worker()
+	return l
+}
+
+func (l *Loader) Load(path string) {
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return
+	}
+	if l.cancel != nil {
+		l.cancel()
+	}
+	l.state = State{Generation: l.state.Generation + 1, Path: path, Loading: true}
+	l.mu.Unlock()
+	l.signal()
+}
+
+func (l *Loader) Snapshot() State {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.state
+}
+
+func (l *Loader) Close() {
+	l.mu.Lock()
+	l.closed = true
+	if l.cancel != nil {
+		l.cancel()
+	}
+	l.mu.Unlock()
+	l.signal()
+}
+
+func (l *Loader) Done() <-chan struct{} { return l.done }
+
+func (l *Loader) signal() {
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (l *Loader) worker() {
+	defer func() {
+		close(l.done)
+		if l.notify != nil {
+			l.notify()
+		}
+	}()
+	for range l.wake {
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			return
+		}
+		s := l.state
+		if !s.Loading {
+			l.mu.Unlock()
+			continue
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		l.cancel = cancel
+		l.mu.Unlock()
+
+		path, err := filepath.Abs(s.Path)
+		if err == nil {
+			s.Path = path
+			s.Metadata, err = l.read(ctx, path)
+		}
+		cancel()
+		s.Loading = false
+		if err != nil {
+			s.Error = err.Error()
+		}
+		l.mu.Lock()
+		current := !l.closed && l.state.Generation == s.Generation
+		if current {
+			l.state = s
+		}
+		l.mu.Unlock()
+		if current && l.notify != nil {
+			l.notify()
+		}
+	}
+}

@@ -42,6 +42,19 @@ type Report struct {
 	Capabilities Capabilities `json:"ffmpeg_capabilities"`
 }
 
+// DiscoverFFprobe resolves and validates ffprobe without inventorying FFmpeg.
+func DiscoverFFprobe(ctx context.Context, explicit string) (Binary, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return Binary{}, err
+	}
+	path, err := findTool("ffprobe", explicit, filepath.Dir(executable))
+	if err != nil {
+		return Binary{}, err
+	}
+	return inspectBinary(ctx, "ffprobe", path)
+}
+
 // Inspect inventories compiled capabilities; it does not validate hardware or media files.
 func Inspect(ctx context.Context, paths Paths) (Report, error) {
 	executable, err := os.Executable()

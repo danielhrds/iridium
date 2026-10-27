@@ -12,9 +12,10 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/playback"
+	"video-editor/internal/source"
 )
 
-type VideoOptions struct{ MediaPath, LibraryPath string }
+type VideoOptions struct{ MediaPath, LibraryPath, FFprobePath string }
 
 type Preview struct {
 	player        *playback.Player
@@ -30,12 +31,25 @@ type Preview struct {
 	started       bool
 	playing       bool
 	frames        uint64
+	options       VideoOptions
+	source        *source.Loader
+	pendingPath   string
+	retiring      bool
+	wantDialog    bool
+	picker        *filePicker
+	closing       bool
+	importError   string
 }
 
 func newPreview(options *VideoOptions) *Preview {
 	v := &Preview{}
-	if options != nil && options.MediaPath != "" {
-		v.player = playback.New(playback.Options{MediaPath: options.MediaPath, LibraryPath: options.LibraryPath, Notify: func() { C.host_wake() }})
+	if options != nil {
+		v.options = *options
+		v.source = source.New(options.FFprobePath, func() { C.host_wake() })
+		if options.MediaPath != "" {
+			v.Open(options.MediaPath)
+			v.startPending()
+		}
 	}
 	return v
 }
@@ -60,8 +74,16 @@ func (v *Preview) releaseVideo() {
 	}
 	C.host_texture_release()
 	v.ready = false
+	v.submitted = false
+	v.width, v.height = 0, 0
 }
 func (v *Preview) update(skip bool) {
+	v.takeDrop()
+	if v.retiring {
+		v.retire()
+		return
+	}
+	v.startPending()
 	if v.player == nil || v.stopped {
 		return
 	}
@@ -145,6 +167,10 @@ func (v *Preview) presented() {
 	}
 }
 func (v *Preview) Draw() {
+	if v.retiring || v.pendingPath != "" {
+		imgui.TextUnformatted("Loading video...")
+		return
+	}
 	if v.failure != nil {
 		imgui.TextUnformatted("Cannot preview this video.")
 		imgui.PushTextWrapPos()
@@ -185,12 +211,18 @@ func (v *Preview) Draw() {
 	imgui.Dummy(size)
 }
 func (v *Preview) close() error {
-	if v.player == nil {
-		return nil
+	v.closing = true
+	if v.picker != nil {
+		C.picker_cancel(v.picker.native)
 	}
-	v.player.Stop()
+	if v.source != nil {
+		v.source.Close()
+	}
 	deadline := time.Now().Add(5 * time.Second)
-	for {
+	if v.player != nil {
+		v.player.Stop()
+	}
+	for v.player != nil {
 		s := v.player.Snapshot()
 		if !s.Ready || (s.Idle && !s.Video) {
 			break
@@ -210,15 +242,31 @@ func (v *Preview) close() error {
 		}
 	}
 	v.releaseVideo()
-	v.player.Shutdown()
+	if v.player != nil {
+		v.player.Shutdown()
+	}
 	for {
-		select {
-		case <-v.player.Done():
+		v.pickFile()
+		playerDone, sourceDone := v.player == nil, v.source == nil
+		if v.player != nil {
+			select {
+			case <-v.player.Done():
+				playerDone = true
+			default:
+			}
+		}
+		if v.source != nil {
+			select {
+			case <-v.source.Done():
+				sourceDone = true
+			default:
+			}
+		}
+		if playerDone && sourceDone && v.picker == nil {
 			return nil
-		default:
 		}
 		if time.Now().After(deadline) {
-			return errors.New("libmpv worker did not shut down")
+			return fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, picker done: %t)", playerDone, sourceDone, v.picker == nil)
 		}
 		C.host_events(10)
 	}

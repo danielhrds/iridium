@@ -11,27 +11,47 @@ import (
 
 func main() {
 	library := flag.String("mpv", "", "libmpv DLL path (default: beside the executable)")
+	ffprobe := flag.String("ffprobe", "", "ffprobe executable path (default: beside the executable or in PATH)")
 	flag.Parse()
 	if flag.NArg() > 1 {
-		log.Print("usage: video-editor [-mpv DLL] [video]")
+		log.Print("usage: video-editor [-mpv DLL] [-ffprobe EXE] [video]")
 		os.Exit(2)
 	}
-	options := desktop.VideoOptions{LibraryPath: *library}
+	options := desktop.VideoOptions{LibraryPath: *library, FFprobePath: *ffprobe}
 	if flag.NArg() == 1 {
 		options.MediaPath = flag.Arg(0)
 	}
 	showPreview := true
+	showSource := true
 	err := desktop.RunVideo(options, func(preview *desktop.Preview) {
 		imgui.DockSpaceOverViewport()
+		position, size := imgui.MainViewport().Pos(), imgui.MainViewport().Size()
+		menuHeight := imgui.FrameHeight()
 		if imgui.BeginMainMenuBar() {
+			if imgui.BeginMenu("File") {
+				if imgui.MenuItemBool("Open...") {
+					preview.RequestOpen()
+				}
+				imgui.EndMenu()
+			}
 			if imgui.BeginMenu("View") {
 				imgui.Checkbox("Preview", &showPreview)
+				imgui.Checkbox("Source", &showSource)
 				imgui.EndMenu()
 			}
 			imgui.EndMainMenuBar()
 		}
+		if showSource {
+			imgui.SetNextWindowSizeV(imgui.Vec2{X: size.X*0.32 - 15, Y: size.Y - menuHeight - 20}, imgui.CondOnce)
+			imgui.SetNextWindowPosV(imgui.Vec2{X: position.X + size.X*0.68 + 5, Y: position.Y + menuHeight + 10}, imgui.CondOnce, imgui.Vec2{})
+			if imgui.BeginV("Source", &showSource, 0) {
+				preview.DrawSource()
+			}
+			imgui.End()
+		}
 		if showPreview {
-			imgui.SetNextWindowSizeV(imgui.Vec2{X: 620, Y: 400}, imgui.CondOnce)
+			imgui.SetNextWindowSizeV(imgui.Vec2{X: size.X*0.68 - 15, Y: size.Y - menuHeight - 20}, imgui.CondOnce)
+			imgui.SetNextWindowPosV(imgui.Vec2{X: position.X + 10, Y: position.Y + menuHeight + 10}, imgui.CondOnce, imgui.Vec2{})
 			if imgui.BeginV("Preview", &showPreview, 0) {
 				preview.Draw()
 			}

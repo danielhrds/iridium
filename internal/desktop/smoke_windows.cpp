@@ -3,11 +3,34 @@
 #include "native_windows.h"
 #include "smoke_windows.h"
 #include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
 #include <d3d11.h>
 #include <stdio.h>
 #include <string.h>
 #include "mpv/client.h"
 #include "mpv/render_d3d11.h"
+
+extern "C" int smoke_drop(const char *first, const char *second) {
+    wchar_t paths[65536] = {};
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, first, -1, paths, 32768);
+    if (!count) return 0;
+    if (second) {
+        int extra = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, second, -1, paths + count, 32768);
+        if (!extra) return 0;
+        count += extra;
+    }
+    SIZE_T bytes = sizeof(DROPFILES) + (count + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
+    if (!memory) return 0;
+    auto drop = (DROPFILES *)GlobalLock(memory);
+    if (!drop) { GlobalFree(memory); return 0; }
+    drop->pFiles = sizeof(DROPFILES); drop->fWide = TRUE;
+    memcpy((char *)drop + sizeof(DROPFILES), paths, (count + 1) * sizeof(wchar_t));
+    GlobalUnlock(memory);
+    SendMessageW((HWND)host_window_handle(), WM_DROPFILES, (WPARAM)memory, 0);
+    return 1;
+}
 
 namespace {
 HMODULE library;

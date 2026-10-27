@@ -3,7 +3,7 @@ package desktop
 /*
 #cgo CPPFLAGS: -I${SRCDIR}/../../.cache/native/cimgui-go/cwrappers/imgui -I${SRCDIR}/../../.cache/native/cimgui-go/cwrappers/imgui/backends -DIMGUI_USE_WCHAR32 -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS
 #cgo CXXFLAGS: -std=c++17 -O2
-#cgo LDFLAGS: -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -lgdi32 -limm32 -luser32 -static-libgcc -static-libstdc++
+#cgo LDFLAGS: -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -lgdi32 -limm32 -luser32 -lole32 -lshell32 -luuid -static-libgcc -static-libstdc++
 #include "native_windows.h"
 */
 import "C"
@@ -92,6 +92,7 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 	defer func() { resizeFrame = nil }()
 	redraw := 3
 	for err == nil {
+		preview.pickFile()
 		var timeout C.uint
 		if redraw == 0 {
 			timeout = C.host_wait_timeout()

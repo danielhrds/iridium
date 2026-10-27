@@ -3,10 +3,13 @@
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
 #include <windows.h>
+#include <shellapi.h>
 #include <d3d11.h>
 #include <dxgi.h>
 #include <atomic>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 extern "C" void desktop_resize_frame(void);
@@ -22,6 +25,8 @@ ID3D11Texture2D *texture;
 ID3D11ShaderResourceView *view;
 UINT resize_width, resize_height;
 bool platform_ready, renderer_ready, closing, minimized, registered;
+std::wstring dropped_path;
+const char *drop_error;
 std::atomic<HWND> wake_window{nullptr};
 std::atomic<bool> wake_pending{false};
 char error_text[320];
@@ -39,6 +44,16 @@ bool checked(HRESULT result, const char *operation) {
 bool win_error(const char *operation) {
     snprintf(error_text, sizeof(error_text), "%s failed: Win32 error %lu", operation, GetLastError());
     return false;
+}
+int utf8_path(const wchar_t *wide, char **path) {
+    int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, nullptr, 0, nullptr, nullptr);
+    if (!size) { win_error("Convert file path"); return -1; }
+    *path = (char *)malloc(size);
+    if (!*path) { snprintf(error_text, sizeof(error_text), "Cannot allocate file path"); return -1; }
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, *path, size, nullptr, nullptr)) {
+        free(*path); *path = nullptr; win_error("Convert file path"); return -1;
+    }
+    return 1;
 }
 bool create_backbuffer() {
     ID3D11Texture2D *buffer = nullptr;
@@ -85,6 +100,25 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     case WM_SYSCOMMAND:
         if ((wparam & 0xfff0) == SC_KEYMENU) return 0;
         break;
+    case WM_DROPFILES: {
+        HDROP drop = (HDROP)wparam;
+        dropped_path.clear(); drop_error = nullptr;
+        if (DragQueryFileW(drop, 0xffffffff, nullptr, 0) != 1) {
+            drop_error = "Drop one video at a time.";
+        } else {
+            UINT length = DragQueryFileW(drop, 0, nullptr, 0);
+            if (!length || length >= 32768) {
+                drop_error = "The dropped path is invalid or too long.";
+            } else {
+                dropped_path.resize(length + 1);
+                if (DragQueryFileW(drop, 0, &dropped_path[0], length + 1) != length) {
+                    dropped_path.clear(); drop_error = "Cannot read the dropped file path.";
+                } else dropped_path.resize(length);
+            }
+        }
+        DragFinish(drop);
+        return 0;
+    }
     case WM_CLOSE: case WM_DESTROY: closing = true; return 0;
     }
     return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -96,6 +130,7 @@ extern "C" int host_open(void *context) {
     closing = minimized = false;
     resize_width = resize_height = 0;
     wake_pending.store(false);
+    dropped_path.clear(); drop_error = nullptr;
     if (!context || context != ImGui::GetCurrentContext() || !IMGUI_CHECKVERSION()) {
         snprintf(error_text, sizeof(error_text), "Go/native ImGui context or ABI mismatch"); return 0;
     }
@@ -128,6 +163,7 @@ extern "C" int host_open(void *context) {
     renderer_ready = ImGui_ImplDX11_Init(device, immediate);
     if (!renderer_ready) { snprintf(error_text, sizeof(error_text), "ImGui DX11 initialization failed"); return 0; }
     wake_window.store(window);
+    DragAcceptFiles(window, TRUE);
     ShowWindow(window, SW_SHOW);
     return 1;
 }
@@ -167,6 +203,17 @@ extern "C" void host_wake() {
     HWND target = wake_window.load();
     if (target && !wake_pending.exchange(true) && !PostMessageW(target, WM_APP+1, 0, 0)) wake_pending.store(false);
 }
+extern "C" int host_take_drop(char **path) {
+    *path = nullptr;
+    if (drop_error) {
+        snprintf(error_text, sizeof(error_text), "%s", drop_error); drop_error = nullptr;
+        return -1;
+    }
+    if (dropped_path.empty()) return 0;
+    int result = utf8_path(dropped_path.c_str(), path);
+    dropped_path.clear();
+    return result;
+}
 extern "C" unsigned host_wait_timeout() { return ImGui::GetIO().WantTextInput ? 50 : INFINITE; }
 extern "C" uintptr_t host_context() { return (uintptr_t)ImGui::GetCurrentContext(); }
 extern "C" uintptr_t host_window_handle() { return (uintptr_t)window; }
@@ -201,6 +248,7 @@ extern "C" uintptr_t host_texture_id() { return (uintptr_t)view; }
 extern "C" unsigned host_close() {
     wake_window.store(nullptr);
     if (window) KillTimer(window, 1);
+    if (window) DragAcceptFiles(window, FALSE);
     if (renderer_ready) ImGui_ImplDX11_Shutdown();
     if (platform_ready) ImGui_ImplWin32_Shutdown();
     renderer_ready = platform_ready = false;
@@ -211,6 +259,7 @@ extern "C" unsigned host_close() {
     if (device) { remaining = device->Release(); device = nullptr; }
     if (window) { DestroyWindow(window); window = nullptr; }
     if (registered) { UnregisterClassW(window_class, GetModuleHandleW(nullptr)); registered = false; }
+    dropped_path.clear(); drop_error = nullptr;
     return remaining;
 }
 extern "C" uintptr_t signal_create() { return (uintptr_t)CreateEventW(nullptr, FALSE, FALSE, nullptr); }

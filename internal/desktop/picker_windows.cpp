@@ -1,0 +1,116 @@
+#include "native_windows.h"
+#include <windows.h>
+#include <shobjidl.h>
+#include <atomic>
+#include <new>
+#include <stdio.h>
+#include <stdlib.h>
+
+struct file_picker {
+    HWND owner;
+    IFileOpenDialog *dialog = nullptr;
+    std::atomic<bool> cancelled{false};
+    std::atomic<HWND> wake{nullptr};
+    bool cancel_posted = false;
+    char *path = nullptr;
+    char error[256] = {};
+};
+static const wchar_t *picker_class = L"VideoEditorFilePickerWake";
+static LRESULT CALLBACK picker_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_NCCREATE) {
+        auto creation = (CREATESTRUCTW *)lparam;
+        SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)creation->lpCreateParams);
+    }
+    if (message == WM_APP + 2) {
+        auto picker = (file_picker *)GetWindowLongPtrW(window, GWLP_USERDATA);
+        if (picker && picker->dialog && !picker->cancel_posted) {
+            // Close() returned S_OK without ending Show on the validated runtime.
+            // Use the shell window's normal close handler on its own STA.
+            IOleWindow *ole = nullptr;
+            HWND shown = nullptr;
+            if (SUCCEEDED(picker->dialog->QueryInterface(IID_PPV_ARGS(&ole)))) {
+                if (SUCCEEDED(ole->GetWindow(&shown)) && shown)
+                    picker->cancel_posted = PostMessageW(shown, WM_CLOSE, 0, 0) != 0;
+                ole->Release();
+            }
+        }
+        return 0;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+extern "C" file_picker *picker_create(uintptr_t owner) {
+    auto picker = new(std::nothrow) file_picker;
+    if (picker) picker->owner = (HWND)owner;
+    return picker;
+}
+
+// Called on a dedicated, locked STA thread; it never touches ImGui or D3D11.
+extern "C" int picker_show(file_picker *picker) {
+    HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(apartment)) {
+        snprintf(picker->error, sizeof(picker->error), "Cannot initialize file picker: HRESULT 0x%08lx", (unsigned long)apartment);
+        return -1;
+    }
+    HRESULT result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker->dialog));
+    const COMDLG_FILTERSPEC filters[] = {
+        {L"Video files", L"*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.ts;*.mts;*.m2ts;*.mpg;*.mpeg;*.wmv"},
+        {L"All files", L"*.*"}
+    };
+    if (SUCCEEDED(result)) result = picker->dialog->SetOptions(FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT);
+    if (SUCCEEDED(result)) result = picker->dialog->SetFileTypes(2, filters);
+    if (SUCCEEDED(result)) result = picker->dialog->SetTitle(L"Open video");
+    WNDCLASSW definition = {};
+    definition.lpfnWndProc = picker_proc;
+    definition.hInstance = GetModuleHandleW(nullptr);
+    definition.lpszClassName = picker_class;
+    ATOM registered = 0;
+    HWND wake = nullptr;
+    if (SUCCEEDED(result)) {
+        registered = RegisterClassW(&definition);
+        if (!registered) result = HRESULT_FROM_WIN32(GetLastError());
+    }
+    if (SUCCEEDED(result)) {
+        wake = CreateWindowExW(0, picker_class, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, definition.hInstance, picker);
+        if (!wake) result = HRESULT_FROM_WIN32(GetLastError());
+        picker->wake.store(wake);
+    }
+    if (SUCCEEDED(result)) result = picker->cancelled.load() ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : picker->dialog->Show(picker->owner);
+    IShellItem *item = nullptr;
+    PWSTR wide = nullptr;
+    if (SUCCEEDED(result)) result = picker->dialog->GetResult(&item);
+    if (SUCCEEDED(result)) result = item->GetDisplayName(SIGDN_FILESYSPATH, &wide);
+    if (SUCCEEDED(result)) {
+        int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, nullptr, 0, nullptr, nullptr);
+        if (!size) result = HRESULT_FROM_WIN32(GetLastError());
+        else {
+            picker->path = (char *)malloc(size);
+            if (!picker->path) result = E_OUTOFMEMORY;
+            else if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, picker->path, size, nullptr, nullptr))
+                result = HRESULT_FROM_WIN32(GetLastError());
+        }
+    }
+    CoTaskMemFree(wide);
+    if (item) item->Release();
+    if (picker->dialog) { picker->dialog->Release(); picker->dialog = nullptr; }
+    picker->wake.store(nullptr);
+    if (wake) DestroyWindow(wake);
+    if (registered) UnregisterClassW(picker_class, definition.hInstance);
+    CoUninitialize();
+    if (result == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return 0;
+    if (FAILED(result)) {
+        snprintf(picker->error, sizeof(picker->error), "Cannot open file picker: HRESULT 0x%08lx", (unsigned long)result);
+        return -1;
+    }
+    return 1;
+}
+
+extern "C" void picker_cancel(file_picker *picker) {
+    picker->cancelled.store(true);
+    // A sent notification reaches the STA even inside the shell's modal message filter.
+    HWND wake = picker->wake.load();
+    if (wake) SendNotifyMessageW(wake, WM_APP + 2, 0, 0);
+}
+extern "C" const char *picker_path(file_picker *picker) { return picker->path; }
+extern "C" const char *picker_error(file_picker *picker) { return picker->error; }
+extern "C" void picker_free(file_picker *picker) { free(picker->path); delete picker; }
