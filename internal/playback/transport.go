@@ -39,17 +39,18 @@ type pauseRequest struct {
 // transport retains one pending pause and one pending move. The worker submits
 // at most one of each to libmpv; frame steps are accepted only when no move is pending.
 type transport struct {
-	mu        sync.Mutex
-	closed    bool
-	sequence  uint64
-	pause     pauseRequest
-	desired   pauseRequest
-	move      moveRequest
-	active    uint64
-	moving    bool
-	completed uint64
-	rangeID   uint64
-	rangeEnd  time.Duration
+	mu         sync.Mutex
+	closed     bool
+	sequence   uint64
+	pause      pauseRequest
+	desired    pauseRequest
+	stepPaused bool
+	move       moveRequest
+	active     uint64
+	moving     bool
+	completed  uint64
+	rangeID    uint64
+	rangeEnd   time.Duration
 }
 
 func (t *transport) setPaused(paused bool) bool {
@@ -64,6 +65,9 @@ func (t *transport) setPaused(paused bool) bool {
 }
 
 func (t *transport) queuePause(paused, keepRange bool) {
+	if !paused {
+		t.stepPaused = false
+	}
 	t.sequence++
 	t.pause = pauseRequest{id: t.sequence*2 + 1, paused: paused, keepRange: keepRange}
 	t.desired = t.pause
@@ -75,7 +79,9 @@ func (t *transport) paused(actual bool) bool {
 	if t.desired.id != 0 {
 		return t.desired.paused
 	}
-	return actual
+	// mpv briefly unpauses to decode a forward step. The editing mode remains
+	// paused until an explicit resume, even if its final notification arrives late.
+	return t.stepPaused || actual
 }
 
 func (t *transport) seek(position time.Duration) uint64 {
@@ -127,6 +133,7 @@ func (t *transport) step(direction int) uint64 {
 	}
 	t.rangeID, t.rangeEnd = 0, 0
 	t.queuePause(true, false)
+	t.stepPaused = true
 	t.sequence++
 	kind := moveForward
 	if direction < 0 {
@@ -187,6 +194,7 @@ func (t *transport) close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closed = true
+	t.stepPaused = false
 	t.pause, t.desired, t.move = pauseRequest{}, pauseRequest{}, moveRequest{}
 	t.active = 0
 	t.moving = false

@@ -109,6 +109,41 @@ func TestTrimNativeWorkflow(t *testing.T) {
 	// Native cleanup cancels any remaining work before releasing the host.
 }
 
+func TestAutomaticSelectionEditInvalidatesPreparedTrim(t *testing.T) {
+	h := segmentsHarness(t)
+	v := h.v
+	v.options.FFmpegPath = os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
+	h.wait(func() bool { return !v.Source().Loading && v.Source().Error == "" })
+	if err := v.segments.list.Add(3*time.Second, 6*time.Second, v.state.Duration); err != nil {
+		t.Fatal(err)
+	}
+	v.loadSegment(0)
+	v.prepareTrim()
+	h.wait(func() bool { return !v.trim.worker.Snapshot().Busy })
+	if s := v.trim.worker.Snapshot(); s.Error != "" || s.Plan == nil {
+		t.Fatalf("could not prepare the original range: %+v", s)
+	}
+	segmentText(h, selectionOut, "00:00:05.000")
+	if _, end := v.segments.list.At(0); end != 5*time.Second || v.trim.worker.Snapshot().Plan != nil {
+		t.Fatal("automatic edit left the previous export plan usable")
+	}
+	segmentText(h, selectionOut, "00:00:06.000")
+	v.prepareTrim()
+	h.wait(func() bool { return !v.trim.worker.Snapshot().Busy })
+	if v.trim.worker.Snapshot().Plan == nil {
+		t.Fatal("restored range did not prepare")
+	}
+	segmentAction(h, "New selection")
+	h.step()
+	if v.segments.selected != -1 || v.trim.worker.Snapshot().Plan != nil {
+		t.Fatal("starting a new selection retained the selected range's export plan")
+	}
+	v.requestTrimSave()
+	if v.picker != nil {
+		t.Fatal("a stale prepared range opened the export picker")
+	}
+}
+
 func TestTrimMissingMetadataReportsWhyPreparationCannotStart(t *testing.T) {
 	h := selectionHarness(t)
 	v := h.v

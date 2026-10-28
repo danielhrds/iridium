@@ -33,7 +33,19 @@ func (v *Preview) Seek(position time.Duration) uint64 {
 	if !v.controlsAvailable() {
 		return 0
 	}
-	return v.player.Seek(position)
+	id := v.player.Seek(position)
+	if id != 0 {
+		v.seekFinish = id
+		v.seekPosition = float32(position.Seconds())
+	}
+	return id
+}
+
+func (v *Preview) cursorPosition() time.Duration {
+	if v.scrubbing || v.seekFinish != 0 {
+		return time.Duration(float64(v.seekPosition) * float64(time.Second))
+	}
+	return v.state.Position
 }
 
 func (v *Preview) Step(direction int) uint64 {
@@ -53,7 +65,7 @@ func (v *Preview) updateTransport() {
 	if v.scrubbing && !windowFocused() {
 		v.scrubbing = false
 	}
-	if v.scrubbing || v.player.Moving() || v.state.Seeking || v.state.CompletedMove < v.seekFinish {
+	if v.scrubbing || v.selection.drag != selectionNone || v.player.Moving() || v.state.Seeking || v.state.CompletedMove < v.seekFinish {
 		return
 	}
 	v.seekFinish = 0
@@ -82,7 +94,7 @@ func (v *Preview) DrawTransport() {
 	imgui.EndDisabled()
 
 	imgui.BeginDisabledV(!available || !v.state.Seekable || !v.state.HasDuration)
-	if !v.scrubbing && (v.player == nil || !v.player.Moving()) {
+	if !v.scrubbing && v.seekFinish == 0 && (v.player == nil || !v.player.Moving()) {
 		v.seekPosition = float32(v.state.Position.Seconds())
 	}
 	imgui.SetNextItemWidth(-1)
@@ -95,7 +107,7 @@ func (v *Preview) DrawTransport() {
 		v.player.SetPaused(true)
 	}
 	if changed && available && focused {
-		v.seekFinish = v.Seek(time.Duration(float64(v.seekPosition) * float64(time.Second)))
+		v.Seek(time.Duration(float64(v.seekPosition) * float64(time.Second)))
 	}
 	if v.scrubbing && (!imgui.IsItemActive() || !focused) {
 		v.scrubbing = false
@@ -113,19 +125,27 @@ func (v *Preview) DrawTransport() {
 	}
 }
 
-func (v *Preview) HandleTransportShortcuts() {
+func (v *Preview) transportShortcutsAvailable() bool {
 	io := imgui.CurrentIO()
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
-	if !v.controlsAvailable() || !focused || io.WantTextInput() || io.KeyCtrl() || io.KeyAlt() || io.KeyShift() || io.KeySuper() || imgui.IsAnyItemActive() || imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup) {
+	return v.controlsAvailable() && focused && !io.WantTextInput() && !io.KeyCtrl() && !io.KeyAlt() && !io.KeyShift() && !io.KeySuper() && !imgui.IsAnyItemActive() && !imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup)
+}
+
+func (v *Preview) repeatingTransportKey() bool {
+	return v.transportShortcutsAvailable() && (imgui.IsKeyDown(imgui.KeyComma) || imgui.IsKeyDown(imgui.KeyPeriod))
+}
+
+func (v *Preview) HandleTransportShortcuts() {
+	if !v.transportShortcutsAvailable() {
 		return
 	}
 	if imgui.IsKeyPressedBoolV(imgui.KeySpace, false) {
 		v.TogglePlayback()
 	}
-	if imgui.IsKeyPressedBoolV(imgui.KeyComma, false) {
+	if imgui.IsKeyPressedBoolV(imgui.KeyComma, true) {
 		v.Step(-1)
 	}
-	if imgui.IsKeyPressedBoolV(imgui.KeyPeriod, false) {
+	if imgui.IsKeyPressedBoolV(imgui.KeyPeriod, true) {
 		v.Step(1)
 	}
 }

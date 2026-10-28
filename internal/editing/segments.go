@@ -17,6 +17,9 @@ type Segments struct {
 	past, future [][]domain.TimeRange
 	total        time.Duration
 	revision     uint64
+	updating     bool
+	updateIndex  int
+	updateSaved  bool
 }
 
 func (s *Segments) Len() int                   { return len(s.items) }
@@ -81,11 +84,27 @@ func (s *Segments) Update(index int, start, end, duration time.Duration) error {
 	if r == s.items[index] {
 		return nil
 	}
-	s.record()
+	grouped := s.updating && s.updateIndex == index
+	if !grouped || !s.updateSaved {
+		s.record()
+		s.updating, s.updateIndex, s.updateSaved = grouped, index, grouped
+	} else {
+		s.revision++
+	}
 	s.items[index] = r
 	s.recount()
 	return nil
 }
+
+// BeginUpdate groups successful changes to one range into a single undo action.
+func (s *Segments) BeginUpdate(index int) {
+	s.EndUpdate()
+	if index >= 0 && index < s.Len() {
+		s.updating, s.updateIndex = true, index
+	}
+}
+
+func (s *Segments) EndUpdate() { s.updating, s.updateSaved = false, false }
 
 func (s *Segments) Remove(index int) bool {
 	if index < 0 || index >= s.Len() {
@@ -109,6 +128,7 @@ func (s *Segments) Move(from, to int) bool {
 }
 
 func (s *Segments) record() {
+	s.EndUpdate()
 	s.revision++
 	s.past = pushHistory(s.past, s.items)
 	s.future = nil
@@ -123,6 +143,7 @@ func pushHistory(history [][]domain.TimeRange, items []domain.TimeRange) [][]dom
 }
 
 func (s *Segments) Undo() bool {
+	s.EndUpdate()
 	if !s.CanUndo() {
 		return false
 	}
@@ -136,6 +157,7 @@ func (s *Segments) Undo() bool {
 }
 
 func (s *Segments) Redo() bool {
+	s.EndUpdate()
 	if !s.CanRedo() {
 		return false
 	}

@@ -136,3 +136,81 @@ func TestSegmentsRejectedEditsKeepRedo(t *testing.T) {
 		t.Fatal("undo snapshot was modified through the live list")
 	}
 }
+
+func TestContinuousUpdateIsOneUndoAction(t *testing.T) {
+	var s Segments
+	add(t, &s, time.Second, 2*time.Second)
+	revision := s.Revision()
+	s.BeginUpdate(0)
+	for n := 1; n <= 200; n++ {
+		if err := s.Update(0, time.Second+time.Duration(n), 2*time.Second, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.EndUpdate()
+	if s.Revision() != revision+200 {
+		t.Fatal("live changes did not invalidate previous snapshots")
+	}
+	if !s.Undo() {
+		t.Fatal("drag was not undoable")
+	}
+	if start, end := s.At(0); start != time.Second || end != 2*time.Second {
+		t.Fatal("Undo restored an intermediate drag position")
+	}
+	if !s.Redo() {
+		t.Fatal("drag was not redoable")
+	}
+	if start, _ := s.At(0); start != time.Second+200 {
+		t.Fatal("Redo lost the final nanosecond boundary")
+	}
+	s.BeginUpdate(0)
+	if err := s.Update(0, 1500*time.Millisecond, 2*time.Second, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	s.EndUpdate()
+	s.Undo()
+	if start, _ := s.At(0); start != time.Second+200 {
+		t.Fatal("separate drags were merged")
+	}
+}
+
+func TestContinuousUpdateRejectsOverlapAndEndsAtOtherEdits(t *testing.T) {
+	var s Segments
+	add(t, &s, time.Second, 2*time.Second)
+	add(t, &s, 3*time.Second, 4*time.Second)
+	s.BeginUpdate(0)
+	if err := s.Update(0, time.Second, 3500*time.Millisecond, 10*time.Second); err == nil {
+		t.Fatal("continuous edit allowed an overlap")
+	}
+	s.EndUpdate()
+	s.Undo()
+	if s.Len() != 1 || !s.CanRedo() {
+		t.Fatal("rejected drag added history")
+	}
+	s.BeginUpdate(0)
+	if err := s.Update(0, time.Second, 2*time.Second, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	s.EndUpdate()
+	if !s.Redo() {
+		t.Fatal("unchanged drag discarded redo")
+	}
+	s.BeginUpdate(0)
+	if err := s.Update(0, 1500*time.Millisecond, 2*time.Second, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	add(t, &s, 5*time.Second, 6*time.Second)
+	if err := s.Update(0, 1750*time.Millisecond, 2*time.Second, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	s.Undo()
+	if start, _ := s.At(0); start != 1500*time.Millisecond || s.Len() != 3 {
+		t.Fatal("another edit did not end the update group")
+	}
+	if !s.Undo() || s.Len() != 2 || !s.Undo() {
+		t.Fatal("other edits lost their undo actions")
+	}
+	if start, _ := s.At(0); start != time.Second {
+		t.Fatal("group history was mutated by a later edit")
+	}
+}

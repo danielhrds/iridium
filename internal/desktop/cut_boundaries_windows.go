@@ -29,6 +29,7 @@ func (v *Preview) applyVideoBoundary(index int, edge selectionEdge, position tim
 	}
 	v.cuts.actionError = ""
 	v.loadSegment(index)
+	v.followSelectionEdge(edge)
 	v.syncCutAnalysis()
 	v.syncTrim()
 	return true

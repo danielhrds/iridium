@@ -4,7 +4,6 @@ package desktop
 
 import (
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -60,45 +59,27 @@ func segmentAction(h *transportHarness, target string) {
 		h.input = nil
 		return
 	}
-	u := &h.v.segments
-	buttons := []string{"Add selection"}
-	if u.list.Len() > 0 {
-		buttons = append(buttons, "Update selected")
-	}
-	if u.selected > 0 {
-		buttons = append(buttons, "Up")
-	}
-	if u.selected < u.list.Len()-1 {
-		buttons = append(buttons, "Down")
-	}
-	if u.list.Len() > 0 {
-		buttons = append(buttons, "Remove")
-	}
-	if u.list.CanUndo() {
-		buttons = append(buttons, "Undo")
-	}
-	if u.list.CanRedo() {
-		buttons = append(buttons, "Redo")
-	}
-	index := slices.Index(buttons, target)
-	if index < 0 {
-		h.t.Fatalf("action %q unavailable in %v", target, buttons)
-	}
 	after := h.after
+	var targetID imgui.ID
 	h.after = func() {
 		imgui.SetNextWindowFocus()
 		imgui.SetNextWindowPos(imgui.Vec2{Y: 250})
 		imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 250})
 		imgui.BeginV("Segments", nil, imgui.WindowFlagsNoDecoration)
+		targetID = imgui.IDStr(target)
 		imgui.SetKeyboardFocusHere()
 		h.v.DrawSegments()
 		imgui.End()
 	}
 	h.step()
+	imgui.SetNavCursorVisible(true)
 	h.after = after
 	h.step()
-	for range index {
+	for n := 0; n < 32 && imgui.CurrentContext().NavId() != targetID; n++ {
 		selectionKey(h, imgui.KeyTab)
+	}
+	if imgui.CurrentContext().NavId() != targetID {
+		h.t.Fatalf("segment control %q was not focused", target)
 	}
 	selectionKey(h, imgui.KeyEnter)
 }
@@ -112,15 +93,15 @@ func TestSegmentsWorkflow(t *testing.T) {
 	if u.list.Len() != 1 || u.list.Duration() != 1500*time.Millisecond {
 		t.Fatal("Add selection failed")
 	}
+	segmentAction(h, "New selection")
 	segmentText(h, selectionIn, "00:00:01.000")
 	segmentText(h, selectionOut, "00:00:02.000")
+	if start, end := u.list.At(0); start != 3*time.Second || end != 4500*time.Millisecond || u.selected != -1 {
+		t.Fatal("preparing a new selection changed an existing range")
+	}
 	segmentAction(h, "Add selection")
 	if u.list.Len() != 2 || u.list.Duration() != 2500*time.Millisecond || u.selected != 1 {
 		t.Fatal("second range was not retained")
-	}
-	segmentAction(h, "Add selection")
-	if u.error == "" || u.list.Len() != 2 {
-		t.Fatal("duplicate selection was not rejected")
 	}
 	segmentAction(h, "Up")
 	if start, _ := u.list.At(0); start != time.Second || u.selected != 0 {
@@ -130,18 +111,21 @@ func TestSegmentsWorkflow(t *testing.T) {
 	if start, _ := u.list.At(0); start != 3*time.Second || u.selected != 1 {
 		t.Fatal("Down did not restore output order")
 	}
+	segmentAction(h, "New selection")
+	segmentAction(h, "Add selection")
+	if u.error == "" || u.list.Len() != 2 {
+		t.Fatal("duplicate selection was not rejected")
+	}
 	segmentAction(h, "first row")
 	if u.selected != 0 || v.selection.rangeValue.start() != 3*time.Second || v.selection.rangeValue.end() != 4500*time.Millisecond {
 		t.Fatal("row activation did not load its In/Out")
 	}
 	segmentText(h, selectionOut, "00:00:05.000")
-	segmentAction(h, "Update selected")
 	if _, end := u.list.At(0); end != 5*time.Second || u.list.Duration() != 3*time.Second {
-		t.Fatal("Update selected failed")
+		t.Fatal("timecode edit did not update the selected range automatically")
 	}
 	segmentText(h, selectionIn, "00:00:01.500")
-	segmentAction(h, "Update selected")
-	if u.error == "" || u.list.Duration() != 3*time.Second {
+	if v.selection.errors[0] == "" || u.list.Duration() != 3*time.Second || v.selection.rangeValue.start() != 3*time.Second {
 		t.Fatal("overlapping update changed the list")
 	}
 	segmentAction(h, "Remove")
@@ -160,8 +144,9 @@ func TestSegmentsWorkflow(t *testing.T) {
 	if u.list.Duration() != 3*time.Second {
 		t.Fatal("Redo failed")
 	}
-	if !v.state.Paused || v.state.Position != 0 {
-		t.Fatal("editing kept ranges moved or resumed source playback")
+	h.wait(func() bool { return !v.player.Moving() && v.seekFinish == 0 })
+	if !v.state.Paused || absTime(v.state.Position-v.selection.rangeValue.start()) > 20*time.Millisecond {
+		t.Fatal("cursor did not follow the selected range after redo")
 	}
 	segmentText(h, selectionOut, "invalid")
 	before := u.list.Len()
@@ -185,5 +170,31 @@ func TestSegmentsWorkflow(t *testing.T) {
 	if u.list.Len() != 0 || u.list.CanUndo() || u.list.CanRedo() || u.error != "" {
 		t.Fatal("source replacement retained ranges or undo history")
 	}
-	t.Log("native add/update, overlap rejection, row activation, order, total, remove, undo/redo and source reset passed without audio")
+	t.Log("new/add selection, automatic timecode update, overlap rejection, row activation, order, total, remove, undo/redo and source reset passed without audio")
+}
+
+func TestSegmentSetButtonsUpdateSelectedRange(t *testing.T) {
+	h := segmentsHarness(t)
+	v := h.v
+	if err := v.segments.list.Add(time.Second, 5*time.Second, v.state.Duration); err != nil {
+		t.Fatal(err)
+	}
+	v.loadSegment(0)
+	for _, test := range []struct {
+		edge     selectionEdge
+		position time.Duration
+	}{{selectionIn, 2*time.Second + time.Second/60}, {selectionOut, 4 * time.Second}} {
+		h.move(v.Seek(test.position), v.frames)
+		before := v.state.Position
+		h.before = func() { imgui.SetNextWindowFocus() }
+		h.step()
+		h.before = nil
+		selectionField(h, test.edge)
+		selectionKey(h, imgui.KeyTab)
+		selectionKey(h, imgui.KeyEnter)
+		start, end := v.segments.list.At(0)
+		if test.edge == selectionIn && start != before || test.edge == selectionOut && end != before {
+			t.Fatalf("Set boundary did not update the selected row exactly: %s %s", start, end)
+		}
+	}
 }

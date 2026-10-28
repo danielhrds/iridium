@@ -123,7 +123,8 @@ func (v *Preview) DrawTrimControls() {
 	}
 	source := v.Source()
 	metadataReady := !source.Loading && source.Error == "" && len(source.Metadata.Streams) > 0
-	available := v.controlsAvailable() && v.segments.list.Len() > 0 && metadataReady && !s.Busy && focused
+	selected := v.segments.selected >= 0 && v.segments.selected < v.segments.list.Len()
+	available := v.controlsAvailable() && selected && metadataReady && !s.Busy && focused
 	imgui.BeginDisabledV(!available)
 	if imgui.Button("Prepare selected range") && focused {
 		v.prepareTrim()
@@ -131,6 +132,9 @@ func (v *Preview) DrawTrimControls() {
 	imgui.EndDisabled()
 	if v.trim.error != "" {
 		imgui.TextUnformatted(v.trim.error)
+	}
+	if v.segments.list.Len() > 0 && !selected {
+		imgui.TextUnformatted("Select a kept range to prepare its export.")
 	}
 	if v.segments.list.Len() > 0 && !metadataReady {
 		if source.Loading {

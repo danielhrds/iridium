@@ -21,6 +21,7 @@ type transportHarness struct {
 	v                    *Preview
 	draws                uint64
 	before, after        func()
+	afterDraw            func()
 	input                func()
 	traceInput           func(string)
 	capture              bool
@@ -105,6 +106,9 @@ func (h *transportHarness) step() {
 		h.after()
 	}
 	smokeDraw()
+	if h.afterDraw != nil {
+		h.afterDraw()
+	}
 	if h.capture {
 		h.pixel = smokePixel(int(origin.X+size.X/2), int(origin.Y+size.Y/2))
 	}

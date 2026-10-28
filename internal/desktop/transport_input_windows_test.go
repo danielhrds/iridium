@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -50,6 +51,16 @@ func TestTransportKeyboardFocus(t *testing.T) {
 	if !v.player.Paused() {
 		t.Fatal("Space activated while the app was unfocused")
 	}
+	completed := v.state.CompletedMove
+	io.AddKeyEvent(imgui.KeyPeriod, true)
+	for until := time.Now().Add(400 * time.Millisecond); time.Now().Before(until); {
+		h.step()
+	}
+	io.AddKeyEvent(imgui.KeyPeriod, false)
+	h.step()
+	if v.state.CompletedMove != completed || v.player.Moving() {
+		t.Fatal("held frame key repeated while the app was unfocused")
+	}
 	if !smokeFocus(true) {
 		t.Fatal("could not restore Win32 focus")
 	}
@@ -70,6 +81,16 @@ func TestTransportKeyboardFocus(t *testing.T) {
 	}
 	if v.player.Paused() {
 		t.Fatal("Space activated while editing text")
+	}
+	completed = v.state.CompletedMove
+	io.AddKeyEvent(imgui.KeyPeriod, true)
+	for until := time.Now().Add(400 * time.Millisecond); time.Now().Before(until); {
+		h.step()
+	}
+	io.AddKeyEvent(imgui.KeyPeriod, false)
+	h.step()
+	if v.player.Paused() || v.state.CompletedMove != completed {
+		t.Fatal("held frame key activated while editing text")
 	}
 	t.Log("Space and comma/period passed; app focus loss and active text input suppressed transport")
 }
@@ -101,6 +122,28 @@ func testSliderScrub(t *testing.T, video string, paused bool) {
 	v.player.SetPaused(paused)
 	h.wait(func() bool { return v.state.Paused == paused })
 	origin, size := h.origin, h.size
+	optimisticFrames := 0
+	h.afterDraw = func() {
+		if !v.scrubbing {
+			return
+		}
+		target := time.Duration(float64(v.seekPosition) * float64(time.Second))
+		radius := (h.rangeMax.Y - h.rangeMin.Y) / 2
+		width := h.rangeMax.X - h.rangeMin.X - 2*radius
+		x := int(math.Round(float64(h.rangeMin.X + radius + width*float32(float64(target)/float64(v.state.Duration)))))
+		y := int((h.rangeMin.Y + h.rangeMax.Y) / 2)
+		white := false
+		for dx := -1; dx <= 1; dx++ {
+			pixel := smokePixel(x+dx, y)
+			white = white || (pixel&255 > 200 && pixel>>8&255 > 200 && pixel>>16&255 > 200)
+		}
+		if !white {
+			t.Fatalf("drawn playhead did not follow the slider target %s before decoder completion", target)
+		}
+		if absTime(v.state.Position-target) > 20*time.Millisecond {
+			optimisticFrames++
+		}
+	}
 	h.after = func() {
 		if h.origin != origin || h.size != size {
 			t.Fatalf("seeking changed video rectangle: origin %v -> %v, size %v -> %v", origin, h.origin, size, h.size)
@@ -163,6 +206,9 @@ func testSliderScrub(t *testing.T, video string, paused bool) {
 		t.Fatalf("release lost latest target: want=%s got=%s", lastTarget, v.state.Position)
 	}
 	h.input = nil
+	if optimisticFrames == 0 {
+		t.Fatal("test never observed the requested cursor ahead of player confirmation")
+	}
 	io.AddKeyEvent(imgui.KeySpace, true)
 	h.step()
 	io.AddKeyEvent(imgui.KeySpace, false)

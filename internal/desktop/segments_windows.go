@@ -13,11 +13,13 @@ type segmentControls struct {
 	selected           int
 	error              string
 	validationDuration time.Duration
+	validationRevision uint64
 	validation         string
 }
 
 func (v *Preview) loadSegment(index int) {
 	u := &v.segments
+	u.list.EndUpdate()
 	if index < 0 || index >= u.list.Len() {
 		return
 	}
@@ -38,11 +40,11 @@ func (v *Preview) DrawSegments() {
 	u := &v.segments
 	available := v.controlsAvailable() && v.state.HasDuration && v.selection.rangeValue.ready()
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
-	u.selected = min(max(0, u.selected), max(0, u.list.Len()-1))
+	u.selected = min(u.selected, u.list.Len()-1)
 	changed := false
 	imgui.BeginDisabledV(!available)
 	draftValid := v.selection.errors == [2]string{} && v.selection.dirty == [2]bool{}
-	imgui.BeginDisabledV(!draftValid)
+	imgui.BeginDisabledV(!draftValid || u.selected >= 0)
 	if imgui.Button("Add selection") && focused {
 		if err := u.list.Add(v.selection.rangeValue.start(), v.selection.rangeValue.end(), v.state.Duration); err != nil {
 			u.error = err.Error()
@@ -51,19 +53,13 @@ func (v *Preview) DrawSegments() {
 			changed = true
 		}
 	}
+	imgui.EndDisabled()
 	imgui.SameLine()
-	imgui.BeginDisabledV(u.list.Len() == 0)
-	if imgui.Button("Update selected") && focused {
-		if err := u.list.Update(u.selected, v.selection.rangeValue.start(), v.selection.rangeValue.end(), v.state.Duration); err != nil {
-			u.error = err.Error()
-		} else {
-			u.error = ""
-			changed = true
-		}
+	if imgui.Button("New selection") && focused {
+		u.list.EndUpdate()
+		u.selected, u.error = -1, ""
 	}
-	imgui.EndDisabled()
-	imgui.EndDisabled()
-	imgui.BeginDisabledV(u.list.Len() == 0 || u.selected == 0)
+	imgui.BeginDisabledV(u.selected <= 0)
 	if imgui.Button("Up") && focused && u.list.Move(u.selected, u.selected-1) {
 		u.selected--
 		u.error = ""
@@ -71,7 +67,7 @@ func (v *Preview) DrawSegments() {
 	}
 	imgui.EndDisabled()
 	imgui.SameLine()
-	imgui.BeginDisabledV(u.list.Len() == 0 || u.selected >= u.list.Len()-1)
+	imgui.BeginDisabledV(u.selected < 0 || u.selected >= u.list.Len()-1)
 	if imgui.Button("Down") && focused && u.list.Move(u.selected, u.selected+1) {
 		u.selected++
 		u.error = ""
@@ -79,7 +75,7 @@ func (v *Preview) DrawSegments() {
 	}
 	imgui.EndDisabled()
 	imgui.SameLine()
-	imgui.BeginDisabledV(u.list.Len() == 0)
+	imgui.BeginDisabledV(u.selected < 0)
 	if imgui.Button("Remove") && focused && u.list.Remove(u.selected) {
 		u.error = ""
 		changed = true
@@ -100,10 +96,17 @@ func (v *Preview) DrawSegments() {
 	}
 	imgui.EndDisabled()
 	imgui.EndDisabled()
-	u.selected = min(u.selected, max(0, u.list.Len()-1))
+	if changed {
+		u.selected = min(max(0, u.selected), u.list.Len()-1)
+		v.loadSegment(u.selected)
+		if u.selected >= 0 {
+			v.followSelectionEdge(selectionIn)
+		}
+	}
 	imgui.TextUnformatted(fmt.Sprintf("Kept ranges: %d · Output: %s", u.list.Len(), timecode(u.list.Duration(), available)))
-	if available && (changed || u.validationDuration != v.state.Duration) {
+	if available && (u.validationRevision != u.list.Revision() || u.validationDuration != v.state.Duration) {
 		u.validationDuration, u.validation = v.state.Duration, ""
+		u.validationRevision = u.list.Revision()
 		if err := u.list.Validate(v.state.Duration); err != nil {
 			u.validation = err.Error()
 		}
@@ -121,6 +124,9 @@ func (v *Preview) DrawSegments() {
 		imgui.TextWrapped("Set In/Out in Preview, then add the selection here.")
 		return
 	}
+	if u.selected < 0 {
+		imgui.TextWrapped("New selection: adjust In/Out, then Add selection.")
+	}
 	imgui.BeginDisabledV(!available)
 	flags := imgui.TableFlagsRowBg | imgui.TableFlagsScrollY | imgui.TableFlagsSizingFixedFit
 	if imgui.BeginTableV("kept ranges", 3, flags, imgui.Vec2{Y: max(imgui.FrameHeight()*3, imgui.ContentRegionAvail().Y)}, 0) {
@@ -137,6 +143,7 @@ func (v *Preview) DrawSegments() {
 				imgui.TableNextColumn()
 				if imgui.SelectableBoolV(fmt.Sprintf("%d", index+1), index == u.selected, imgui.SelectableFlagsSpanAllColumns, imgui.Vec2{}) && focused {
 					v.loadSegment(index)
+					v.followSelectionEdge(selectionIn)
 				}
 				start, end := u.list.At(index)
 				imgui.TableNextColumn()

@@ -12,6 +12,15 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 )
 
+func (u *selectionControls) set(edge selectionEdge, position time.Duration) {
+	if err := u.rangeValue.setEdge(edge, position); err != nil {
+		u.errors[edge-1] = err.Error()
+		return
+	}
+	u.errors[edge-1], u.dirty[edge-1] = "", false
+	u.text[edge-1] = timecode(position, true)
+}
+
 func selectionHarness(t *testing.T) *transportHarness {
 	t.Helper()
 	video, err := filepath.Abs(filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "long-gop-60.mp4"))
@@ -150,6 +159,7 @@ func TestSelectionWorkflow(t *testing.T) {
 		t.Fatal("leaving an edited field did not commit its timecode")
 	}
 	selectionField(h, selectionIn)
+	h.wait(func() bool { return !v.player.Moving() && v.seekFinish == 0 })
 	completed := v.state.CompletedMove
 	selectionKey(h, imgui.KeySpace)
 	selectionKey(h, imgui.KeyPeriod)
@@ -259,7 +269,10 @@ func TestSelectionQueuedRecovery(t *testing.T) {
 func TestSelectionMarkerDrag(t *testing.T) {
 	h := selectionHarness(t)
 	v, u := h.v, &h.v.selection
-	initialPosition, completed := v.state.Position, v.state.CompletedMove
+	if err := v.segments.list.Add(0, v.state.Duration, v.state.Duration); err != nil {
+		t.Fatal(err)
+	}
+	v.loadSegment(0)
 	radius := (h.rangeMax.Y - h.rangeMin.Y) / 2
 	left, width := h.rangeMin.X+radius, h.rangeMax.X-h.rangeMin.X-2*radius
 	// ImGui floors pointer coordinates to pixels; the bar's time precision follows its width.
@@ -276,6 +289,16 @@ func TestSelectionMarkerDrag(t *testing.T) {
 	}
 	mouse.X = left + width/4 + grabOffset
 	h.wait(func() bool { return absTime(u.rangeValue.start()-1500*time.Millisecond) <= pixelTime })
+	for n := 1; n <= 10; n++ {
+		mouse.X = left + width/4 + grabOffset + float32(n)
+		h.step()
+	}
+	mouse.X = left + width/4 + grabOffset
+	h.step()
+	firstIn := u.rangeValue.start()
+	if start, _ := v.segments.list.At(0); start != firstIn {
+		t.Fatal("drag did not update the selected range while held")
+	}
 	down = false
 	h.wait(func() bool { return u.drag == selectionNone })
 	mouse.X, down = left+width-grabOffset, true
@@ -296,8 +319,31 @@ func TestSelectionMarkerDrag(t *testing.T) {
 	if err := u.rangeValue.interval.Validate(selectionTimestamp(v.state.Duration)); err != nil {
 		t.Fatal(err)
 	}
-	if !v.state.Paused || v.state.Position != initialPosition || v.state.CompletedMove != completed {
-		t.Fatal("selection marker drag changed playback")
+	h.wait(func() bool { return !v.player.Moving() && v.seekFinish == 0 && v.state.Paused })
+	if absTime(v.state.Position-u.rangeValue.start()) > 20*time.Millisecond {
+		t.Fatal("cursor did not follow the dragged In boundary")
 	}
-	t.Log("both visual markers and crossing bounds passed; selection editing did not seek or resume playback")
+	finalIn, finalOut := u.rangeValue.start(), u.rangeValue.end()
+	if start, end := v.segments.list.At(0); start != finalIn || end != finalOut {
+		t.Fatal("dragged bounds were not saved automatically")
+	}
+	if !v.segments.list.Undo() {
+		t.Fatal("drag was not undoable")
+	}
+	if start, end := v.segments.list.At(0); start != firstIn || end != finalOut {
+		t.Fatal("Undo did not restore the preceding gesture")
+	}
+	if !v.segments.list.Undo() {
+		t.Fatal("Out drag was not undoable")
+	}
+	if start, end := v.segments.list.At(0); start != firstIn || end != v.state.Duration {
+		t.Fatal("Undo did not restore Out")
+	}
+	if !v.segments.list.Undo() {
+		t.Fatal("In drag was not undoable")
+	}
+	if start, end := v.segments.list.At(0); start != 0 || end != v.state.Duration {
+		t.Fatal("multi-update In drag required more than one Undo")
+	}
+	t.Log("In/Out drags followed the cursor, updated the selected range and retained one undo action per gesture without audio")
 }

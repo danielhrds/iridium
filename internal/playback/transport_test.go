@@ -54,6 +54,53 @@ func TestPauseAcknowledgementCannotOverwriteNewerRequest(t *testing.T) {
 	}
 }
 
+func TestFrameStepKeepsPausedIntentUntilExplicitResume(t *testing.T) {
+	for _, direction := range []int{-1, 1} {
+		var control transport
+		id := control.step(direction)
+		pause, _ := control.take(true, true)
+		control.finishPause(pause.id)
+		if !control.paused(false) {
+			t.Fatal("mpv's transient unpause replaced the frame-step pause intent")
+		}
+		control.finishMove(id)
+		if !control.paused(false) {
+			t.Fatal("a delayed native pause notification changed the intended mode")
+		}
+		control.seek(time.Second)
+		if !control.paused(false) {
+			t.Fatal("seeking after a frame step unexpectedly resumed playback")
+		}
+		control.setPaused(false)
+		if control.paused(true) {
+			t.Fatal("explicit Play did not override frame-step pause intent")
+		}
+		resume, _ := control.take(true, false)
+		control.finishPause(resume.id)
+		if control.paused(false) {
+			t.Fatal("completed resume retained frame-step pause intent")
+		}
+	}
+}
+
+func TestSelectionPlaybackClearsFrameStepPauseIntent(t *testing.T) {
+	var control transport
+	id := control.step(1)
+	pause, _ := control.take(true, true)
+	control.finishPause(pause.id)
+	control.finishMove(id)
+	id = control.playRange(time.Second, 2*time.Second)
+	control.take(true, true)
+	control.resumeRange(id)
+	if control.paused(true) {
+		t.Fatal("Play selection was still treated as paused after a frame step")
+	}
+	control.close()
+	if control.paused(false) {
+		t.Fatal("closed transport retained frame-step pause intent")
+	}
+}
+
 func TestStepsAreBoundedAndStopRejectsCommands(t *testing.T) {
 	var control transport
 	id := control.step(-1)

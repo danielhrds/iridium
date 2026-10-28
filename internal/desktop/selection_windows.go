@@ -18,23 +18,63 @@ type selectionControls struct {
 	dragTime   time.Duration
 }
 
-func (u *selectionControls) set(edge selectionEdge, position time.Duration) {
-	if err := u.rangeValue.setEdge(edge, position); err != nil {
-		u.errors[edge-1] = err.Error()
-		return
-	}
-	u.errors[edge-1] = ""
-	u.dirty[edge-1] = false
-	u.text[edge-1] = timecode(position, true)
-}
-
-func (u *selectionControls) commit(edge selectionEdge) {
+func (v *Preview) commitSelection(edge selectionEdge) {
+	u := &v.selection
 	position, err := parseTimecode(u.text[edge-1])
 	if err != nil {
 		u.errors[edge-1] = err.Error()
 		return
 	}
-	u.set(edge, position)
+	v.setSelectionEdge(edge, position)
+}
+
+func (v *Preview) setSelection(start, end time.Duration) error {
+	next := v.selection.rangeValue
+	if err := next.set(start, end); err != nil {
+		return err
+	}
+	if index := v.segments.selected; index >= 0 && index < v.segments.list.Len() {
+		if err := v.segments.list.Update(index, start, end, v.state.Duration); err != nil {
+			return err
+		}
+	}
+	v.selection.rangeValue = next
+	v.segments.error = ""
+	v.syncCutAnalysis()
+	v.syncTrim()
+	return nil
+}
+
+func (v *Preview) setSelectionEdge(edge selectionEdge, position time.Duration) {
+	u := &v.selection
+	start, end := u.rangeValue.start(), u.rangeValue.end()
+	if edge == selectionIn {
+		start = position
+	} else {
+		end = position
+	}
+	previous := u.rangeValue.interval
+	if err := v.setSelection(start, end); err != nil {
+		u.errors[edge-1] = err.Error()
+		return
+	}
+	u.errors[edge-1], u.dirty[edge-1] = "", false
+	u.text[edge-1] = timecode(position, true)
+	if previous != u.rangeValue.interval {
+		v.followSelectionEdge(edge)
+	}
+}
+
+func (v *Preview) followSelectionEdge(edge selectionEdge) {
+	v.seekResume = false
+	if !v.player.Paused() || v.player.RangeEnd() > 0 {
+		v.player.SetPaused(true)
+	}
+	position := v.selection.rangeValue.start()
+	if edge == selectionOut {
+		position = v.selection.rangeValue.end()
+	}
+	v.Seek(position)
 }
 
 func (v *Preview) DrawSelection() {
@@ -43,7 +83,7 @@ func (v *Preview) DrawSelection() {
 	available := v.controlsAvailable() && v.state.HasDuration && u.rangeValue.ready()
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
 	imgui.BeginDisabledV(!available)
-	u.drawBar(available && focused, v.state.Position)
+	v.drawSelectionBar(available && focused)
 	if imgui.BeginTableV("selection times", 4, imgui.TableFlagsSizingFixedFit, imgui.Vec2{}, 0) {
 		for _, edge := range []selectionEdge{selectionIn, selectionOut} {
 			imgui.PushIDInt(int32(edge))
@@ -66,12 +106,12 @@ func (v *Preview) DrawSelection() {
 			}
 			u.editing[index] = imgui.IsItemActive()
 			if (enter || imgui.IsItemDeactivatedAfterEdit()) && u.dirty[index] && available {
-				u.commit(edge)
+				v.commitSelection(edge)
 			}
 			imgui.TableNextColumn()
 			imgui.BeginDisabledV(!v.state.HasPosition)
 			if imgui.Button("Set "+label) && focused {
-				u.set(edge, v.state.Position)
+				v.setSelectionEdge(edge, v.state.Position)
 			}
 			imgui.EndDisabled()
 			imgui.TableNextColumn()
@@ -103,8 +143,12 @@ func (v *Preview) DrawSelection() {
 		if v.player.RangeEnd() > 0 {
 			v.player.SetPaused(true)
 		}
-		_ = u.rangeValue.set(0, u.rangeValue.duration)
-		u.text, u.dirty, u.errors = [2]string{}, [2]bool{}, [2]string{}
+		if err := v.setSelection(0, u.rangeValue.duration); err != nil {
+			u.errors[0] = err.Error()
+		} else {
+			u.text, u.dirty, u.errors = [2]string{}, [2]bool{}, [2]string{}
+			v.followSelectionEdge(selectionIn)
+		}
 	}
 	imgui.EndDisabled()
 	// Reserve the validation row so errors do not resize the video.
@@ -127,7 +171,8 @@ func (v *Preview) PlaySelection() uint64 {
 	return v.player.PlayRange(v.selection.rangeValue.start(), v.selection.rangeValue.end())
 }
 
-func (u *selectionControls) drawBar(interactive bool, position time.Duration) {
+func (v *Preview) drawSelectionBar(interactive bool) {
+	u := &v.selection
 	origin := imgui.CursorScreenPos()
 	size := imgui.Vec2{X: max(1, imgui.ContentRegionAvail().X), Y: imgui.FrameHeight()}
 	imgui.InvisibleButton("selection range", size)
@@ -158,8 +203,15 @@ func (u *selectionControls) drawBar(interactive bool, position time.Duration) {
 		if hit == selectionOut {
 			u.dragTime = u.rangeValue.end()
 		}
+		if hit != selectionNone {
+			v.segments.list.BeginUpdate(v.segments.selected)
+			v.followSelectionEdge(hit)
+		}
 	}
 	if !interactive || !imgui.IsItemActive() {
+		if u.drag != selectionNone {
+			v.segments.list.EndUpdate()
+		}
 		u.drag = selectionNone
 	}
 	if u.drag != selectionNone && imgui.IsMouseDown(imgui.MouseButtonLeft) {
@@ -176,8 +228,15 @@ func (u *selectionControls) drawBar(interactive bool, position time.Duration) {
 				target = time.Duration(position)
 			}
 		}
-		u.rangeValue.drag(u.drag, target)
-		u.dirty[u.drag-1], u.errors[u.drag-1] = false, ""
+		next := u.rangeValue
+		next.drag(u.drag, target)
+		if next.interval != u.rangeValue.interval {
+			position := next.start()
+			if u.drag == selectionOut {
+				position = next.end()
+			}
+			v.setSelectionEdge(u.drag, position)
+		}
 		in, out = project(u.rangeValue.start()), project(u.rangeValue.end())
 	}
 	draw := imgui.WindowDrawList()
@@ -192,7 +251,7 @@ func (u *selectionControls) drawBar(interactive bool, position time.Duration) {
 		}
 		draw.AddTriangleFilled(imgui.Vec2{X: in - radius/2, Y: origin.Y}, imgui.Vec2{X: in + radius/2, Y: origin.Y}, imgui.Vec2{X: in, Y: top}, marker)
 		draw.AddTriangleFilled(imgui.Vec2{X: out - radius/2, Y: origin.Y + size.Y}, imgui.Vec2{X: out + radius/2, Y: origin.Y + size.Y}, imgui.Vec2{X: out, Y: bottom}, marker)
-		playhead := project(max(0, min(position, u.rangeValue.duration)))
+		playhead := project(max(0, min(v.cursorPosition(), u.rangeValue.duration)))
 		draw.AddLine(imgui.Vec2{X: playhead, Y: top}, imgui.Vec2{X: playhead, Y: bottom}, imgui.ColorU32Col(imgui.ColText))
 	}
 	draw.PopClipRect()
