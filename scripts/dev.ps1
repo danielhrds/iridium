@@ -11,7 +11,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 cut-
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('check', 'cut-check', 'build', 'native-check', 'baseline-build')]
+    [ValidateSet('check', 'cut-check', 'reencode-check', 'build', 'native-check', 'baseline-build')]
     [string]$Task = 'check',
 
     [string]$GoExecutable = 'go',
@@ -84,10 +84,10 @@ function Resolve-TestMediaTool {
     return $command[0].Source
 }
 
-if ($Task -eq 'cut-check' -or $FFmpegExecutable) {
+if ($Task -in @('cut-check', 'reencode-check') -or $FFmpegExecutable) {
     $environment.VIDEO_EDITOR_FFMPEG_PATH = Resolve-TestMediaTool 'ffmpeg' $FFmpegExecutable
 }
-if ($Task -eq 'cut-check' -or $FFprobeExecutable) {
+if ($Task -in @('cut-check', 'reencode-check') -or $FFprobeExecutable) {
     $environment.VIDEO_EDITOR_FFPROBE_PATH = Resolve-TestMediaTool 'ffprobe' $FFprobeExecutable
 }
 $previousEnvironment = @{}
@@ -123,16 +123,24 @@ try {
         Invoke-Go -Arguments @('vet', '-mod=readonly', '-tags=native_smoke,preview_baseline', './internal/desktop', './internal/playback')
         Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke,preview_baseline', '-run=^TestBaselineDropCounterResets$', './internal/desktop')
         Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke,preview_baseline', '-c', '-trimpath', '-ldflags=-s -w -H=windowsgui', '-o', '.cache/preview-baseline.exe', './internal/desktop')
-    } elseif ($Task -eq 'cut-check') {
+    } elseif ($Task -in @('cut-check', 'reencode-check')) {
         Write-Output "FFmpeg: $env:VIDEO_EDITOR_FFMPEG_PATH"
         Write-Output "ffprobe: $env:VIDEO_EDITOR_FFPROBE_PATH"
-        foreach ($fixture in @('VIDEO_EDITOR_CUT_OBS', 'VIDEO_EDITOR_JOIN_AUDIO')) {
-            if (-not [Environment]::GetEnvironmentVariable($fixture, 'Process')) {
-                Write-Output "Optional recording checks not configured: $fixture. Synthetic media tests remain required."
+        if ($Task -eq 'cut-check') {
+            foreach ($fixture in @('VIDEO_EDITOR_CUT_OBS', 'VIDEO_EDITOR_JOIN_AUDIO')) {
+                if (-not [Environment]::GetEnvironmentVariable($fixture, 'Process')) {
+                    Write-Output "Optional recording checks not configured: $fixture. Synthetic media tests remain required."
+                }
             }
+            $package = './internal/cut'
+        } else {
+            $package = './internal/reencode'
         }
-        Invoke-Go -Arguments @('vet', '-mod=readonly', './internal/cut')
-        Invoke-Go -Arguments @('test', '-mod=readonly', '-count=1', '-v', '-timeout=5m', './internal/cut')
+        Invoke-Go -Arguments @('vet', '-mod=readonly', $package)
+        Invoke-Go -Arguments @('test', '-mod=readonly', '-count=1', '-v', '-timeout=5m', $package)
+        if ($Task -eq 'reencode-check') {
+            Invoke-Go -Arguments @('test', '-mod=readonly', '-count=1', '-v', '-timeout=5m', '-run=^TestReencodePreservesSourceTimeline$', './internal/cut')
+        }
     } elseif ($Task -eq 'check') {
         Invoke-Go -Arguments @('mod', 'verify')
         Invoke-Go -Arguments @('fmt', './...')

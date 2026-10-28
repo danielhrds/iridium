@@ -15,6 +15,7 @@ $tools = @{
 .\scripts\native-deps.ps1 -WithMpv -MpvHeaderSource '<path-to-include/mpv>'
 .\scripts\dev.ps1 check @tools
 .\scripts\dev.ps1 cut-check @tools
+.\scripts\dev.ps1 reencode-check @tools
 .\scripts\dev.ps1 build @tools -MpvDLL '<path-to-pinned-libmpv-2.dll>'
 ```
 
