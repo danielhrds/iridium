@@ -4,9 +4,12 @@ package desktop
 
 /*
 #cgo CPPFLAGS: -I${SRCDIR}/../../.cache/native/mpv/include
+#cgo CXXFLAGS: -DVIDEO_EDITOR_NATIVE_TESTS
 #include <stdlib.h>
 #include "native_windows.h"
 #include "smoke_windows.h"
+void host_test_fail(const char *operation);
+unsigned host_test_resources(void);
 */
 import "C"
 
@@ -76,8 +79,21 @@ func smokeTexture(w, h int, pixels []byte) (*imgui.TextureRef, error) {
 	}
 	return imgui.NewTextureRefTextureID(imgui.TextureID(C.host_texture_id())), nil
 }
-func smokeReleaseTexture()         { C.host_texture_release() }
-func smokeWake()                   { C.host_wake() }
+func smokeReleaseTexture() { C.host_texture_release() }
+func smokeWake()           { C.host_wake() }
+
+const (
+	smokeUIResources    uint32 = 1 | 2 | 4 | 8 | 64 // Device, context, swapchain, backbuffer, HWND.
+	smokeVideoResources uint32 = 16 | 32            // Texture and SRV.
+)
+
+func smokeDevice() uintptr   { return uintptr(C.host_device()) }
+func smokeResources() uint32 { return uint32(C.host_test_resources()) }
+func smokeFailGraphics(operation string) {
+	name := C.CString(operation)
+	defer C.free(unsafe.Pointer(name))
+	C.host_test_fail(name)
+}
 func smokeSignal() uintptr         { return uintptr(C.signal_create()) }
 func smokeSet(signal uintptr) bool { return C.signal_set(C.uintptr_t(signal)) != 0 }
 func smokeWait(signal uintptr, timeout uint32) uint32 {

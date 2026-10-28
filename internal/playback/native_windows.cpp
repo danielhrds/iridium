@@ -30,6 +30,10 @@ struct video_renderer {
     std::atomic<bool> wake_pending{false};
 };
 static void client_wake(void *data) { SetEvent((HANDLE)data); }
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+static bool test_render_failure;
+extern "C" void video_test_fail_render() { test_render_failure=true; }
+#endif
 static void render_wake(void *data) {
     auto r=(video_renderer*)data;
     if (!r->wake_pending.exchange(true) && !PostMessageW(r->window,WM_APP+1,0,0)) r->wake_pending.store(false);
@@ -188,6 +192,9 @@ extern "C" video_renderer *video_renderer_open(video_client *c,uintptr_t device,
     return r;
 }
 extern "C" int video_render(video_renderer *r,uintptr_t target,int force,int skip) {
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+    if (test_render_failure) { test_render_failure=false; return MPV_ERROR_GENERIC; }
+#endif
     r->wake_pending.store(false);
     auto c=r->client;
     bool frame=(c->mpv_render_context_update_fn(r->context)&MPV_RENDER_UPDATE_FRAME)!=0;

@@ -220,7 +220,7 @@ func (v *Preview) Draw() {
 	draw.PopClipRect()
 	imgui.Dummy(size)
 }
-func (v *Preview) close() error {
+func (v *Preview) close() (err error) {
 	v.closing = true
 	if v.picker != nil {
 		C.picker_cancel(v.picker.native)
@@ -238,13 +238,15 @@ func (v *Preview) close() error {
 			break
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("video did not stop before renderer shutdown")
+			err = errors.Join(err, errors.New("video did not stop before renderer shutdown"))
+			break
 		}
 		C.host_events(10)
 		if v.renderer != nil {
-			rendered, err := v.renderer.Render(0, false, true)
-			if err != nil {
-				return err
+			rendered, renderErr := v.renderer.Render(0, false, true)
+			if renderErr != nil {
+				err = errors.Join(err, renderErr)
+				break
 			}
 			if rendered {
 				v.renderer.ReportSwap()
@@ -255,6 +257,7 @@ func (v *Preview) close() error {
 	if v.player != nil {
 		v.player.Shutdown()
 	}
+	deadline = time.Now().Add(5 * time.Second)
 	for {
 		v.pickFile()
 		playerDone, sourceDone := v.player == nil, v.source == nil
@@ -273,10 +276,10 @@ func (v *Preview) close() error {
 			}
 		}
 		if playerDone && sourceDone && v.picker == nil {
-			return nil
+			return err
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, picker done: %t)", playerDone, sourceDone, v.picker == nil)
+			return errors.Join(err, fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, picker done: %t)", playerDone, sourceDone, v.picker == nil))
 		}
 		C.host_events(10)
 	}

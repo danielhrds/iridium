@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
+#include <string.h>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 extern "C" void desktop_resize_frame(void);
@@ -31,6 +32,17 @@ const char *drop_error;
 std::atomic<HWND> wake_window{nullptr};
 std::atomic<bool> wake_pending{false};
 char error_text[320];
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+char test_failure[48];
+bool fail_operation(const char *name) {
+    if (strcmp(name, test_failure)) return false;
+    test_failure[0] = 0;
+    return true;
+}
+#define GRAPHICS_RESULT(name, call) (fail_operation(name) ? DXGI_ERROR_DEVICE_REMOVED : (call))
+#else
+#define GRAPHICS_RESULT(name, call) (call)
+#endif
 
 template<typename T> void release(T *&object) {
     if (object) { object->Release(); object = nullptr; }
@@ -59,7 +71,7 @@ int utf8_path(const wchar_t *wide, char **path) {
 bool create_backbuffer() {
     ID3D11Texture2D *buffer = nullptr;
     if (!checked(swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&buffer), "GetBuffer")) return false;
-    HRESULT result = device->CreateRenderTargetView(buffer, nullptr, &backbuffer);
+    HRESULT result = GRAPHICS_RESULT("CreateRenderTargetView", device->CreateRenderTargetView(buffer, nullptr, &backbuffer));
     release(buffer);
     return checked(result, "CreateRenderTargetView");
 }
@@ -187,7 +199,7 @@ extern "C" int host_new_frame() {
     if (minimized) return 0;
     if (resize_width && resize_height) {
         immediate->ClearState(); release(backbuffer);
-        if (!checked(swapchain->ResizeBuffers(0, resize_width, resize_height, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers")) return -1;
+        if (!checked(GRAPHICS_RESULT("ResizeBuffers", swapchain->ResizeBuffers(0, resize_width, resize_height, DXGI_FORMAT_UNKNOWN, 0)), "ResizeBuffers")) return -1;
         resize_width = resize_height = 0;
         if (!create_backbuffer()) return -1;
     }
@@ -200,7 +212,7 @@ extern "C" void host_draw() {
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 }
 extern "C" int host_present() {
-    return checked(swapchain->Present(1, 0), "Present");
+    return checked(GRAPHICS_RESULT("Present", swapchain->Present(1, 0)), "Present");
 }
 extern "C" void host_wake() {
     HWND target = wake_window.load();
@@ -242,8 +254,8 @@ extern "C" int host_texture(int width, int height, const unsigned char *pixels) 
     description.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     D3D11_SUBRESOURCE_DATA initial = {};
     initial.pSysMem = pixels; initial.SysMemPitch = width * 4;
-    if (!checked(device->CreateTexture2D(&description, pixels ? &initial : nullptr, &texture), "CreateTexture2D")) return 0;
-    if (!checked(device->CreateShaderResourceView(texture, nullptr, &view), "CreateShaderResourceView")) {
+    if (!checked(GRAPHICS_RESULT("CreateTexture2D", device->CreateTexture2D(&description, pixels ? &initial : nullptr, &texture)), "CreateTexture2D")) return 0;
+    if (!checked(GRAPHICS_RESULT("CreateShaderResourceView", device->CreateShaderResourceView(texture, nullptr, &view)), "CreateShaderResourceView")) {
         host_texture_release(); return 0;
     }
     return 1;
@@ -270,3 +282,11 @@ extern "C" uintptr_t signal_create() { return (uintptr_t)CreateEventW(nullptr, F
 extern "C" int signal_set(uintptr_t signal) { return SetEvent((HANDLE)signal); }
 extern "C" int signal_wait(uintptr_t signal, unsigned timeout_ms) { return (int)WaitForSingleObject((HANDLE)signal, timeout_ms); }
 extern "C" int signal_close(uintptr_t signal) { return CloseHandle((HANDLE)signal); }
+
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+extern "C" void host_test_fail(const char *operation) { snprintf(test_failure, sizeof(test_failure), "%s", operation); }
+extern "C" unsigned host_test_resources() {
+    return (device ? 1 : 0) | (immediate ? 2 : 0) | (swapchain ? 4 : 0) |
+           (backbuffer ? 8 : 0) | (texture ? 16 : 0) | (view ? 32 : 0) | (window ? 64 : 0);
+}
+#endif

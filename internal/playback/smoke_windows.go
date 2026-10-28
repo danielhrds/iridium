@@ -5,8 +5,12 @@ package playback
 /*
 #cgo CXXFLAGS: -DVIDEO_EDITOR_NATIVE_TESTS
 int video_test_event_batches(int *maximum, int *wakeups);
+void video_test_fail_render(void);
 */
 import "C"
+
+// SmokeFailNextRender injects one native render error in validation builds only.
+func SmokeFailNextRender() { C.video_test_fail_render() }
 
 func smokeEventBatches() (maximum, wakeups, result int) {
 	var batch, wakes C.int

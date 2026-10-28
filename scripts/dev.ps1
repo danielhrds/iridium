@@ -89,7 +89,7 @@ try {
     Invoke-Go -Arguments @('version')
     if ($Task -eq 'native-check') {
         Invoke-Go -Arguments @('vet', '-mod=readonly', '-tags=native_smoke', './internal/desktop', './internal/playback')
-        Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke', '-count=1', '-v', '-timeout=90s', './internal/desktop', './internal/playback')
+        Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke', '-count=1', '-v', '-timeout=120s', './internal/desktop', './internal/playback')
     } elseif ($Task -eq 'check') {
         Invoke-Go -Arguments @('mod', 'verify')
         Invoke-Go -Arguments @('fmt', './...')
