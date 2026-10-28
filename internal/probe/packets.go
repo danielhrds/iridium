@@ -15,13 +15,20 @@ import (
 )
 
 type Packet struct {
-	Stream   int    `json:"stream_index"`
-	PTS      *int64 `json:"pts"`
-	DTS      *int64 `json:"dts"`
-	Duration *int64 `json:"duration"`
-	Flags    string `json:"flags"`
-	Data     string `json:"data"`
-	Hash     string `json:"data_hash"`
+	Stream   int              `json:"stream_index"`
+	PTS      *int64           `json:"pts"`
+	DTS      *int64           `json:"dts"`
+	Duration *int64           `json:"duration"`
+	Flags    string           `json:"flags"`
+	Data     string           `json:"data"`
+	Hash     string           `json:"data_hash"`
+	SideData []PacketSideData `json:"side_data_list"`
+}
+
+type PacketSideData struct {
+	Type           string `json:"side_data_type"`
+	SkipSamples    int64  `json:"skip_samples"`
+	DiscardPadding int64  `json:"discard_padding"`
 }
 
 // ScanPackets streams packet timing without decoding or retaining media payloads.
@@ -137,7 +144,7 @@ func packetQuery(parent context.Context, executable, path string, options []stri
 	} else if len(options) != 0 {
 		entries += ",data_hash"
 	}
-	args := []string{"-v", "error", "-protocol_whitelist", "file", "-show_entries", entries + ":packet_side_data="}
+	args := []string{"-v", "error", "-protocol_whitelist", "file", "-show_entries", entries + ":packet_side_data=side_data_type,skip_samples,discard_padding"}
 	args = append(args, options...)
 	args = append(args, "-of", "json", "-i", path)
 	command := exec.CommandContext(ctx, executable, args...)

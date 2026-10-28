@@ -340,56 +340,6 @@ func TestJoinTimestampRounding(t *testing.T) {
 	}
 }
 
-func TestMP4JoinVideoPacketSpacing(t *testing.T) {
-	base := domain.Rational{Numerator: 1, Denominator: 15360}
-	parts := []joinedPart{
-		{metadata: probe.Metadata{Streams: []probe.Stream{{TimeBase: &base}}}, edges: []packetEdges{{maxPTSDTS: 128051, maxPTS: 128051, maxDuration: 256, maxKnown: true}}},
-		{metadata: probe.Metadata{Streams: []probe.Stream{{TimeBase: &base}}}, edges: []packetEdges{{firstDTS: 287, firstPTS: 287, firstKnown: true}}, offset: 8362667 * time.Microsecond},
-	}
-	pts, dts, duration := int64(128051), int64(128051), int64(687)
-	packet := probe.Packet{PTS: &pts, DTS: &dts, Duration: &duration}
-	end, extended, err := mp4JoinPacketEnd(parts, 0, 0, base, packet)
-	if err != nil || !extended || end != 8381380208*time.Nanosecond {
-		t.Fatalf("valid MP4 hold rejected: %s %v %v", end, extended, err)
-	}
-	for _, value := range []*int64{&dts, &duration} {
-		*value++
-		if _, _, err := mp4JoinPacketEnd(parts, 0, 0, base, packet); err == nil {
-			t.Fatal("one-tick packet timing corruption accepted")
-		}
-		*value--
-	}
-	parts[1].offset = 0
-	if _, _, err := mp4JoinPacketEnd(parts, 0, 0, base, packet); err == nil {
-		t.Fatal("backward decode spacing accepted")
-	}
-}
-
-func TestMP4JoinAudioPacketSpacing(t *testing.T) {
-	base := domain.Rational{Numerator: 1, Denominator: 44100}
-	parts := []joinedPart{
-		{metadata: probe.Metadata{Streams: []probe.Stream{{TimeBase: &base}}}, edges: []packetEdges{{maxPTSDTS: 88262, maxPTS: 88262, maxDuration: 1024, maxKnown: true}}},
-		{metadata: probe.Metadata{Streams: []probe.Stream{{TimeBase: &base}}}, edges: []packetEdges{{firstDTS: 0, firstPTS: 0, firstKnown: true}}, offset: 2026667 * time.Microsecond},
-	}
-	pts, dts, duration := int64(88262), int64(88262), int64(1114)
-	packet := probe.Packet{PTS: &pts, DTS: &dts, Duration: &duration}
-	end, extended, err := mp4JoinPacketEnd(parts, 0, 0, base, packet)
-	if err != nil || !extended || end != 2026666667*time.Nanosecond {
-		t.Fatalf("exact AAC boundary spacing rejected: %s %v %v", end, extended, err)
-	}
-	for _, value := range []*int64{&dts, &duration} {
-		*value++
-		if _, _, err := mp4JoinPacketEnd(parts, 0, 0, base, packet); err == nil {
-			t.Fatal("corrupt AAC boundary timing was accepted")
-		}
-		*value--
-	}
-	duration = 1024
-	if _, extended, err := mp4JoinPacketEnd(parts, 0, 0, base, packet); err != nil || extended {
-		t.Fatalf("unchanged coded duration rejected: %v %v", extended, err)
-	}
-}
-
 func TestJoinVideoWithoutBFramesAndFractionalAudio(t *testing.T) {
 	tools := mediatools.Paths{FFmpeg: os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), FFprobe: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}
 	if tools.FFmpeg == "" || tools.FFprobe == "" {

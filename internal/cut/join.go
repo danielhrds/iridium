@@ -2,15 +2,12 @@ package cut
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
-	"hash"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 
@@ -103,7 +100,6 @@ func (p *JoinPlan) Ranges() []JoinedRange {
 type joinedPart struct {
 	metadata       probe.Metadata
 	result         TrimResult
-	edges          []packetEdges
 	offset, origin time.Duration
 }
 
@@ -143,6 +139,11 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 		return result, err
 	}
 	defer func() { err = errors.Join(err, workspace.Close()) }()
+	references, err := buildPacketReferences(ctx, probeTool.Path, workspace.Directory(), plan.parts)
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, references.Close()) }()
 	var manifest strings.Builder
 	manifest.WriteString("ffconcat version 1.0\n")
 	parts := make([]joinedPart, 0, len(plan.parts))
@@ -169,7 +170,7 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 		if n > 0 && !compatibleJoinStreams(parts[0].metadata.Streams, metadata.Streams, true) {
 			return TrimResult{}, fmt.Errorf("source span #%d has incompatible streams, time bases or codec headers; export ranges separately", n+1)
 		}
-		verified, edges, err := part.verifyMetadata(ctx, probeTool.Path, copied.OutputPath, metadata)
+		verified, err := part.verifyMetadata(ctx, probeTool.Path, copied.OutputPath, metadata, references, n)
 		if err != nil {
 			return TrimResult{}, fmt.Errorf("range #%d: %w", n+1, err)
 		}
@@ -192,7 +193,7 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 		if err != nil || offset > time.Duration(math.MaxInt64)-duration {
 			return TrimResult{}, domain.ErrTimeOverflow
 		}
-		parts = append(parts, joinedPart{metadata: metadata, result: verified, edges: edges, offset: offset, origin: origin})
+		parts = append(parts, joinedPart{metadata: metadata, result: verified, offset: offset, origin: origin})
 		fmt.Fprintf(&manifest, "file %s\ninpoint %s\nduration %s\n", name, microsecondsText(origin), microsecondsText(duration))
 		offset += duration
 	}
@@ -228,7 +229,7 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 	if err != nil {
 		return TrimResult{}, fmt.Errorf("joined packet inspection failed: %w", err)
 	}
-	result, err = plan.verify(ctx, probeTool.Path, joined.OutputPath, packets.OutputPath, parts)
+	result, err = plan.verify(ctx, probeTool.Path, joined.OutputPath, packets.OutputPath, parts, references)
 	if err != nil {
 		return TrimResult{}, err
 	}
@@ -270,75 +271,7 @@ func compatibleJoinStreams(a, b []probe.Stream, requireSameTimeBase bool) bool {
 	return true
 }
 
-func (p joinedPart) shiftedTicks(ticks int64, stream int, outputBase domain.Rational) (int64, error) {
-	base := *p.metadata.Streams[stream].TimeBase
-	shift, err := sourceTicks(p.offset-p.origin, base)
-	if err != nil || shift > 0 && ticks > math.MaxInt64-shift || shift < 0 && ticks < math.MinInt64-shift {
-		return 0, domain.ErrTimeOverflow
-	}
-	ticks += shift
-	if base == outputBase {
-		return ticks, nil
-	}
-	at, err := timestampDuration(domain.Timestamp{Ticks: ticks, TimeBase: base})
-	if err != nil {
-		return 0, err
-	}
-	return sourceTicks(at, outputBase)
-}
-
-func mp4JoinPacketEnd(parts []joinedPart, part, stream int, base domain.Rational, packet probe.Packet) (time.Duration, bool, error) {
-	current, next := parts[part], parts[part+1]
-	last, first := current.edges[stream], next.edges[stream]
-	if !last.maxKnown || !first.firstKnown {
-		return 0, false, errors.New("cannot verify MP4 join boundary without decode timestamps")
-	}
-	lastPTS, err := current.shiftedTicks(last.maxPTS, stream, base)
-	if err != nil {
-		return 0, false, err
-	}
-	if packet.PTS == nil || *packet.PTS != lastPTS {
-		return 0, false, nil
-	}
-	nextPTS, err := next.shiftedTicks(first.firstPTS, stream, base)
-	if err != nil || nextPTS <= lastPTS || lastPTS < 0 && nextPTS > math.MaxInt64+lastPTS {
-		return 0, false, errors.New("invalid presentation spacing at MP4 join")
-	}
-	duration, err := timestampDuration(domain.Timestamp{Ticks: last.maxDuration, TimeBase: *current.metadata.Streams[stream].TimeBase})
-	if err != nil {
-		return 0, false, err
-	}
-	oldTicks, err := sourceTicks(duration, base)
-	if err != nil {
-		return 0, false, err
-	}
-	gap := nextPTS - lastPTS
-	if gap <= oldTicks {
-		return 0, false, nil
-	}
-	lastDTS, err := current.shiftedTicks(last.maxPTSDTS, stream, base)
-	if err != nil {
-		return 0, false, err
-	}
-	// MP4 can extend the last sample duration until the next range starts.
-	// With B-frames, the last presented sample can precede the last coded packet.
-	if packet.PTS == nil || packet.DTS == nil || packet.Duration == nil {
-		return 0, false, errors.New("MP4 join boundary has incomplete packet timing")
-	}
-	if *packet.PTS != lastPTS || *packet.DTS != lastDTS {
-		return 0, false, fmt.Errorf("MP4 join boundary timing PTS/DTS/duration %d/%d/%d differs from %d/%d/%d", *packet.PTS, *packet.DTS, *packet.Duration, lastPTS, lastDTS, gap)
-	}
-	if *packet.Duration == oldTicks {
-		return 0, false, nil
-	}
-	if *packet.Duration != gap {
-		return 0, false, errors.New("MP4 join boundary duration differs from both coded cadence and presentation spacing")
-	}
-	end, err := timestampDuration(domain.Timestamp{Ticks: nextPTS, TimeBase: base})
-	return end, true, err
-}
-
-func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport string, parts []joinedPart) (TrimResult, error) {
+func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport string, parts []joinedPart, references *packetReferences) (TrimResult, error) {
 	metadata, err := probe.Read(ctx, executable, path)
 	if err != nil {
 		return TrimResult{}, err
@@ -348,22 +281,16 @@ func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport st
 	}
 	type summary struct {
 		part, count           int
-		digest                hash.Hash
 		min, max, first, last time.Duration
 		dts                   int64
-		boundaryPTS           int64
 		hasDTS, seen          bool
 		joinEnd               time.Duration
-		timing                packetTiming
 	}
 	sums := make([]summary, len(metadata.Streams))
 	observed := make([]struct {
 		start, end time.Duration
 		seen       bool
 	}, len(parts))
-	for n := range sums {
-		sums[n].digest = sha256.New()
-	}
 	visit := func(packet probe.Packet) error {
 		if packet.Stream < 0 || packet.Stream >= len(sums) || packet.PTS == nil || packet.Duration == nil || *packet.Duration <= 0 || *packet.PTS > math.MaxInt64-*packet.Duration {
 			return errors.New("joined packet has unusable timing")
@@ -379,57 +306,12 @@ func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport st
 			s.dts, s.hasDTS = *packet.DTS, true
 		}
 		base := *metadata.Streams[packet.Stream].TimeBase
-		timingPacket := packet
 		expected := p.parts[s.part].streams[packet.Stream]
-		if p.parts[0].request.Settings.Container == domain.MP4 && s.count == 0 && s.part > 0 {
-			edge := parts[s.part].edges[packet.Stream]
-			firstDTS, err := parts[s.part].shiftedTicks(edge.firstDTS, packet.Stream, base)
-			firstPTS, ptsErr := parts[s.part].shiftedTicks(edge.firstPTS, packet.Stream, base)
-			if err != nil || ptsErr != nil || !edge.firstKnown || packet.DTS == nil || *packet.DTS != firstDTS || *packet.PTS != firstPTS {
-				return errors.New("MP4 joined range starts at an unexpected decode timestamp")
-			}
+		holdEnd, err := p.verifyPacket(references, parts, s.part, packet.Stream, s.count, packet, base)
+		if err != nil {
+			return fmt.Errorf("range #%d stream #%d packet #%d: %w", s.part+1, expected.metadata.Index, s.count, err)
 		}
-		if p.parts[0].request.Settings.Container == domain.MP4 && s.part+1 < len(parts) {
-			if s.count == 0 {
-				last := parts[s.part].edges[packet.Stream]
-				var err error
-				s.boundaryPTS, err = parts[s.part].shiftedTicks(last.maxPTS, packet.Stream, base)
-				if err != nil {
-					return err
-				}
-			}
-			if *packet.PTS == s.boundaryPTS {
-				end, extended, err := mp4JoinPacketEnd(parts, s.part, packet.Stream, base, packet)
-				if err != nil {
-					return err
-				}
-				if extended {
-					s.joinEnd = end
-				}
-			}
-		}
-		if p.parts[0].request.Settings.Container == domain.MP4 && expected.metadata.Audio != nil && s.count+1 == expected.count {
-			edge := parts[s.part].edges[packet.Stream]
-			lastPTS, err := parts[s.part].shiftedTicks(edge.maxPTS, packet.Stream, base)
-			if err != nil || !edge.maxKnown || packet.PTS == nil || *packet.PTS != lastPTS {
-				return errors.New("MP4 joined audio range ends at an unexpected presentation timestamp")
-			}
-			duration, err := timestampDuration(domain.Timestamp{Ticks: edge.maxDuration, TimeBase: *parts[s.part].metadata.Streams[packet.Stream].TimeBase})
-			if err != nil {
-				return err
-			}
-			codedDuration, err := sourceTicks(duration, base)
-			if err != nil {
-				return err
-			}
-			// MP4 may trim the final audio presentation interval to the segment end.
-			// Compare its copied packet cadence using the source coded duration;
-			// actual presentation coverage is checked against the requested range.
-			timingPacket.Duration = &codedDuration
-		}
-		if err := s.timing.observe(timingPacket, base); err != nil {
-			return err
-		}
+		s.joinEnd = max(s.joinEnd, holdEnd)
 		a, err := timestampDuration(domain.Timestamp{Ticks: *packet.PTS, TimeBase: base})
 		if err != nil {
 			return err
@@ -451,11 +333,7 @@ func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport st
 		}
 		s.min, s.max, s.first, s.last = min(s.min, a), max(s.max, b), min(s.first, a), max(s.last, b)
 		s.count++
-		_, _ = s.digest.Write([]byte(packet.Hash))
 		if s.count == expected.count {
-			if !slices.Equal(s.digest.Sum(nil), expected.digest.Sum(nil)) {
-				return fmt.Errorf("joined stream #%d range #%d packet content or order changed", expected.metadata.Index, s.part+1)
-			}
 			part := parts[s.part]
 			bounds := part.result.Streams[packet.Stream]
 			shift := part.offset - part.origin - p.parts[s.part].start
@@ -465,32 +343,21 @@ func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport st
 			inputTick, _ := timestampDuration(domain.Timestamp{Ticks: 1, TimeBase: *part.metadata.Streams[packet.Stream].TimeBase})
 			// The concat demuxer represents file offsets in microseconds.
 			tolerance := max(tick, inputTick) + time.Microsecond
-			audio := expected.metadata.Audio != nil
-			if err := s.timing.check(expected.timing, tolerance, audio, audio || !strings.Contains(metadata.Format, "matroska")); err != nil {
-				return fmt.Errorf("range #%d stream #%d packet timing: %w", s.part+1, expected.metadata.Index, err)
-			}
 			if expected.metadata.Audio != nil && p.parts[0].request.Settings.Container == domain.MP4 {
 				requestedStart := max(p.parts[s.part].start, bounds.Start)
 				requestedEnd := min(p.parts[s.part].end, bounds.End)
 				plannedStart = requestedStart + shift
 				plannedEnd = requestedEnd + shift
-				presented := timingRange{min: s.min, max: s.max, known: true}
-				requested := timingRange{min: plannedStart, max: plannedEnd, known: requestedEnd > requestedStart}
-				if !presented.covers(requested, tolerance) {
+				if s.min > plannedStart+tolerance || s.max < plannedEnd-tolerance {
 					return fmt.Errorf("range #%d stream #%d presented audio does not cover the requested interval %s to %s", s.part+1, expected.metadata.Index, plannedStart, plannedEnd)
 				}
 			} else if absDuration(s.min-(bounds.Start+shift)) > tolerance || absDuration(s.max-plannedEnd) > tolerance {
 				problem := fmt.Errorf("joined source span #%d stream #%d bounds %s to %s differ from %s to %s", s.part+1, packet.Stream, s.min, s.max, bounds.Start+shift, plannedEnd)
-				if expected.metadata.Codec == "aac" && p.parts[0].request.Settings.Container == domain.MKV {
-					return fmt.Errorf("%w; MKV did not preserve AAC packet duration; choose MP4 for this selection", problem)
-				}
 				return problem
 			}
 			s.part++
 			s.count = 0
 			s.joinEnd = 0
-			s.digest.Reset()
-			s.timing = packetTiming{}
 		}
 		return nil
 	}

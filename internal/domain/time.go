@@ -136,3 +136,32 @@ func (interval TimeRange) Duration() (Timestamp, error) {
 
 	return interval.End.Subtract(interval.Start)
 }
+
+func RescaleTicks(ticks int64, from, to Rational) (int64, error) {
+	if err := from.Validate(); err != nil {
+		return 0, err
+	}
+	if err := to.Validate(); err != nil {
+		return 0, err
+	}
+	if from == to {
+		return ticks, nil
+	}
+	var numerator, denominator, remainder big.Int
+	numerator.Mul(big.NewInt(ticks), big.NewInt(from.Numerator))
+	numerator.Mul(&numerator, big.NewInt(to.Denominator))
+	denominator.Mul(big.NewInt(from.Denominator), big.NewInt(to.Numerator))
+	numerator.QuoRem(&numerator, &denominator, &remainder)
+	remainder.Abs(&remainder).Lsh(&remainder, 1)
+	if remainder.Cmp(&denominator) >= 0 {
+		if ticks < 0 {
+			numerator.Sub(&numerator, big.NewInt(1))
+		} else {
+			numerator.Add(&numerator, big.NewInt(1))
+		}
+	}
+	if !numerator.IsInt64() {
+		return 0, ErrTimeOverflow
+	}
+	return numerator.Int64(), nil
+}

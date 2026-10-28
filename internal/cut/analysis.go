@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -231,26 +230,6 @@ func stamp(at time.Duration) domain.Timestamp {
 }
 
 func timestampDuration(at domain.Timestamp) (time.Duration, error) {
-	if err := at.Validate(); err != nil {
-		return 0, err
-	}
-	// The domain uses rational timestamps. Round only at the UI's nanosecond
-	// boundary; nominal FPS is never used to invent packet/frame positions.
-	var n, d, remainder big.Int
-	n.Mul(big.NewInt(at.Ticks), big.NewInt(at.TimeBase.Numerator))
-	n.Mul(&n, big.NewInt(int64(time.Second)))
-	d.SetInt64(at.TimeBase.Denominator)
-	n.QuoRem(&n, &d, &remainder)
-	remainder.Abs(&remainder).Lsh(&remainder, 1)
-	if remainder.Cmp(&d) >= 0 {
-		if at.Ticks < 0 {
-			n.Sub(&n, big.NewInt(1))
-		} else {
-			n.Add(&n, big.NewInt(1))
-		}
-	}
-	if !n.IsInt64() {
-		return 0, domain.ErrTimeOverflow
-	}
-	return time.Duration(n.Int64()), nil
+	ticks, err := domain.RescaleTicks(at.Ticks, at.TimeBase, domain.Rational{Numerator: 1, Denominator: int64(time.Second)})
+	return time.Duration(ticks), err
 }

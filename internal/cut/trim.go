@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash"
 	"math"
-	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,7 +40,6 @@ type trimStream struct {
 	minPTS, maxEnd          time.Duration
 	count                   int
 	digest                  hash.Hash
-	timing                  packetTiming
 }
 
 // TrimPlan captures one source and one range. Its packet bounds are immutable.
@@ -50,6 +48,7 @@ type TrimPlan struct {
 	identity   os.FileInfo
 	streams    []trimStream
 	start, end time.Duration
+	origin     time.Duration
 	Adjusted   bool
 }
 
@@ -145,7 +144,7 @@ func prepareTrims(parent context.Context, tools mediatools.Paths, request Reques
 	for n, r := range report.Ranges {
 		part := request
 		part.Ranges = slices.Clone(request.Ranges[n : n+1])
-		p := &TrimPlan{request: part, identity: identity, start: r.In.Requested, end: r.Out.Requested}
+		p := &TrimPlan{request: part, identity: identity, start: r.In.Requested, end: r.Out.Requested, origin: origin}
 		for _, s := range streams {
 			p.streams = append(p.streams, trimStream{metadata: s, digest: sha256.New()})
 		}
@@ -156,28 +155,20 @@ func prepareTrims(parent context.Context, tools mediatools.Paths, request Reques
 		if !selected {
 			return nil
 		}
-		if packet.PTS == nil || packet.DTS == nil || packet.Duration == nil || *packet.Duration <= 0 || *packet.PTS > math.MaxInt64-*packet.Duration || *packet.DTS > math.MaxInt64-*packet.Duration {
-			return errors.New("source packet has unusable timing")
-		}
 		base := *streams[slot].TimeBase
-		a, err := timestampDuration(domain.Timestamp{Ticks: *packet.PTS, TimeBase: base})
+		a, b, err := sourcePacketBounds(packet, base, origin)
 		if err != nil {
 			return err
 		}
-		b, err := timestampDuration(domain.Timestamp{Ticks: *packet.PTS + *packet.Duration, TimeBase: base})
+		fingerprint, err := packetFingerprint(packet)
 		if err != nil {
 			return err
 		}
-		a, b = a-origin, b-origin
 		for _, plan := range plans {
 			s := &plan.streams[slot]
 			// Preserve whole overlapping audio packets and their original offsets.
 			// Their extra content at either edge must be accepted before export.
-			outside := a < plan.start || b > plan.end
-			if s.metadata.Audio != nil {
-				outside = b <= plan.start || a >= plan.end
-			}
-			if outside {
+			if !packetSelected(s.metadata.Audio != nil, a, b, plan.start, plan.end) {
 				continue
 			}
 			if s.count == 0 {
@@ -189,13 +180,7 @@ func prepareTrims(parent context.Context, tools mediatools.Paths, request Reques
 			s.minPTS, s.maxEnd = min(s.minPTS, a), max(s.maxEnd, b)
 			s.endDTS = max(s.endDTS, *packet.DTS+*packet.Duration)
 			s.count++
-			if !strings.HasPrefix(packet.Hash, "SHA256:") || len(packet.Hash) != 71 {
-				return errors.New("missing packet SHA256")
-			}
-			_, _ = s.digest.Write([]byte(packet.Hash))
-			if err := s.timing.observe(packet, base); err != nil {
-				return err
-			}
+			_, _ = s.digest.Write(fingerprint[:])
 		}
 		return nil
 	})
@@ -239,22 +224,7 @@ func validateMkvAudioBoundaries(plan *TrimPlan) error {
 }
 
 func sourceTicks(at time.Duration, base domain.Rational) (int64, error) {
-	var n, d, r big.Int
-	n.Mul(big.NewInt(int64(at)), big.NewInt(base.Denominator))
-	d.Mul(big.NewInt(int64(time.Second)), big.NewInt(base.Numerator))
-	n.QuoRem(&n, &d, &r)
-	r.Abs(&r).Lsh(&r, 1)
-	if r.Cmp(&d) >= 0 {
-		if at < 0 {
-			n.Sub(&n, big.NewInt(1))
-		} else {
-			n.Add(&n, big.NewInt(1))
-		}
-	}
-	if !n.IsInt64() {
-		return 0, domain.ErrTimeOverflow
-	}
-	return n.Int64(), nil
+	return domain.RescaleTicks(int64(at), domain.Rational{Numerator: 1, Denominator: int64(time.Second)}, base)
 }
 
 func (p *TrimPlan) checkSource() error {
@@ -270,11 +240,6 @@ type TrimResult struct {
 	Streams  []StreamBounds
 	Duration time.Duration
 	Ranges   []JoinedRange
-}
-
-type packetEdges struct {
-	firstPTS, firstDTS, maxPTS, maxPTSDTS, maxDuration int64
-	firstKnown, maxKnown                               bool
 }
 
 func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, destination string, acceptAdjusted bool, status func(string)) (result TrimResult, err error) {
@@ -312,6 +277,11 @@ func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, 
 		return result, err
 	}
 	defer func() { err = errors.Join(err, workspace.Close()) }()
+	references, err := buildPacketReferences(ctx, probeTool.Path, workspace.Directory(), []*TrimPlan{plan})
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, references.Close()) }()
 	if status != nil {
 		status("Copying selected streams...")
 	}
@@ -322,7 +292,7 @@ func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, 
 	if status != nil {
 		status("Checking exported packets and playback...")
 	}
-	result, err = plan.verify(ctx, probeTool.Path, output.OutputPath)
+	result, err = plan.verify(ctx, probeTool.Path, output.OutputPath, references)
 	if err != nil {
 		return TrimResult{}, err
 	}
@@ -365,46 +335,63 @@ func (p *TrimPlan) arguments() []string {
 	return append(args, "-f", format)
 }
 
-func (p *TrimPlan) verify(ctx context.Context, executable, path string) (TrimResult, error) {
+func (p *TrimPlan) verify(ctx context.Context, executable, path string, references *packetReferences) (TrimResult, error) {
 	metadata, err := probe.Read(ctx, executable, path)
 	if err != nil {
 		return TrimResult{}, err
 	}
-	result, _, err := p.verifyMetadata(ctx, executable, path, metadata)
-	return result, err
+	return p.verifyMetadata(ctx, executable, path, metadata, references, 0)
 }
 
-func (p *TrimPlan) verifyMetadata(ctx context.Context, executable, path string, metadata probe.Metadata) (TrimResult, []packetEdges, error) {
+func (p *TrimPlan) verifyMetadata(ctx context.Context, executable, path string, metadata probe.Metadata, references *packetReferences, part int) (TrimResult, error) {
 	if len(metadata.Streams) != len(p.streams) {
-		return TrimResult{}, nil, errors.New("export stream count differs from the plan")
+		return TrimResult{}, errors.New("export stream count differs from the plan")
 	}
 	type summary struct {
-		digest   hash.Hash
 		count    int
 		min, max time.Duration
 		dts      int64
 		seen     bool
 		hasDTS   bool
-		timing   packetTiming
 	}
 	sums := make([]summary, len(p.streams))
-	edges := make([]packetEdges, len(p.streams))
 	for n, stream := range metadata.Streams {
 		source := p.streams[n].metadata
 		if stream.Codec != source.Codec || stream.Type != source.Type || stream.TimeBase == nil || (source.Video != nil && (stream.Video == nil || stream.Video.Width != source.Video.Width || stream.Video.Height != source.Video.Height)) || (source.Audio != nil && (stream.Audio == nil || stream.Audio.Channels != source.Audio.Channels)) {
-			return TrimResult{}, nil, errors.New("export changed a selected stream's codec or layout")
+			return TrimResult{}, errors.New("export changed a selected stream's codec or layout")
 		}
-		sums[n].digest = sha256.New()
 	}
 	err := probe.ScanPacketHashes(ctx, executable, path, func(packet probe.Packet) error {
 		if packet.Stream < 0 || packet.Stream >= len(sums) || packet.PTS == nil || packet.Duration == nil || *packet.Duration <= 0 || *packet.PTS > math.MaxInt64-*packet.Duration {
 			return errors.New("export has invalid packet timing")
 		}
 		s := &sums[packet.Stream]
-		edge := &edges[packet.Stream]
 		base := *metadata.Streams[packet.Stream].TimeBase
-		if err := s.timing.observe(packet, base); err != nil {
+		expected, err := references.packet(part, packet.Stream, s.count)
+		if err != nil {
 			return err
+		}
+		source := p.streams[packet.Stream]
+		transform := packetTransform{sourceBase: *source.metadata.TimeBase, intermediateBase: *source.metadata.TimeBase, outputBase: base, sourceShift: source.shift}
+		storedDTS := source.metadata.Audio != nil || !strings.Contains(metadata.Format, "matroska")
+		if err := transform.verify(expected, packet, storedDTS); err != nil {
+			return fmt.Errorf("stream #%d packet #%d: %w", source.metadata.Index, s.count, err)
+		}
+		if err := verifyAudioPresentation(p, packet.Stream, transform, expected, packet); err != nil {
+			return err
+		}
+		if storedDTS {
+			duration, err := domain.RescaleTicks(expected.duration, transform.sourceBase, base)
+			if err != nil {
+				return err
+			}
+			durationTolerance := int64(0)
+			if strings.Contains(metadata.Format, "matroska") {
+				durationTolerance = 1
+			}
+			if !ticksWithin(*packet.Duration, duration, durationTolerance) {
+				return errors.New("packet duration timing changed")
+			}
 		}
 		if packet.DTS != nil && s.hasDTS && *packet.DTS <= s.dts {
 			return errors.New("export decode timestamps do not increase")
@@ -419,16 +406,6 @@ func (p *TrimPlan) verifyMetadata(ctx context.Context, executable, path string, 
 		}
 		if !s.seen {
 			s.min, s.max = a, b
-			edge.firstPTS = *packet.PTS
-			if packet.DTS != nil {
-				edge.firstDTS, edge.firstKnown = *packet.DTS, true
-			}
-		}
-		if !s.seen || *packet.PTS > edge.maxPTS {
-			edge.maxPTS, edge.maxDuration, edge.maxKnown = *packet.PTS, *packet.Duration, packet.DTS != nil
-			if packet.DTS != nil {
-				edge.maxPTSDTS = *packet.DTS
-			}
 		}
 		s.min, s.max = min(s.min, a), max(s.max, b)
 		s.seen = true
@@ -438,34 +415,29 @@ func (p *TrimPlan) verifyMetadata(ctx context.Context, executable, path string, 
 			s.dts, s.hasDTS = *packet.DTS, true
 		}
 		s.count++
-		_, _ = s.digest.Write([]byte(packet.Hash))
 		return nil
 	})
 	if err != nil {
-		return TrimResult{}, nil, err
+		return TrimResult{}, err
 	}
 	result := TrimResult{}
 	for n, s := range sums {
 		expected := p.streams[n]
-		if s.count != expected.count || !slices.Equal(s.digest.Sum(nil), expected.digest.Sum(nil)) {
-			return TrimResult{}, nil, fmt.Errorf("stream #%d exported packets differ from the accepted plan", expected.metadata.Index)
+		if s.count != expected.count {
+			return TrimResult{}, fmt.Errorf("stream #%d exported packets differ from the accepted plan", expected.metadata.Index)
 		}
 		sourceTick, _ := timestampDuration(domain.Timestamp{Ticks: 1, TimeBase: *expected.metadata.TimeBase})
 		outputTick, _ := timestampDuration(domain.Timestamp{Ticks: 1, TimeBase: *metadata.Streams[n].TimeBase})
 		tolerance := max(sourceTick, outputTick) + time.Nanosecond
-		audio := expected.metadata.Audio != nil
-		if err := s.timing.check(expected.timing, tolerance, audio, audio || !strings.Contains(metadata.Format, "matroska")); err != nil {
-			return TrimResult{}, nil, fmt.Errorf("stream #%d packet timing: %w", expected.metadata.Index, err)
-		}
 		if absDuration(s.min-(expected.minPTS-p.start)) > tolerance || absDuration(s.max-(expected.maxEnd-p.start)) > tolerance {
-			return TrimResult{}, nil, fmt.Errorf("stream #%d actual bounds %s to %s differ from planned %s to %s (timestamp precision %s)", expected.metadata.Index, s.min+p.start, s.max+p.start, expected.minPTS, expected.maxEnd, tolerance)
+			return TrimResult{}, fmt.Errorf("stream #%d actual bounds %s to %s differ from planned %s to %s (timestamp precision %s)", expected.metadata.Index, s.min+p.start, s.max+p.start, expected.minPTS, expected.maxEnd, tolerance)
 		}
 		result.Streams = append(result.Streams, StreamBounds{Index: expected.metadata.Index, Kind: expected.metadata.Type, Codec: expected.metadata.Codec, Start: s.min + p.start, End: s.max + p.start})
 		if n == 0 {
 			result.Duration = s.max - s.min
 		}
 	}
-	return result, edges, nil
+	return result, nil
 }
 
 func absDuration(value time.Duration) time.Duration {
