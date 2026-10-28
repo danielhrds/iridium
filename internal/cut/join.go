@@ -354,6 +354,7 @@ func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport st
 		boundaryPTS           int64
 		hasDTS, seen          bool
 		joinEnd               time.Duration
+		timing                packetTiming
 	}
 	sums := make([]summary, len(metadata.Streams))
 	observed := make([]struct {
@@ -378,6 +379,9 @@ func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport st
 			s.dts, s.hasDTS = *packet.DTS, true
 		}
 		base := *metadata.Streams[packet.Stream].TimeBase
+		if err := s.timing.observe(packet, base); err != nil {
+			return err
+		}
 		if p.parts[0].request.Settings.Container == domain.MP4 && metadata.Streams[packet.Stream].Video != nil && s.count == 0 && s.part > 0 {
 			edge := parts[s.part].edges[packet.Stream]
 			firstDTS, err := parts[s.part].shiftedTicks(edge.firstDTS, packet.Stream, base)
@@ -440,6 +444,10 @@ func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport st
 			inputTick, _ := timestampDuration(domain.Timestamp{Ticks: 1, TimeBase: *part.metadata.Streams[packet.Stream].TimeBase})
 			// The concat demuxer represents file offsets in microseconds.
 			tolerance := max(tick, inputTick) + time.Microsecond
+			audio := expected.metadata.Audio != nil
+			if err := s.timing.check(expected.timing, tolerance, audio, audio || !strings.Contains(metadata.Format, "matroska")); err != nil {
+				return fmt.Errorf("range #%d stream #%d packet timing: %w", s.part+1, expected.metadata.Index, err)
+			}
 			if absDuration(s.min-(bounds.Start+shift)) > tolerance || absDuration(s.max-plannedEnd) > tolerance {
 				problem := fmt.Errorf("joined source span #%d stream #%d bounds %s to %s differ from %s to %s", s.part+1, packet.Stream, s.min, s.max, bounds.Start+shift, plannedEnd)
 				if expected.metadata.Codec == "aac" && p.parts[0].request.Settings.Container == domain.MKV {
@@ -451,6 +459,7 @@ func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport st
 			s.count = 0
 			s.joinEnd = 0
 			s.digest.Reset()
+			s.timing = packetTiming{}
 		}
 		return nil
 	}

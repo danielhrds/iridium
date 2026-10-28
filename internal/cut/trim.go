@@ -41,6 +41,7 @@ type trimStream struct {
 	minPTS, maxEnd          time.Duration
 	count                   int
 	digest                  hash.Hash
+	timing                  packetTiming
 }
 
 // TrimPlan captures one source and one range. Its packet bounds are immutable.
@@ -192,6 +193,9 @@ func prepareTrims(parent context.Context, tools mediatools.Paths, request Reques
 				return errors.New("missing packet SHA256")
 			}
 			_, _ = s.digest.Write([]byte(packet.Hash))
+			if err := s.timing.observe(packet, base); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -366,6 +370,7 @@ func (p *TrimPlan) verifyMetadata(ctx context.Context, executable, path string, 
 		dts      int64
 		seen     bool
 		hasDTS   bool
+		timing   packetTiming
 	}
 	sums := make([]summary, len(p.streams))
 	edges := make([]packetEdges, len(p.streams))
@@ -383,6 +388,9 @@ func (p *TrimPlan) verifyMetadata(ctx context.Context, executable, path string, 
 		s := &sums[packet.Stream]
 		edge := &edges[packet.Stream]
 		base := *metadata.Streams[packet.Stream].TimeBase
+		if err := s.timing.observe(packet, base); err != nil {
+			return err
+		}
 		if packet.DTS != nil && s.hasDTS && *packet.DTS <= s.dts {
 			return errors.New("export decode timestamps do not increase")
 		}
@@ -430,6 +438,10 @@ func (p *TrimPlan) verifyMetadata(ctx context.Context, executable, path string, 
 		sourceTick, _ := timestampDuration(domain.Timestamp{Ticks: 1, TimeBase: *expected.metadata.TimeBase})
 		outputTick, _ := timestampDuration(domain.Timestamp{Ticks: 1, TimeBase: *metadata.Streams[n].TimeBase})
 		tolerance := max(sourceTick, outputTick) + time.Nanosecond
+		audio := expected.metadata.Audio != nil
+		if err := s.timing.check(expected.timing, tolerance, audio, audio || !strings.Contains(metadata.Format, "matroska")); err != nil {
+			return TrimResult{}, nil, fmt.Errorf("stream #%d packet timing: %w", expected.metadata.Index, err)
+		}
 		if absDuration(s.min-(expected.minPTS-p.start)) > tolerance || absDuration(s.max-(expected.maxEnd-p.start)) > tolerance {
 			return TrimResult{}, nil, fmt.Errorf("stream #%d actual bounds %s to %s differ from planned %s to %s (timestamp precision %s)", expected.metadata.Index, s.min+p.start, s.max+p.start, expected.minPTS, expected.maxEnd, tolerance)
 		}
