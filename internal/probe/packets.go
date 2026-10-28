@@ -21,11 +21,24 @@ type Packet struct {
 	Duration *int64 `json:"duration"`
 	Flags    string `json:"flags"`
 	Data     string `json:"data"`
+	Hash     string `json:"data_hash"`
 }
 
 // ScanPackets streams packet timing without decoding or retaining media payloads.
 func ScanPackets(ctx context.Context, executable, path string, visit func(Packet) error) error {
-	return packetQuery(ctx, executable, path, nil, func(reader io.Reader) error {
+	return scanPackets(ctx, executable, path, false, visit)
+}
+
+func ScanPacketHashes(ctx context.Context, executable, path string, visit func(Packet) error) error {
+	return scanPackets(ctx, executable, path, true, visit)
+}
+
+func scanPackets(ctx context.Context, executable, path string, hashes bool, visit func(Packet) error) error {
+	var options []string
+	if hashes {
+		options = []string{"-show_data_hash", "sha256"}
+	}
+	return packetQuery(ctx, executable, path, options, func(reader io.Reader) error {
 		decoder := json.NewDecoder(reader)
 		if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 			return errors.New("invalid packet document")
@@ -106,8 +119,16 @@ func packetQuery(parent context.Context, executable, path string, options []stri
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	entries := "packet=stream_index,pts,dts,duration,flags"
-	if len(options) != 0 {
+	data := false
+	for _, option := range options {
+		if option == "-show_data" {
+			data = true
+		}
+	}
+	if data {
 		entries += ",data"
+	} else if len(options) != 0 {
+		entries += ",data_hash"
 	}
 	args := []string{"-v", "error", "-protocol_whitelist", "file", "-show_entries", entries + ":packet_side_data="}
 	args = append(args, options...)
@@ -132,7 +153,7 @@ func packetQuery(parent context.Context, executable, path string, options []stri
 		return err
 	}
 	limit := int64(256 << 20)
-	if len(options) != 0 {
+	if data {
 		limit = 16 << 20
 	}
 	reader := &io.LimitedReader{R: pipe, N: limit + 1}

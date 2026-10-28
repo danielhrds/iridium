@@ -22,6 +22,22 @@ func TestPlaybackTimecodes(t *testing.T) {
 	}
 }
 
+func TestBoundaryTimecodesPreserveSubMillisecondPrecision(t *testing.T) {
+	for _, test := range []struct {
+		value time.Duration
+		want  string
+	}{
+		{12500 * time.Millisecond, "00:00:12.500"},
+		{16666666667 * time.Nanosecond, "00:00:16.666666667"},
+		{20833333333 * time.Nanosecond, "00:00:20.833333333"},
+		{time.Hour + 123456789*time.Nanosecond, "01:00:00.123456789"},
+	} {
+		if got := boundaryTimecode(test.value); got != test.want {
+			t.Fatalf("got %s want %s", got, test.want)
+		}
+	}
+}
+
 func TestParseTimecode(t *testing.T) {
 	for _, value := range []time.Duration{0, time.Millisecond, time.Second / 60, 100*time.Hour + 123*time.Millisecond, time.Duration(math.MaxInt64)} {
 		text := timecode(value, true)

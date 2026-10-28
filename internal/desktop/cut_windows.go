@@ -21,6 +21,7 @@ type cutControls struct {
 	sourceGeneration uint64
 	revision         uint64
 	submitted        bool
+	actionError      string
 }
 
 func (v *Preview) resetCutAnalysis() {
@@ -28,6 +29,7 @@ func (v *Preview) resetCutAnalysis() {
 		v.cuts.worker.Cancel()
 	}
 	v.cuts.submitted = false
+	v.cuts.actionError = ""
 }
 
 func (v *Preview) cutRequest() (cut.Request, bool) {
@@ -92,6 +94,10 @@ func (v *Preview) DrawCutAnalysis() {
 		v.analyzeCuts()
 	}
 	imgui.EndDisabled()
+	v.DrawTrimControls()
+	if v.cuts.actionError != "" {
+		imgui.TextUnformatted(v.cuts.actionError)
+	}
 	if !available {
 		imgui.TextUnformatted("Load a video and add kept ranges in Segments.")
 		return
@@ -117,6 +123,8 @@ func (v *Preview) DrawCutAnalysis() {
 	for _, reason := range s.Report.Reasons {
 		imgui.TextUnformatted(reason)
 	}
+	imgui.PushIDStr("analysis boundaries")
+	defer imgui.PopID()
 	for n, result := range s.Report.Ranges {
 		imgui.Separator()
 		imgui.TextUnformatted(fmt.Sprintf("Range %d: %s", n+1, result.Verdict))
@@ -125,23 +133,11 @@ func (v *Preview) DrawCutAnalysis() {
 			if edge == 1 {
 				label = "Out"
 			}
-			imgui.TextUnformatted(label + ": " + timecode(b.Requested, true))
+			imgui.TextUnformatted(label + ": " + boundaryTimecode(b.Requested))
 			imgui.TextUnformatted(b.Description)
-			if !b.PacketAligned {
-				if b.Previous != nil {
-					label := "Previous keyframe (unverified): "
-					if b.PreviousVerified {
-						label = "Previous verified video boundary: "
-					}
-					imgui.TextUnformatted(label + timecode(*b.Previous, true))
-				}
-				if b.Next != nil {
-					label := "Next keyframe (unverified): "
-					if b.NextVerified {
-						label = "Next verified video boundary: "
-					}
-					imgui.TextUnformatted(label + timecode(*b.Next, true))
-				}
+			if v.drawVideoBoundaryChoices(n, selectionEdge(edge+1), b, available && focused) {
+				v.analyzeCuts()
+				return
 			}
 		}
 		for _, reason := range result.Reasons {

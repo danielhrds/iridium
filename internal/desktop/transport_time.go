@@ -17,6 +17,15 @@ func timecode(value time.Duration, available bool) string {
 	return fmt.Sprintf("%02d:%02d:%02d.%03d", milliseconds/3600000, milliseconds/60000%60, milliseconds/1000%60, milliseconds%1000)
 }
 
+func boundaryTimecode(value time.Duration) string {
+	if value < 0 || value%time.Millisecond == 0 {
+		return timecode(value, true)
+	}
+	seconds := value / time.Second
+	fraction := strings.TrimRight(fmt.Sprintf("%09d", value%time.Second), "0")
+	return fmt.Sprintf("%02d:%02d:%02d.%s", seconds/3600, seconds/60%60, seconds%60, fraction)
+}
+
 func parseTimecode(text string) (time.Duration, error) {
 	invalid := errors.New("Use HH:MM:SS.mmm.")
 	parts := strings.Split(strings.TrimSpace(text), ":")

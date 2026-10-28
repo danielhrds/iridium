@@ -46,6 +46,7 @@ type Preview struct {
 	selection     selectionControls
 	segments      segmentControls
 	cuts          cutControls
+	trim          trimControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -87,6 +88,7 @@ func (v *Preview) releaseVideo() {
 func (v *Preview) update(skip bool) {
 	v.takeDrop()
 	v.syncCutAnalysis()
+	v.syncTrim()
 	if v.retiring {
 		v.retire()
 		return
@@ -224,6 +226,9 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	if v.trim.worker != nil {
+		v.trim.worker.Close()
+	}
 	if v.cuts.worker != nil {
 		v.cuts.worker.Close()
 	}
@@ -265,7 +270,7 @@ func (v *Preview) close() (err error) {
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		v.pickFile()
-		playerDone, sourceDone, cutsDone := v.player == nil, v.source == nil, v.cuts.worker == nil
+		playerDone, sourceDone, cutsDone, trimDone := v.player == nil, v.source == nil, v.cuts.worker == nil, v.trim.worker == nil
 		if v.player != nil {
 			select {
 			case <-v.player.Done():
@@ -287,11 +292,18 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && v.picker == nil {
+		if v.trim.worker != nil {
+			select {
+			case <-v.trim.worker.Done():
+				trimDone = true
+			default:
+			}
+		}
+		if playerDone && sourceDone && cutsDone && trimDone && v.picker == nil {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, picker done: %t)", playerDone, sourceDone, cutsDone, v.picker == nil))
+			return errors.Join(err, fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, export done: %t, picker done: %t)", playerDone, sourceDone, cutsDone, trimDone, v.picker == nil))
 		}
 		C.host_events(10)
 	}

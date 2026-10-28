@@ -24,6 +24,7 @@ func (v *Preview) Open(path string) {
 		return
 	}
 	v.resetCutAnalysis()
+	v.resetTrim()
 	v.source.Load(path)
 	v.pendingPath = path
 	v.importError = ""
@@ -59,6 +60,7 @@ type filePicker struct {
 	native *C.file_picker
 	done   chan struct{}
 	status int
+	save   bool
 }
 
 func (v *Preview) pickFile() {
@@ -70,9 +72,17 @@ func (v *Preview) pickFile() {
 		case <-v.picker.done:
 			switch v.picker.status {
 			case 1:
-				v.Open(C.GoString(C.picker_path(v.picker.native)))
+				if v.picker.save {
+					v.startTrim(C.GoString(C.picker_path(v.picker.native)))
+				} else {
+					v.Open(C.GoString(C.picker_path(v.picker.native)))
+				}
 			case -1:
-				v.importError = C.GoString(C.picker_error(v.picker.native))
+				if v.picker.save {
+					v.trim.error = C.GoString(C.picker_error(v.picker.native))
+				} else {
+					v.importError = C.GoString(C.picker_error(v.picker.native))
+				}
 			}
 			C.picker_free(v.picker.native)
 			v.picker = nil

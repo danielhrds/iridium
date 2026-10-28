@@ -18,6 +18,7 @@ int host_focused(void);
 int host_take_drop(char **path);
 typedef struct file_picker file_picker;
 file_picker *picker_create(uintptr_t owner);
+file_picker *picker_create_save(uintptr_t owner, int mkv, const char *name);
 int picker_show(file_picker *picker);
 void picker_cancel(file_picker *picker);
 const char *picker_path(file_picker *picker);

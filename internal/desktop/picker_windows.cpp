@@ -8,7 +8,9 @@
 
 struct file_picker {
     HWND owner;
-    IFileOpenDialog *dialog = nullptr;
+    IFileDialog *dialog = nullptr;
+    bool save = false, mkv = false;
+    wchar_t name[MAX_PATH] = {};
     std::atomic<bool> cancelled{false};
     std::atomic<HWND> wake{nullptr};
     bool cancel_posted = false;
@@ -45,6 +47,18 @@ extern "C" file_picker *picker_create(uintptr_t owner) {
     return picker;
 }
 
+extern "C" file_picker *picker_create_save(uintptr_t owner, int mkv, const char *name) {
+    auto picker = picker_create(owner);
+    if (!picker) return nullptr;
+    picker->save = true;
+    picker->mkv = mkv != 0;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, picker->name, MAX_PATH)) {
+        delete picker;
+        return nullptr;
+    }
+    return picker;
+}
+
 // Called on a dedicated, locked STA thread; it never touches ImGui or D3D11.
 extern "C" int picker_show(file_picker *picker) {
     HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -52,14 +66,19 @@ extern "C" int picker_show(file_picker *picker) {
         snprintf(picker->error, sizeof(picker->error), "Cannot initialize file picker: HRESULT 0x%08lx", (unsigned long)apartment);
         return -1;
     }
-    HRESULT result = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker->dialog));
+    HRESULT result = CoCreateInstance(picker->save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker->dialog));
     const COMDLG_FILTERSPEC filters[] = {
         {L"Video files", L"*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.ts;*.mts;*.m2ts;*.mpg;*.mpeg;*.wmv"},
         {L"All files", L"*.*"}
     };
-    if (SUCCEEDED(result)) result = picker->dialog->SetOptions(FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT);
-    if (SUCCEEDED(result)) result = picker->dialog->SetFileTypes(2, filters);
-    if (SUCCEEDED(result)) result = picker->dialog->SetTitle(L"Open video");
+    FILEOPENDIALOGOPTIONS options = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT;
+    if (!picker->save) options |= FOS_FILEMUSTEXIST;
+    if (SUCCEEDED(result)) result = picker->dialog->SetOptions(options);
+    const COMDLG_FILTERSPEC output = {picker->mkv ? L"Matroska video" : L"MP4 video", picker->mkv ? L"*.mkv" : L"*.mp4"};
+    if (SUCCEEDED(result)) result = picker->dialog->SetFileTypes(picker->save ? 1 : 2, picker->save ? &output : filters);
+    if (SUCCEEDED(result)) result = picker->dialog->SetTitle(picker->save ? L"Export selected range (new file)" : L"Open video");
+    if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetDefaultExtension(picker->mkv ? L"mkv" : L"mp4");
+    if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetFileName(picker->name);
     WNDCLASSW definition = {};
     definition.lpfnWndProc = picker_proc;
     definition.hInstance = GetModuleHandleW(nullptr);
