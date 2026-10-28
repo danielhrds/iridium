@@ -11,6 +11,19 @@
 #include <stdlib.h>
 #include <string>
 #include <string.h>
+#ifdef VIDEO_EDITOR_BASELINE
+#include "baseline_windows.h"
+#include <chrono>
+static std::atomic<uint64_t> baseline_presents, baseline_last_present, baseline_present_ns;
+static std::atomic<uint64_t> baseline_inputs, baseline_focus_losses, baseline_resizes;
+static uint64_t baseline_now() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+extern "C" void host_baseline_read(host_baseline_state *s) {
+    *s={baseline_presents.load(),baseline_last_present.load(),baseline_present_ns.load(),
+        baseline_inputs.load(),baseline_focus_losses.load(),baseline_resizes.load()};
+}
+#endif
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 extern "C" void desktop_resize_frame(void);
@@ -82,6 +95,12 @@ void scale_style(float scale) {
     ImGui::GetStyle().FontScaleDpi = scale;
 }
 LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+#ifdef VIDEO_EDITOR_BASELINE
+    if ((message>=WM_KEYFIRST && message<=WM_KEYLAST) ||
+        (message>=WM_MOUSEFIRST && message<=WM_MOUSELAST)) ++baseline_inputs;
+    if (message==WM_KILLFOCUS) ++baseline_focus_losses;
+    if (message==WM_SIZE) ++baseline_resizes;
+#endif
     if (platform_ready && ImGui_ImplWin32_WndProcHandler(hwnd, message, wparam, lparam)) return 1;
     switch (message) {
     case WM_SETFOCUS: focused=true; return 0;
@@ -212,7 +231,15 @@ extern "C" void host_draw() {
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 }
 extern "C" int host_present() {
-    return checked(GRAPHICS_RESULT("Present", swapchain->Present(1, 0)), "Present");
+#ifdef VIDEO_EDITOR_BASELINE
+    uint64_t start=baseline_now();
+#endif
+    int success=checked(GRAPHICS_RESULT("Present", swapchain->Present(1, 0)), "Present");
+#ifdef VIDEO_EDITOR_BASELINE
+    uint64_t end=baseline_now();
+    if (success) { baseline_present_ns.fetch_add(end-start); baseline_last_present.store(end); ++baseline_presents; }
+#endif
+    return success;
 }
 extern "C" void host_wake() {
     HWND target = wake_window.load();

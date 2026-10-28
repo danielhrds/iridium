@@ -6,6 +6,40 @@
 #include <new>
 #include "mpv/client.h"
 #include "mpv/render_d3d11.h"
+#ifdef VIDEO_EDITOR_BASELINE
+#include "baseline_windows.h"
+#include <chrono>
+#include <string.h>
+#include <initializer_list>
+namespace {
+struct baseline_counter {
+    int64_t previous=0;
+    std::atomic<uint64_t> increments{0}, resets{0};
+    void observe(int64_t value) {
+        if (value<previous) { ++resets; increments.fetch_add(value); }
+        else increments.fetch_add(value-previous);
+        previous=value;
+    }
+};
+baseline_counter baseline_video_drops, baseline_decoder_drops;
+std::atomic<uint64_t> baseline_renders, baseline_skipped, baseline_restarts;
+std::atomic<uint64_t> baseline_seek_id, baseline_seek_sent, baseline_seek_restart;
+uint64_t baseline_now() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}
+extern "C" void video_baseline_read(video_baseline_state *s) {
+    *s={baseline_renders.load(),baseline_skipped.load(),baseline_restarts.load(),
+        baseline_video_drops.increments.load(),baseline_decoder_drops.increments.load(),
+        baseline_video_drops.resets.load(),baseline_decoder_drops.resets.load(),
+        baseline_seek_id.load(),baseline_seek_sent.load(),baseline_seek_restart.load()};
+}
+extern "C" int video_baseline_test_counters() {
+    baseline_counter counter;
+    for (int64_t value : {0,5,2,4,0,1}) counter.observe(value);
+    return counter.increments.load()==10 && counter.resets.load()==2;
+}
+#endif
 
 struct video_client {
     HMODULE library = nullptr;
@@ -110,6 +144,11 @@ extern "C" int video_initialize(video_client *c) {
 }
 extern "C" int video_command(video_client *c,uint64_t request,const char *a,const char *b,const char *d) {
     const char *args[]={a,b,d,nullptr};
+#ifdef VIDEO_EDITOR_BASELINE
+    if (request && !strcmp(a,"seek")) {
+        baseline_seek_restart.store(0); baseline_seek_sent.store(baseline_now()); baseline_seek_id.store(request);
+    }
+#endif
     return c->mpv_command_async_fn(c->handle,request,args);
 }
 extern "C" void video_signal(video_client *c) {SetEvent(c->signal);}
@@ -126,7 +165,14 @@ extern "C" int video_poll(video_client *c,video_state *s) {
             if (event->reply_userdata & 1) { s->pause_reply=event->reply_userdata; s->pause_error=event->error; }
             else { s->move_reply=event->reply_userdata; s->move_error=event->error; sync_position=true; }
         } else if (event->error<0) s->error=event->error;
-        if (event->event_id==MPV_EVENT_PLAYBACK_RESTART) { ++s->restart; sync_position=true; }
+        if (event->event_id==MPV_EVENT_PLAYBACK_RESTART) {
+            ++s->restart; sync_position=true;
+#ifdef VIDEO_EDITOR_BASELINE
+            ++baseline_restarts;
+            uint64_t empty=0;
+            if (baseline_seek_id.load()) baseline_seek_restart.compare_exchange_strong(empty,baseline_now());
+#endif
+        }
         if (event->event_id==MPV_EVENT_FILE_LOADED) s->loaded=1;
         if (event->event_id==MPV_EVENT_QUEUE_OVERFLOW) s->error=MPV_ERROR_EVENT_QUEUE_FULL;
         if (event->event_id==MPV_EVENT_END_FILE) {
@@ -139,6 +185,10 @@ extern "C" int video_poll(video_client *c,video_state *s) {
             bool valid=p->data && p->format!=MPV_FORMAT_NONE;
             int flag=valid && p->format==MPV_FORMAT_FLAG ? *(int*)p->data : 0;
             int64_t integer=valid && p->format==MPV_FORMAT_INT64 ? *(int64_t*)p->data : 0;
+#ifdef VIDEO_EDITOR_BASELINE
+            if (valid && event->reply_userdata==7) baseline_video_drops.observe(integer);
+            if (valid && event->reply_userdata==8) baseline_decoder_drops.observe(integer);
+#endif
             double number=valid && p->format==MPV_FORMAT_DOUBLE ? *(double*)p->data : 0;
             switch (event->reply_userdata) {
             case 1: s->idle=flag; break;
@@ -204,6 +254,9 @@ extern "C" int video_render(video_renderer *r,uintptr_t target,int force,int ski
     mpv_render_param draw[]={{MPV_RENDER_PARAM_D3D11_FBO,&fbo},{MPV_RENDER_PARAM_INVALID,nullptr}};
     mpv_render_param discard[]={{MPV_RENDER_PARAM_SKIP_RENDERING,&yes},{MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,&no},{MPV_RENDER_PARAM_INVALID,nullptr}};
     int result=c->mpv_render_context_render_fn(r->context,skip?discard:draw);
+#ifdef VIDEO_EDITOR_BASELINE
+    if (result>=0) { if (skip) ++baseline_skipped; else ++baseline_renders; }
+#endif
     return result<0?result:1;
 }
 extern "C" void video_swap(video_renderer *r) {r->client->mpv_render_context_report_swap_fn(r->context);}

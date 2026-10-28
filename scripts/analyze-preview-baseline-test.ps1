@@ -1,0 +1,31 @@
+$ErrorActionPreference='Stop'
+$root=Join-Path (Split-Path -Parent $PSScriptRoot) ('.cache/baseline-analysis-test/'+[guid]::NewGuid().ToString())
+$run=(New-Item -ItemType Directory -Path (Join-Path $root 'fixture-1')).FullName
+@{quick=$false;logicalProcessors=2} | ConvertTo-Json | Set-Content (Join-Path $root 'manifest.json')
+$hostStart=@{Presents=1;PresentNS=0;Inputs=0;FocusLosses=0;Resizes=0}
+$hostEnd=@{Presents=3;PresentNS=1000000;Inputs=0;FocusLosses=0;Resizes=0}
+$videoStart=@{Renders=1;VideoDrops=9;DecoderDrops=0;VideoResets=0;DecoderResets=0}
+$videoEnd=@{Renders=3;VideoDrops=15;DecoderDrops=0;VideoResets=2;DecoderResets=0}
+$events=@{
+    Error='';TraceTruncated=$false
+    Phases=@(@{Name='playback';Start='2026-01-01T00:00:00.500Z';End='2026-01-01T00:00:01.500Z';Seconds=1;HostStart=$hostStart;HostEnd=$hostEnd;VideoStart=$videoStart;VideoEnd=$videoEnd;State=@{Decoder='test'};HeapBytes=1048576})
+    Presents=@(@{Count=1;EndNS=0},@{Count=2;EndNS=50000000},@{Count=3;EndNS=100000000})
+    Seeks=@(1,2,3,100 | ForEach-Object { @{RestartMS=$_;ObservedCompletionMS=$_+5} })
+    FinalVideo=@{VideoDrops=15;DecoderDrops=0;VideoResets=2;DecoderResets=0}
+}
+$events | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $run 'events.json')
+for($i=0;$i -lt 3;$i++) {
+    @{time="2026-01-01T00:00:0$i.000Z";cpuSeconds=$i*0.5;workingSet=(100+$i*100)*1MB;privateBytes=64MB;dedicatedGPU=16MB;sharedGPU=4MB;handles=100} | ConvertTo-Json -Compress | Add-Content (Join-Path $run 'resources.jsonl')
+}
+& (Join-Path $PSScriptRoot 'analyze-preview-baseline.ps1') -Directory $root | Out-Null
+$summary=Get-Content -Raw (Join-Path $root 'summary.json') | ConvertFrom-Json
+$phase=$summary.phases[0]; $seek=$summary.seeks[0]
+if ([math]::Abs($phase.CPUPercent-25) -gt 0.001 -or [math]::Abs($phase.WorkingSetMeanMiB-200) -gt 0.001 -or $phase.CPUCoveredSeconds -ne 1) { throw 'Incorrect phase-edge CPU/memory integration.' }
+if ($phase.PresentsPerSecond -ne 2 -or $phase.PresentIntervalP95MS -ne 50 -or $phase.VideoDrops -ne 6 -or $phase.VideoResets -ne 2 -or $phase.Contaminated) { throw 'Incorrect pacing/drop/contamination summary.' }
+if ($seek.RestartP50MS -ne 2 -or $seek.RestartP95MS -ne 100 -or $seek.ObservedCompletionP50MS -ne 7) { throw 'Incorrect nearest-rank seek percentiles.' }
+$hostEnd.Inputs=1
+$events | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $run 'events.json')
+& (Join-Path $PSScriptRoot 'analyze-preview-baseline.ps1') -Directory $root | Out-Null
+$summary=Get-Content -Raw (Join-Path $root 'summary.json') | ConvertFrom-Json
+if (-not $summary.phases[0].Contaminated) { throw 'Input contamination was lost.' }
+Write-Output 'Baseline analysis regression passed.'

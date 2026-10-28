@@ -9,7 +9,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 buil
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('check', 'build', 'native-check')]
+    [ValidateSet('check', 'build', 'native-check', 'baseline-build')]
     [string]$Task = 'check',
 
     [string]$GoExecutable = 'go',
@@ -90,6 +90,10 @@ try {
     if ($Task -eq 'native-check') {
         Invoke-Go -Arguments @('vet', '-mod=readonly', '-tags=native_smoke', './internal/desktop', './internal/playback')
         Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke', '-count=1', '-v', '-timeout=120s', './internal/desktop', './internal/playback')
+    } elseif ($Task -eq 'baseline-build') {
+        Invoke-Go -Arguments @('vet', '-mod=readonly', '-tags=native_smoke,preview_baseline', './internal/desktop', './internal/playback')
+        Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke,preview_baseline', '-run=^TestBaselineDropCounterResets$', './internal/desktop')
+        Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke,preview_baseline', '-c', '-trimpath', '-ldflags=-s -w -H=windowsgui', '-o', '.cache/preview-baseline.exe', './internal/desktop')
     } elseif ($Task -eq 'check') {
         Invoke-Go -Arguments @('mod', 'verify')
         Invoke-Go -Arguments @('fmt', './...')

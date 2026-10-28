@@ -1,0 +1,120 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][string]$MediaPath,
+    [Parameter(Mandatory=$true)][string]$FFmpeg,
+    [Parameter(Mandatory=$true)][string]$FFprobe,
+    [Parameter(Mandatory=$true)][string]$ToolchainDirectory,
+    [string]$GoExecutable='go',
+    [string]$MpvDLL,
+    [string]$OutputDirectory,
+    [string]$ReuseFixturesFrom,
+    [ValidateRange(1,4)][int]$Repeats=2,
+    [switch]$Quick,
+    [ValidateSet('obs','1440p','all')][string]$Cases='all'
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+$inputPath=(Resolve-Path -LiteralPath $MediaPath).Path
+$ffmpegPath=(Resolve-Path -LiteralPath $FFmpeg).Path
+$ffprobePath=(Resolve-Path -LiteralPath $FFprobe).Path
+if (-not $MpvDLL) { $MpvDLL=Join-Path $root 'bin/libmpv-2.dll' }
+$dll=(Resolve-Path -LiteralPath $MpvDLL).Path
+if (-not $OutputDirectory) { $OutputDirectory=Join-Path $root ('.cache/preview-baseline/'+(Get-Date -Format 'yyyyMMdd-HHmmss')) }
+if (Test-Path -LiteralPath $OutputDirectory) { throw 'OutputDirectory must be new; existing results were preserved.' }
+$out=(New-Item -ItemType Directory -Path $OutputDirectory).FullName
+function Hash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function MediaInfo([string]$Path) {
+    $json=& $ffprobePath -v error -show_format -show_streams -of json -i $Path
+    if ($LASTEXITCODE -ne 0) { throw "ffprobe failed: $Path" }
+    $json | ConvertFrom-Json
+}
+function Invoke-FFmpeg([string[]]$Arguments) {
+    & $ffmpegPath @Arguments
+    if ($LASTEXITCODE -ne 0) { throw 'Fixture generation failed.' }
+}
+$originalHash=Hash $inputPath
+& (Join-Path $PSScriptRoot 'dev.ps1') baseline-build -GoExecutable $GoExecutable -ToolchainDirectory $ToolchainDirectory *> (Join-Path $out 'build.log')
+if ($LASTEXITCODE -ne 0) { throw 'Baseline build failed; see build.log.' }
+$binary=Join-Path $root '.cache/preview-baseline.exe'
+if ($ReuseFixturesFrom) {
+    $retained=Get-Content -Raw -LiteralPath (Join-Path $ReuseFixturesFrom 'manifest.json') | ConvertFrom-Json
+    if ($retained.original.sha256 -ne $originalHash) { throw 'Retained fixtures have a different original source.' }
+    $sources=@($retained.sources)
+    foreach ($source in $sources) {
+        if ((Hash $source.path) -ne $source.sha256) { throw 'Retained fixture hash mismatch.' }
+    }
+    $fixtureArguments=$retained.fixtureArguments
+} else {
+    $obs=Join-Path $out 'obs-video-only.mkv'
+    $synthetic=Join-Path $out 'synthetic-1440p60.mkv'
+    Invoke-FFmpeg @('-v','error','-nostdin','-i',$inputPath,'-map','0:v:0','-an','-c:v','copy',$obs)
+    $fixtureArguments=@('-v','error','-nostdin','-f','lavfi','-i','testsrc2=size=2560x1440:rate=60','-t','45','-an','-c:v','libx264','-preset','ultrafast','-crf','23','-g','120','-keyint_min','120','-sc_threshold','0','-threads','4','-pix_fmt','yuv420p','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',$synthetic)
+    Invoke-FFmpeg $fixtureArguments
+    $sources=@([ordered]@{name='obs';path=$obs;sha256=(Hash $obs);metadata=(MediaInfo $obs)},[ordered]@{name='1440p';path=$synthetic;sha256=(Hash $synthetic);metadata=(MediaInfo $synthetic)})
+}
+foreach ($source in $sources) {
+    if (@($source.metadata.streams | Where-Object codec_type -eq 'audio').Count) { throw 'Baseline sources must be silent.' }
+}
+$logical=[Environment]::ProcessorCount
+$manifest=[ordered]@{
+    schema=1;quick=[bool]$Quick;repeats=$Repeats;logicalProcessors=$logical
+    original=[ordered]@{path=$inputPath;sha256=$originalHash}
+    diagnostic=[ordered]@{path=$binary;sha256=(Hash $binary);tags=@('native_smoke','preview_baseline');optimized=$true}
+    release=if(Test-Path -LiteralPath (Join-Path $root 'bin/video-editor.exe')){[ordered]@{path='bin/video-editor.exe';sha256=(Hash (Join-Path $root 'bin/video-editor.exe'))}}else{$null}
+    dependencies=@(@('mpv',$dll),@('ffmpeg',$ffmpegPath),@('ffprobe',$ffprobePath)) | ForEach-Object { [ordered]@{name=$_[0];path=$_[1];sha256=(Hash $_[1])} }
+    fixtureArguments=$fixtureArguments;sources=$sources
+    os=(Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber)
+    cpu=@(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors)
+    gpu=@(Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,CurrentRefreshRate,CurrentHorizontalResolution,CurrentVerticalResolution)
+    sourceRevision=(& git -C $root rev-parse HEAD)
+    sourceChanges=(& git -C $root status --short)
+    sourceFiles=@((& git -C $root ls-files -co --exclude-standard) | Sort-Object -Unique | ForEach-Object { [ordered]@{path=$_;sha256=(Hash (Join-Path $root $_))} })
+}
+$manifest | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding UTF8
+$names=@('VIDEO_EDITOR_BASELINE_OUTPUT','VIDEO_EDITOR_BASELINE_QUICK','VIDEO_EDITOR_MPV_DLL','VIDEO_EDITOR_FFMPEG_PATH','VIDEO_EDITOR_FFPROBE_PATH','VIDEO_EDITOR_SMOKE_VIDEO','TEMP','TMP')
+$previous=@{}
+foreach ($name in $names) { $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process') }
+try {
+    $env:VIDEO_EDITOR_BASELINE_QUICK=if($Quick){'1'}else{'0'}
+    $env:VIDEO_EDITOR_MPV_DLL=$dll
+    $env:VIDEO_EDITOR_FFMPEG_PATH=$ffmpegPath
+    $env:VIDEO_EDITOR_FFPROBE_PATH=$ffprobePath
+    $env:TEMP=Join-Path $root '.cache/tmp'; $env:TMP=$env:TEMP
+    foreach ($source in $sources) {
+        if ($Cases -ne 'all' -and $Cases -ne $source.name) { continue }
+        for ($repeat=1;$repeat -le $Repeats;$repeat++) {
+            $run=(New-Item -ItemType Directory -Path (Join-Path $out "$($source.name)-$repeat")).FullName
+            $env:VIDEO_EDITOR_SMOKE_VIDEO=$source.path
+            $env:VIDEO_EDITOR_BASELINE_OUTPUT=Join-Path $run 'events.json'
+            Write-Output "Starting $($source.name) repetition $repeat (silent desktop window)."
+            $job=Start-Process -FilePath $binary -ArgumentList @('-test.run=^TestPreviewBaseline$','-test.v','-test.timeout=180s') -WorkingDirectory (Join-Path $root 'internal/desktop') -RedirectStandardOutput (Join-Path $run 'stdout.log') -RedirectStandardError (Join-Path $run 'stderr.log') -WindowStyle Normal -PassThru
+            try {
+                while (-not $job.HasExited) {
+                    $rows=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Where-Object { $_.Name.StartsWith("pid_$($job.Id)_") })
+                    $dedicated=0L; $shared=0L
+                    foreach ($row in $rows) { $dedicated+=$row.DedicatedUsage; $shared+=$row.SharedUsage }
+                    $job.Refresh()
+                    if (-not $job.HasExited) {
+                        try {
+                            [ordered]@{time=[DateTime]::UtcNow.ToString('o');pid=$job.Id;cpuSeconds=$job.TotalProcessorTime.TotalSeconds;privateBytes=$job.PrivateMemorySize64;workingSet=$job.WorkingSet64;handles=$job.HandleCount;dedicatedGPU=$dedicated;sharedGPU=$shared;gpuInstances=@($rows | ForEach-Object Name)} | ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $run 'resources.jsonl') -Encoding UTF8
+                        } catch {
+                            $job.Refresh()
+                            if (-not $job.HasExited) { throw }
+                        }
+                    }
+                    Start-Sleep -Milliseconds 500
+                }
+                $job.WaitForExit()
+                $job.ExitCode | Set-Content -LiteralPath (Join-Path $run 'exit-code.txt')
+                if ($job.ExitCode -ne 0) { throw "Baseline failed: $run (exit $($job.ExitCode))." }
+            } finally { if (-not $job.HasExited) { $job.Kill(); $job.WaitForExit() }; $job.Dispose() }
+            Write-Output "Completed $run"
+        }
+    }
+} finally {
+    foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name,$previous[$name],'Process') }
+    if ((Hash $inputPath) -ne $originalHash) { throw 'Original media hash changed during validation.' }
+}
+& (Join-Path $PSScriptRoot 'analyze-preview-baseline.ps1') -Directory $out
+Write-Output "Baseline results: $out"
