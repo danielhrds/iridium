@@ -44,15 +44,23 @@ type Report struct {
 
 // DiscoverFFprobe resolves and validates ffprobe without inventorying FFmpeg.
 func DiscoverFFprobe(ctx context.Context, explicit string) (Binary, error) {
+	return discoverBinary(ctx, "ffprobe", explicit)
+}
+
+func DiscoverFFmpeg(ctx context.Context, explicit string) (Binary, error) {
+	return discoverBinary(ctx, "ffmpeg", explicit)
+}
+
+func discoverBinary(ctx context.Context, name, explicit string) (Binary, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return Binary{}, err
 	}
-	path, err := findTool("ffprobe", explicit, filepath.Dir(executable))
+	path, err := findTool(name, explicit, filepath.Dir(executable))
 	if err != nil {
 		return Binary{}, err
 	}
-	return inspectBinary(ctx, "ffprobe", path)
+	return inspectBinary(ctx, name, path)
 }
 
 // Inspect inventories compiled capabilities; it does not validate hardware or media files.

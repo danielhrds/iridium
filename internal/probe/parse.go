@@ -30,6 +30,7 @@ type rawStream struct {
 	BitRate           string            `json:"bit_rate"`
 	Width             int               `json:"width"`
 	Height            int               `json:"height"`
+	NALLengthSize     string            `json:"nal_length_size"`
 	SampleAspectRatio string            `json:"sample_aspect_ratio"`
 	NominalFrameRate  string            `json:"r_frame_rate"`
 	AverageFrameRate  string            `json:"avg_frame_rate"`
@@ -114,6 +115,13 @@ func normalizeStream(raw rawStream) (Stream, error) {
 	switch raw.Type {
 	case "video":
 		video := &Video{Width: raw.Width, Height: raw.Height, AttachedPicture: raw.Disposition.AttachedPicture != 0}
+		if raw.NALLengthSize != "" {
+			size, err := parseInteger(raw.NALLengthSize)
+			if err != nil || size == nil || *size < 1 || *size > 4 {
+				return Stream{}, errors.New("invalid NAL length size")
+			}
+			video.NALLengthSize = int(*size)
+		}
 		if video.Width < 0 || video.Height < 0 {
 			return Stream{}, errors.New("negative video dimensions")
 		}

@@ -23,6 +23,7 @@ func (v *Preview) Open(path string) {
 	if v.closing || path == "" || v.source == nil {
 		return
 	}
+	v.resetCutAnalysis()
 	v.source.Load(path)
 	v.pendingPath = path
 	v.importError = ""

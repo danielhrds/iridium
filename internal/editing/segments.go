@@ -16,12 +16,15 @@ type Segments struct {
 	items        []domain.TimeRange
 	past, future [][]domain.TimeRange
 	total        time.Duration
+	revision     uint64
 }
 
-func (s *Segments) Len() int                { return len(s.items) }
-func (s *Segments) Duration() time.Duration { return s.total }
-func (s *Segments) CanUndo() bool           { return len(s.past) > 0 }
-func (s *Segments) CanRedo() bool           { return len(s.future) > 0 }
+func (s *Segments) Len() int                   { return len(s.items) }
+func (s *Segments) Duration() time.Duration    { return s.total }
+func (s *Segments) CanUndo() bool              { return len(s.past) > 0 }
+func (s *Segments) CanRedo() bool              { return len(s.future) > 0 }
+func (s *Segments) Ranges() []domain.TimeRange { return slices.Clone(s.items) }
+func (s *Segments) Revision() uint64           { return s.revision }
 func (s *Segments) At(index int) (start, end time.Duration) {
 	r := s.items[index]
 	return time.Duration(r.Start.Ticks), time.Duration(r.End.Ticks)
@@ -106,6 +109,7 @@ func (s *Segments) Move(from, to int) bool {
 }
 
 func (s *Segments) record() {
+	s.revision++
 	s.past = pushHistory(s.past, s.items)
 	s.future = nil
 }
@@ -122,6 +126,7 @@ func (s *Segments) Undo() bool {
 	if !s.CanUndo() {
 		return false
 	}
+	s.revision++
 	s.future = pushHistory(s.future, s.items)
 	s.items = s.past[len(s.past)-1]
 	s.past[len(s.past)-1] = nil
@@ -134,6 +139,7 @@ func (s *Segments) Redo() bool {
 	if !s.CanRedo() {
 		return false
 	}
+	s.revision++
 	s.past = pushHistory(s.past, s.items)
 	s.items = s.future[len(s.future)-1]
 	s.future[len(s.future)-1] = nil

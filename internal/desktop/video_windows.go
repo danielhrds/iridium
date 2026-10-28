@@ -15,7 +15,7 @@ import (
 	"video-editor/internal/source"
 )
 
-type VideoOptions struct{ MediaPath, LibraryPath, FFprobePath string }
+type VideoOptions struct{ MediaPath, LibraryPath, FFprobePath, FFmpegPath string }
 
 type Preview struct {
 	player        *playback.Player
@@ -45,6 +45,7 @@ type Preview struct {
 	seekFinish    uint64
 	selection     selectionControls
 	segments      segmentControls
+	cuts          cutControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -85,6 +86,7 @@ func (v *Preview) releaseVideo() {
 }
 func (v *Preview) update(skip bool) {
 	v.takeDrop()
+	v.syncCutAnalysis()
 	if v.retiring {
 		v.retire()
 		return
@@ -222,6 +224,9 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	if v.cuts.worker != nil {
+		v.cuts.worker.Close()
+	}
 	if v.picker != nil {
 		C.picker_cancel(v.picker.native)
 	}
@@ -260,7 +265,7 @@ func (v *Preview) close() (err error) {
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		v.pickFile()
-		playerDone, sourceDone := v.player == nil, v.source == nil
+		playerDone, sourceDone, cutsDone := v.player == nil, v.source == nil, v.cuts.worker == nil
 		if v.player != nil {
 			select {
 			case <-v.player.Done():
@@ -275,11 +280,18 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && v.picker == nil {
+		if v.cuts.worker != nil {
+			select {
+			case <-v.cuts.worker.Done():
+				cutsDone = true
+			default:
+			}
+		}
+		if playerDone && sourceDone && cutsDone && v.picker == nil {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, picker done: %t)", playerDone, sourceDone, v.picker == nil))
+			return errors.Join(err, fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, picker done: %t)", playerDone, sourceDone, cutsDone, v.picker == nil))
 		}
 		C.host_events(10)
 	}

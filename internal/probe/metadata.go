@@ -36,6 +36,7 @@ type Stream struct {
 }
 
 type Video struct {
+	NALLengthSize     int
 	Width             int
 	Height            int
 	SampleAspectRatio *Rational

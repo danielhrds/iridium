@@ -30,6 +30,8 @@ Drag the yellow In/Out markers below the position slider to select a range, or e
 
 In **Segments**, use **Add selection** to keep multiple non-overlapping ranges. Click a row to load its In/Out into Preview; **Update selected** applies changes to that row. **Up/Down**, **Remove** and **Undo/Redo** edit the output order and total duration. The list and its last 100 edits stay in memory and reset when opening another source.
 
+In **Stream copy**, choose MP4/MKV and **Analyze kept ranges** to check the first video stream and all audio streams. The report shows verified video boundaries, unverified keyframes, audio packet conflicts and container errors without changing the selection. It is a preflight; exporting is not implemented yet. Analysis needs FFmpeg and ffprobe beside the executable or in PATH; use `-ffmpeg '<EXE path>'` and `-ffprobe '<EXE path>'` to select them explicitly. H.264 IDR and shown AV1 key packets are checked conservatively; other reference structures remain inconclusive.
+
 `go mod tidy` currently fails on the upstream `rquired` build tag because the selected snapshot omits its packaging files. The build and checks use the verified subset directly.
 
 ## Media smoke test

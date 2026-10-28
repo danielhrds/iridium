@@ -1,0 +1,151 @@
+package desktop
+
+/*
+#include "native_windows.h"
+*/
+import "C"
+
+import (
+	"fmt"
+
+	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/cut"
+	"video-editor/internal/domain"
+	"video-editor/internal/mediatools"
+)
+
+type cutControls struct {
+	worker           *cut.Worker
+	format           domain.Container
+	request          cut.Request
+	sourceGeneration uint64
+	revision         uint64
+	submitted        bool
+}
+
+func (v *Preview) resetCutAnalysis() {
+	if v.cuts.worker != nil {
+		v.cuts.worker.Cancel()
+	}
+	v.cuts.submitted = false
+}
+
+func (v *Preview) cutRequest() (cut.Request, bool) {
+	s := v.Source()
+	r := cut.Request{Path: s.Path, VideoStream: -1, Ranges: v.segments.list.Ranges(), Settings: domain.ExportSettings{Mode: domain.StreamCopy, Container: v.cuts.format}}
+	if r.Settings.Container == "" {
+		r.Settings.Container = domain.MP4
+	}
+	for _, stream := range s.Metadata.Streams {
+		if stream.Video != nil && !stream.Video.AttachedPicture && r.VideoStream == -1 {
+			r.VideoStream = stream.Index
+		}
+		if stream.Audio != nil {
+			r.AudioStreams = append(r.AudioStreams, stream.Index)
+		}
+	}
+	return r, !s.Loading && s.Error == "" && r.VideoStream >= 0 && len(r.Ranges) > 0 && v.segments.list.Validate(v.state.Duration) == nil
+}
+
+func (v *Preview) syncCutAnalysis() {
+	if !v.cuts.submitted {
+		return
+	}
+	if v.Source().Generation != v.cuts.sourceGeneration || v.segments.list.Revision() != v.cuts.revision {
+		v.resetCutAnalysis()
+	}
+}
+
+func (v *Preview) analyzeCuts() {
+	r, available := v.cutRequest()
+	if !available || v.closing {
+		return
+	}
+	if v.cuts.worker == nil {
+		v.cuts.worker = cut.NewWorker(mediatools.Paths{FFmpeg: v.options.FFmpegPath, FFprobe: v.options.FFprobePath}, func() { C.host_wake() })
+	}
+	v.cuts.request, v.cuts.sourceGeneration, v.cuts.submitted = r, v.Source().Generation, true
+	v.cuts.revision = v.segments.list.Revision()
+	v.cuts.worker.Analyze(r)
+}
+
+func (v *Preview) DrawCutAnalysis() {
+	v.syncCutAnalysis()
+	imgui.PushTextWrapPos()
+	defer imgui.PopTextWrapPos()
+	focused := windowFocused() && v.picker == nil && !v.wantDialog
+	if v.cuts.format == "" {
+		v.cuts.format = domain.MP4
+	}
+	for _, format := range []domain.Container{domain.MP4, domain.MKV} {
+		if imgui.RadioButtonBool(string(format), v.cuts.format == format) && focused {
+			v.cuts.format = format
+			v.resetCutAnalysis()
+		}
+		imgui.SameLine()
+	}
+	imgui.NewLine()
+	source := v.Source()
+	available := !source.Loading && source.Error == "" && len(source.Metadata.Streams) > 0 && v.controlsAvailable() && v.segments.list.Len() > 0
+	imgui.BeginDisabledV(!available)
+	if imgui.Button("Analyze kept ranges") && focused {
+		v.analyzeCuts()
+	}
+	imgui.EndDisabled()
+	if !available {
+		imgui.TextUnformatted("Load a video and add kept ranges in Segments.")
+		return
+	}
+	if !v.cuts.submitted {
+		imgui.TextUnformatted("Checks the first video stream and all audio streams.")
+		return
+	}
+	imgui.TextUnformatted(fmt.Sprintf("Video #%d · %d audio streams", v.cuts.request.VideoStream, len(v.cuts.request.AudioStreams)))
+	s := v.cuts.worker.Snapshot()
+	if s.Loading {
+		imgui.TextUnformatted("Analyzing packet boundaries...")
+		if imgui.Button("Cancel analysis") && focused {
+			v.resetCutAnalysis()
+		}
+		return
+	}
+	if s.Error != "" {
+		imgui.TextUnformatted("Analysis inconclusive: " + s.Error)
+		return
+	}
+	imgui.TextUnformatted(string(s.Report.Verdict))
+	for _, reason := range s.Report.Reasons {
+		imgui.TextUnformatted(reason)
+	}
+	for n, result := range s.Report.Ranges {
+		imgui.Separator()
+		imgui.TextUnformatted(fmt.Sprintf("Range %d: %s", n+1, result.Verdict))
+		for edge, b := range []cut.Boundary{result.In, result.Out} {
+			label := "In"
+			if edge == 1 {
+				label = "Out"
+			}
+			imgui.TextUnformatted(label + ": " + timecode(b.Requested, true))
+			imgui.TextUnformatted(b.Description)
+			if !b.PacketAligned {
+				if b.Previous != nil {
+					label := "Previous keyframe (unverified): "
+					if b.PreviousVerified {
+						label = "Previous verified video boundary: "
+					}
+					imgui.TextUnformatted(label + timecode(*b.Previous, true))
+				}
+				if b.Next != nil {
+					label := "Next keyframe (unverified): "
+					if b.NextVerified {
+						label = "Next verified video boundary: "
+					}
+					imgui.TextUnformatted(label + timecode(*b.Next, true))
+				}
+			}
+		}
+		for _, reason := range result.Reasons {
+			imgui.TextUnformatted(reason)
+		}
+	}
+}
