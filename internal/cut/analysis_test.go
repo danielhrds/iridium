@@ -134,6 +134,27 @@ func TestRangeOrderValidationAndLimits(t *testing.T) {
 	}
 }
 
+func TestRangeDurationUsesStreamTicks(t *testing.T) {
+	m := testMetadata()
+	decimal := 58633333 * time.Microsecond
+	m.Duration = &decimal
+	start, ticks := int64(0), int64(900608)
+	m.Streams[0].StartPTS, m.Streams[0].DurationTS = &start, &ticks
+	m.Streams[0].TimeBase = &domain.Rational{Numerator: 1, Denominator: 15360}
+	end := 58633333333 * time.Nanosecond
+	if _, err := newInspection(testRequest(50*time.Second, end), m); err != nil {
+		t.Fatalf("exact source end rejected after decimal rounding: %v", err)
+	}
+	if _, err := newInspection(testRequest(50*time.Second, end+time.Nanosecond), m); err == nil {
+		t.Fatal("range beyond exact source end accepted")
+	}
+	origin := 2 * time.Second
+	m.StartTime, start = &origin, 30720
+	if _, err := newInspection(testRequest(50*time.Second, end), m); err != nil {
+		t.Fatalf("stream duration ignored source origin: %v", err)
+	}
+}
+
 func TestSourceOriginAndRationalTimestamps(t *testing.T) {
 	r := testRequest(0, 200*time.Millisecond)
 	m := testMetadata()

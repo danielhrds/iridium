@@ -22,6 +22,7 @@ type rawStream struct {
 	Index             *int              `json:"index"`
 	Type              string            `json:"codec_type"`
 	Codec             string            `json:"codec_name"`
+	ExtradataHash     string            `json:"extradata_hash"`
 	TimeBase          string            `json:"time_base"`
 	StartPTS          *int64            `json:"start_pts"`
 	DurationTS        *int64            `json:"duration_ts"`
@@ -93,7 +94,8 @@ func parse(data []byte) (Metadata, error) {
 func normalizeStream(raw rawStream) (Stream, error) {
 	stream := Stream{
 		Index: *raw.Index, Type: raw.Type, Codec: raw.Codec,
-		StartPTS: raw.StartPTS, DurationTS: raw.DurationTS,
+		ExtradataHash: raw.ExtradataHash,
+		StartPTS:      raw.StartPTS, DurationTS: raw.DurationTS,
 		Default: raw.Disposition.Default != 0, Title: raw.Tags["title"], Language: raw.Tags["language"],
 	}
 	if raw.DurationTS != nil && *raw.DurationTS < 0 {

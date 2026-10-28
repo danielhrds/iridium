@@ -92,9 +92,26 @@ func newInspection(request Request, metadata probe.Metadata) (*inspection, error
 	if metadata.StartTime != nil {
 		i.origin = *metadata.StartTime
 	}
+	duration := *metadata.Duration
+	// Decimal container duration can round below the exact final stream tick.
+	for _, s := range metadata.Streams {
+		if s.StartPTS == nil || s.DurationTS == nil || s.TimeBase == nil {
+			continue
+		}
+		if *s.DurationTS < 0 || *s.StartPTS > math.MaxInt64-*s.DurationTS {
+			return nil, domain.ErrTimeOverflow
+		}
+		end, err := timestampDuration(domain.Timestamp{Ticks: *s.StartPTS + *s.DurationTS, TimeBase: *s.TimeBase})
+		if err != nil {
+			return nil, err
+		}
+		if i.origin > 0 && end < time.Duration(math.MinInt64)+i.origin || i.origin < 0 && end > time.Duration(math.MaxInt64)+i.origin {
+			return nil, domain.ErrTimeOverflow
+		}
+		duration = max(duration, end-i.origin)
+	}
 	for _, r := range request.Ranges {
-		duration := stamp(*metadata.Duration)
-		if err := r.Validate(duration); err != nil {
+		if err := r.Validate(stamp(duration)); err != nil {
 			return nil, err
 		}
 		start, err := timestampDuration(r.Start)

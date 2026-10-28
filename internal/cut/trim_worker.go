@@ -12,15 +12,24 @@ import (
 type TrimState struct {
 	Busy, Preparing, Exporting, Cancelled bool
 	Plan                                  *TrimPlan
+	Join                                  *JoinPlan
 	Guidance                              *RangeResult
+	GuidanceIndex                         int
 	Result                                TrimResult
 	Status, Error                         string
+}
+
+func (s TrimState) Ready() bool { return s.Plan != nil || s.Join != nil }
+func (s TrimState) Adjusted() bool {
+	return s.Plan != nil && s.Plan.Adjusted || s.Join != nil && s.Join.Adjusted
 }
 
 type trimJob struct {
 	ctx         context.Context
 	request     Request
 	plan        *TrimPlan
+	join        *JoinPlan
+	all         bool
 	destination string
 	accept      bool
 }
@@ -46,6 +55,14 @@ func (t *Trimmer) Snapshot() TrimState   { t.mu.Lock(); defer t.mu.Unlock(); ret
 func (t *Trimmer) Done() <-chan struct{} { return t.done }
 
 func (t *Trimmer) Prepare(request Request) bool {
+	return t.prepare(request, false)
+}
+
+func (t *Trimmer) PrepareAll(request Request) bool {
+	return t.prepare(request, true)
+}
+
+func (t *Trimmer) prepare(request Request, all bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed || t.state.Busy {
@@ -63,22 +80,27 @@ func (t *Trimmer) Prepare(request Request) bool {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
-	t.state = TrimState{Busy: true, Preparing: true, Status: "Preparing selected range..."}
-	t.jobs <- trimJob{ctx: ctx, request: request}
+	status := "Preparing selected range..."
+	if all {
+		status = "Preparing kept ranges..."
+	}
+	t.state = TrimState{Busy: true, Preparing: true, Status: status}
+	t.jobs <- trimJob{ctx: ctx, request: request, all: all}
 	return true
 }
 
 func (t *Trimmer) Export(destination string, accept bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed || t.state.Busy || t.state.Plan == nil {
+	if t.closed || t.state.Busy || !t.state.Ready() {
 		return false
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
 	plan := t.state.Plan
-	t.state = TrimState{Busy: true, Exporting: true, Plan: plan, Status: "Starting export..."}
-	t.jobs <- trimJob{ctx: ctx, plan: plan, destination: destination, accept: accept}
+	join := t.state.Join
+	t.state = TrimState{Busy: true, Exporting: true, Plan: plan, Join: join, Status: "Starting export..."}
+	t.jobs <- trimJob{ctx: ctx, plan: plan, join: join, destination: destination, accept: accept}
 	return true
 }
 
@@ -89,6 +111,7 @@ func (t *Trimmer) Cancel() {
 		t.cancel()
 	}
 	t.state.Plan = nil
+	t.state.Join = nil
 	t.state.Guidance = nil
 	t.state.Result = TrimResult{}
 	t.state.Error = ""
@@ -120,33 +143,42 @@ func (t *Trimmer) run() {
 	}()
 	for job := range t.jobs {
 		var plan *TrimPlan
+		var join *JoinPlan
 		var result TrimResult
 		var err error
-		if job.plan == nil {
-			plan, err = PrepareTrim(job.ctx, t.tools, job.request)
+		notifyStatus := func(status string) {
+			t.mu.Lock()
+			if !t.closed {
+				t.state.Status = status
+			}
+			t.mu.Unlock()
+			if t.notify != nil {
+				t.notify()
+			}
+		}
+		if job.plan == nil && job.join == nil {
+			if job.all {
+				join, err = PrepareJoin(job.ctx, t.tools, job.request)
+			} else {
+				plan, err = PrepareTrim(job.ctx, t.tools, job.request)
+			}
+		} else if job.join != nil {
+			result, err = ExportJoin(job.ctx, t.tools, job.join, job.destination, job.accept, notifyStatus)
 		} else {
-			result, err = ExportTrim(job.ctx, t.tools, job.plan, job.destination, job.accept, func(status string) {
-				t.mu.Lock()
-				if !t.closed {
-					t.state.Status = status
-				}
-				t.mu.Unlock()
-				if t.notify != nil {
-					t.notify()
-				}
-			})
+			result, err = ExportTrim(job.ctx, t.tools, job.plan, job.destination, job.accept, notifyStatus)
 		}
 		t.mu.Lock()
 		if !t.closed {
 			// Publication wins a cancellation arriving after the atomic final link.
 			cancelled := result.Path == "" && (job.ctx.Err() != nil || errors.Is(err, context.Canceled))
-			t.state = TrimState{Plan: plan, Result: result, Cancelled: cancelled}
+			t.state = TrimState{Plan: plan, Join: join, Result: result, Cancelled: cancelled}
 			if !cancelled && err != nil {
 				t.state.Error = err.Error()
 				var boundaryError *VideoBoundaryError
 				if errors.As(err, &boundaryError) {
 					result := boundaryError.Range
 					t.state.Guidance = &result
+					t.state.GuidanceIndex = boundaryError.Index
 				}
 			}
 		}

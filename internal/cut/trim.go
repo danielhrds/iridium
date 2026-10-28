@@ -26,7 +26,10 @@ type StreamBounds struct {
 	Start, End  time.Duration
 }
 
-type VideoBoundaryError struct{ Range RangeResult }
+type VideoBoundaryError struct {
+	Range RangeResult
+	Index int
+}
 
 func (*VideoBoundaryError) Error() string {
 	return "Choose a verified video boundary below before exporting. Applying it changes the kept range."
@@ -63,6 +66,14 @@ func PrepareTrim(parent context.Context, tools mediatools.Paths, request Request
 	if len(request.Ranges) != 1 {
 		return nil, errors.New("select exactly one kept range for this export")
 	}
+	plans, err := prepareTrims(parent, tools, request, false)
+	if err != nil {
+		return nil, err
+	}
+	return plans[0], nil
+}
+
+func prepareTrims(parent context.Context, tools mediatools.Paths, request Request, mergeAdjacent bool) ([]*TrimPlan, error) {
 	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
 	defer cancel()
 	path, err := filepath.Abs(request.Path)
@@ -78,11 +89,28 @@ func PrepareTrim(parent context.Context, tools mediatools.Paths, request Request
 	if err != nil {
 		return nil, err
 	}
-	if report.Verdict == Blocked || report.Verdict == Unknown || len(report.Ranges) != 1 {
+	if report.Verdict == Blocked || report.Verdict == Unknown || len(report.Ranges) != len(request.Ranges) {
 		return nil, fmt.Errorf("cannot prepare stream copy: %s; %s", report.Verdict, strings.Join(report.Reasons, " "))
 	}
-	if !report.Ranges[0].In.PacketAligned || !report.Ranges[0].Out.PacketAligned {
-		return nil, &VideoBoundaryError{Range: report.Ranges[0]}
+	for n, r := range report.Ranges {
+		if !r.In.PacketAligned || !r.Out.PacketAligned {
+			return nil, &VideoBoundaryError{Range: r, Index: n}
+		}
+	}
+	if mergeAdjacent {
+		var ranges []domain.TimeRange
+		var reports []RangeResult
+		for n, r := range report.Ranges {
+			last := len(ranges) - 1
+			if last >= 0 && reports[last].Out.Requested == r.In.Requested {
+				ranges[last].End = request.Ranges[n].End
+				reports[last].Out = r.Out
+			} else {
+				ranges = append(ranges, request.Ranges[n])
+				reports = append(reports, r)
+			}
+		}
+		request.Ranges, report.Ranges = ranges, reports
 	}
 	binary, err := mediatools.DiscoverFFprobe(ctx, tools.FFprobe)
 	if err != nil {
@@ -92,48 +120,61 @@ func PrepareTrim(parent context.Context, tools mediatools.Paths, request Request
 	if err != nil {
 		return nil, err
 	}
-	start, end := report.Ranges[0].In.Requested, report.Ranges[0].Out.Requested
 	origin := time.Duration(0)
 	if metadata.StartTime != nil {
 		origin = *metadata.StartTime
 	}
 	request.AudioStreams = slices.Clone(request.AudioStreams)
 	request.Ranges = slices.Clone(request.Ranges)
-	plan := &TrimPlan{request: request, identity: identity, start: start, end: end}
 	indices := append([]int{request.VideoStream}, request.AudioStreams...)
+	streams := make([]probe.Stream, 0, len(indices))
+	slots := make(map[int]int, len(indices))
 	for _, index := range indices {
 		for _, s := range metadata.Streams {
 			if s.Index == index {
-				plan.streams = append(plan.streams, trimStream{metadata: s, digest: sha256.New()})
+				slots[index] = len(streams)
+				streams = append(streams, s)
 			}
 		}
 	}
-	if len(plan.streams) != len(indices) {
+	if len(streams) != len(indices) {
 		return nil, errors.New("source stream layout changed")
 	}
+	plans := make([]*TrimPlan, len(report.Ranges))
+	for n, r := range report.Ranges {
+		part := request
+		part.Ranges = slices.Clone(request.Ranges[n : n+1])
+		p := &TrimPlan{request: part, identity: identity, start: r.In.Requested, end: r.Out.Requested}
+		for _, s := range streams {
+			p.streams = append(p.streams, trimStream{metadata: s, digest: sha256.New()})
+		}
+		plans[n] = p
+	}
 	err = probe.ScanPacketHashes(ctx, binary.Path, path, func(packet probe.Packet) error {
-		for n := range plan.streams {
-			s := &plan.streams[n]
-			if packet.Stream != s.metadata.Index {
-				continue
-			}
-			if packet.PTS == nil || packet.DTS == nil || packet.Duration == nil || *packet.Duration <= 0 || *packet.PTS > math.MaxInt64-*packet.Duration {
-				return errors.New("source packet has unusable timing")
-			}
-			a, err := timestampDuration(domain.Timestamp{Ticks: *packet.PTS, TimeBase: *s.metadata.TimeBase})
-			if err != nil {
-				return err
-			}
-			b, err := timestampDuration(domain.Timestamp{Ticks: *packet.PTS + *packet.Duration, TimeBase: *s.metadata.TimeBase})
-			if err != nil {
-				return err
-			}
-			a, b = a-origin, b-origin
+		slot, selected := slots[packet.Stream]
+		if !selected {
+			return nil
+		}
+		if packet.PTS == nil || packet.DTS == nil || packet.Duration == nil || *packet.Duration <= 0 || *packet.PTS > math.MaxInt64-*packet.Duration || *packet.DTS > math.MaxInt64-*packet.Duration {
+			return errors.New("source packet has unusable timing")
+		}
+		base := *streams[slot].TimeBase
+		a, err := timestampDuration(domain.Timestamp{Ticks: *packet.PTS, TimeBase: base})
+		if err != nil {
+			return err
+		}
+		b, err := timestampDuration(domain.Timestamp{Ticks: *packet.PTS + *packet.Duration, TimeBase: base})
+		if err != nil {
+			return err
+		}
+		a, b = a-origin, b-origin
+		for _, plan := range plans {
+			s := &plan.streams[slot]
 			// Preserve whole overlapping audio packets and their original offsets.
 			// Their extra content at either edge must be accepted before export.
-			outside := a < start || b > end
+			outside := a < plan.start || b > plan.end
 			if s.metadata.Audio != nil {
-				outside = b <= start || a >= end
+				outside = b <= plan.start || a >= plan.end
 			}
 			if outside {
 				continue
@@ -145,9 +186,6 @@ func PrepareTrim(parent context.Context, tools mediatools.Paths, request Request
 				s.endDTS = *packet.DTS + *packet.Duration
 			}
 			s.minPTS, s.maxEnd = min(s.minPTS, a), max(s.maxEnd, b)
-			if *packet.DTS > math.MaxInt64-*packet.Duration {
-				return errors.New("decode timestamp overflow")
-			}
 			s.endDTS = max(s.endDTS, *packet.DTS+*packet.Duration)
 			s.count++
 			if !strings.HasPrefix(packet.Hash, "SHA256:") || len(packet.Hash) != 71 {
@@ -160,23 +198,25 @@ func PrepareTrim(parent context.Context, tools mediatools.Paths, request Request
 	if err != nil {
 		return nil, err
 	}
-	for n := range plan.streams {
-		s := &plan.streams[n]
-		if s.count == 0 {
-			return nil, fmt.Errorf("no complete packets from stream #%d fit this range", s.metadata.Index)
-		}
-		s.shift, err = sourceTicks(start+origin, *s.metadata.TimeBase)
-		if err != nil {
-			return nil, err
-		}
-		if s.minPTS != start || s.maxEnd != end {
-			plan.Adjusted = true
+	for _, plan := range plans {
+		for n := range plan.streams {
+			s := &plan.streams[n]
+			if s.count == 0 {
+				return nil, fmt.Errorf("no complete packets from stream #%d fit this range", s.metadata.Index)
+			}
+			s.shift, err = sourceTicks(plan.start+origin, *s.metadata.TimeBase)
+			if err != nil {
+				return nil, err
+			}
+			if s.minPTS != plan.start || s.maxEnd != plan.end {
+				plan.Adjusted = true
+			}
 		}
 	}
-	if err = plan.checkSource(); err != nil {
+	if err = plans[0].checkSource(); err != nil {
 		return nil, err
 	}
-	return plan, nil
+	return plans, nil
 }
 
 func sourceTicks(at time.Duration, base domain.Rational) (int64, error) {
@@ -210,6 +250,12 @@ type TrimResult struct {
 	Path     string
 	Streams  []StreamBounds
 	Duration time.Duration
+	Ranges   []JoinedRange
+}
+
+type packetEdges struct {
+	firstPTS, firstDTS, maxPTS, maxPTSDTS, maxDuration int64
+	firstKnown, maxKnown                               bool
 }
 
 func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, destination string, acceptAdjusted bool, status func(string)) (result TrimResult, err error) {
@@ -290,7 +336,7 @@ func (p *TrimPlan) arguments() []string {
 	args = append(args, "-map_metadata", "0", "-map_chapters", "-1", "-c", "copy", "-avoid_negative_ts", "disabled")
 	for n, s := range p.streams {
 		b := s.metadata.TimeBase
-		filter := fmt.Sprintf("setts=time_base=%d/%d:prescale=1:pts=PTS:dts=DTS,trim=start=%d:end=%d:end_type=dts:trim_packets=0,setts=pts=PTS-%d:dts=DTS-%d", b.Numerator, b.Denominator, s.firstPTS, s.endDTS, s.shift, s.shift)
+		filter := fmt.Sprintf("setts=time_base=%d/%d:prescale=1:pts=PTS:dts=DTS,trim=start=%d:end=%d:end_type=dts:trim_packets=0,setts=pts=PTS-(%d):dts=DTS-(%d)", b.Numerator, b.Denominator, s.firstPTS, s.endDTS, s.shift, s.shift)
 		args = append(args, fmt.Sprintf("-bsf:%d", n), filter)
 	}
 	format := "mp4"
@@ -305,8 +351,13 @@ func (p *TrimPlan) verify(ctx context.Context, executable, path string) (TrimRes
 	if err != nil {
 		return TrimResult{}, err
 	}
+	result, _, err := p.verifyMetadata(ctx, executable, path, metadata)
+	return result, err
+}
+
+func (p *TrimPlan) verifyMetadata(ctx context.Context, executable, path string, metadata probe.Metadata) (TrimResult, []packetEdges, error) {
 	if len(metadata.Streams) != len(p.streams) {
-		return TrimResult{}, errors.New("export stream count differs from the plan")
+		return TrimResult{}, nil, errors.New("export stream count differs from the plan")
 	}
 	type summary struct {
 		digest   hash.Hash
@@ -317,18 +368,20 @@ func (p *TrimPlan) verify(ctx context.Context, executable, path string) (TrimRes
 		hasDTS   bool
 	}
 	sums := make([]summary, len(p.streams))
+	edges := make([]packetEdges, len(p.streams))
 	for n, stream := range metadata.Streams {
 		source := p.streams[n].metadata
 		if stream.Codec != source.Codec || stream.Type != source.Type || stream.TimeBase == nil || (source.Video != nil && (stream.Video == nil || stream.Video.Width != source.Video.Width || stream.Video.Height != source.Video.Height)) || (source.Audio != nil && (stream.Audio == nil || stream.Audio.Channels != source.Audio.Channels)) {
-			return TrimResult{}, errors.New("export changed a selected stream's codec or layout")
+			return TrimResult{}, nil, errors.New("export changed a selected stream's codec or layout")
 		}
 		sums[n].digest = sha256.New()
 	}
-	err = probe.ScanPacketHashes(ctx, executable, path, func(packet probe.Packet) error {
+	err := probe.ScanPacketHashes(ctx, executable, path, func(packet probe.Packet) error {
 		if packet.Stream < 0 || packet.Stream >= len(sums) || packet.PTS == nil || packet.Duration == nil || *packet.Duration <= 0 || *packet.PTS > math.MaxInt64-*packet.Duration {
 			return errors.New("export has invalid packet timing")
 		}
 		s := &sums[packet.Stream]
+		edge := &edges[packet.Stream]
 		base := *metadata.Streams[packet.Stream].TimeBase
 		if packet.DTS != nil && s.hasDTS && *packet.DTS <= s.dts {
 			return errors.New("export decode timestamps do not increase")
@@ -343,6 +396,16 @@ func (p *TrimPlan) verify(ctx context.Context, executable, path string) (TrimRes
 		}
 		if !s.seen {
 			s.min, s.max = a, b
+			edge.firstPTS = *packet.PTS
+			if packet.DTS != nil {
+				edge.firstDTS, edge.firstKnown = *packet.DTS, true
+			}
+		}
+		if !s.seen || *packet.PTS > edge.maxPTS {
+			edge.maxPTS, edge.maxDuration, edge.maxKnown = *packet.PTS, *packet.Duration, packet.DTS != nil
+			if packet.DTS != nil {
+				edge.maxPTSDTS = *packet.DTS
+			}
 		}
 		s.min, s.max = min(s.min, a), max(s.max, b)
 		s.seen = true
@@ -356,26 +419,26 @@ func (p *TrimPlan) verify(ctx context.Context, executable, path string) (TrimRes
 		return nil
 	})
 	if err != nil {
-		return TrimResult{}, err
+		return TrimResult{}, nil, err
 	}
 	result := TrimResult{}
 	for n, s := range sums {
 		expected := p.streams[n]
 		if s.count != expected.count || !slices.Equal(s.digest.Sum(nil), expected.digest.Sum(nil)) {
-			return TrimResult{}, fmt.Errorf("stream #%d exported packets differ from the accepted plan", expected.metadata.Index)
+			return TrimResult{}, nil, fmt.Errorf("stream #%d exported packets differ from the accepted plan", expected.metadata.Index)
 		}
 		sourceTick, _ := timestampDuration(domain.Timestamp{Ticks: 1, TimeBase: *expected.metadata.TimeBase})
 		outputTick, _ := timestampDuration(domain.Timestamp{Ticks: 1, TimeBase: *metadata.Streams[n].TimeBase})
 		tolerance := max(sourceTick, outputTick) + time.Nanosecond
 		if absDuration(s.min-(expected.minPTS-p.start)) > tolerance || absDuration(s.max-(expected.maxEnd-p.start)) > tolerance {
-			return TrimResult{}, fmt.Errorf("stream #%d actual bounds %s to %s differ from planned %s to %s (timestamp precision %s)", expected.metadata.Index, s.min+p.start, s.max+p.start, expected.minPTS, expected.maxEnd, tolerance)
+			return TrimResult{}, nil, fmt.Errorf("stream #%d actual bounds %s to %s differ from planned %s to %s (timestamp precision %s)", expected.metadata.Index, s.min+p.start, s.max+p.start, expected.minPTS, expected.maxEnd, tolerance)
 		}
 		result.Streams = append(result.Streams, StreamBounds{Index: expected.metadata.Index, Kind: expected.metadata.Type, Codec: expected.metadata.Codec, Start: s.min + p.start, End: s.max + p.start})
 		if n == 0 {
 			result.Duration = s.max - s.min
 		}
 	}
-	return result, nil
+	return result, edges, nil
 }
 
 func absDuration(value time.Duration) time.Duration {

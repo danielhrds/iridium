@@ -26,17 +26,24 @@ type Packet struct {
 
 // ScanPackets streams packet timing without decoding or retaining media payloads.
 func ScanPackets(ctx context.Context, executable, path string, visit func(Packet) error) error {
-	return scanPackets(ctx, executable, path, false, visit)
+	return scanPackets(ctx, executable, path, false, false, visit)
 }
 
 func ScanPacketHashes(ctx context.Context, executable, path string, visit func(Packet) error) error {
-	return scanPackets(ctx, executable, path, true, visit)
+	return scanPackets(ctx, executable, path, true, false, visit)
 }
 
-func scanPackets(ctx context.Context, executable, path string, hashes bool, visit func(Packet) error) error {
+func ScanAudioPacketHashes(ctx context.Context, executable, path string, visit func(Packet) error) error {
+	return scanPackets(ctx, executable, path, true, true, visit)
+}
+
+func scanPackets(ctx context.Context, executable, path string, hashes, audioOnly bool, visit func(Packet) error) error {
 	var options []string
 	if hashes {
 		options = []string{"-show_data_hash", "sha256"}
+	}
+	if audioOnly {
+		options = append(options, "-select_streams", "a")
 	}
 	return packetQuery(ctx, executable, path, options, func(reader io.Reader) error {
 		decoder := json.NewDecoder(reader)

@@ -7,6 +7,13 @@ import (
 	"time"
 )
 
+func TestCodecHeaderHash(t *testing.T) {
+	metadata, err := parse([]byte(`{"format":{"format_name":"mov"},"streams":[{"index":0,"codec_type":"video","codec_name":"h264","extradata_hash":"SHA256:headers"}]}`))
+	if err != nil || len(metadata.Streams) != 1 || metadata.Streams[0].ExtradataHash != "SHA256:headers" {
+		t.Fatalf("codec header hash was lost: %+v %v", metadata, err)
+	}
+}
+
 const metadataFixture = `{
  "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"58.630000","start_time":"-0.021333","size":"123456789","bit_rate":"16845170"},
  "streams":[

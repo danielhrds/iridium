@@ -19,7 +19,7 @@ const (
 )
 
 const entries = "format=format_name,duration,start_time,size,bit_rate:" +
-	"stream=index,codec_type,codec_name,time_base,start_pts,duration_ts,start_time,duration,bit_rate,width,height,nal_length_size,sample_aspect_ratio,r_frame_rate,avg_frame_rate,sample_rate,channels,channel_layout:" +
+	"stream=index,codec_type,codec_name,extradata_hash,time_base,start_pts,duration_ts,start_time,duration,bit_rate,width,height,nal_length_size,sample_aspect_ratio,r_frame_rate,avg_frame_rate,sample_rate,channels,channel_layout:" +
 	"stream_disposition=default,attached_pic:stream_tags=title,language,rotate:" +
 	"stream_side_data=side_data_type,rotation,displaymatrix"
 
@@ -42,7 +42,7 @@ func Read(parent context.Context, executable, path string) (Metadata, error) {
 	defer cancel()
 	output := boundedOutput{limit: outputLimit, cancel: cancel}
 	log := boundedOutput{limit: logLimit}
-	command := exec.CommandContext(ctx, executable, "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_entries", entries, "-i", path)
+	command := exec.CommandContext(ctx, executable, "-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_data_hash", "sha256", "-show_entries", entries, "-i", path)
 	command.Stdout, command.Stderr = &output, &log
 	command.WaitDelay = time.Second
 	// FFREPORT can redirect diagnostics to an unrelated file.

@@ -23,7 +23,7 @@ static LRESULT CALLBACK picker_proc(HWND window, UINT message, WPARAM wparam, LP
         auto creation = (CREATESTRUCTW *)lparam;
         SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)creation->lpCreateParams);
     }
-    if (message == WM_APP + 2) {
+    if (message == WM_APP + 2 || (message == WM_TIMER && wparam == 1)) {
         auto picker = (file_picker *)GetWindowLongPtrW(window, GWLP_USERDATA);
         if (picker && picker->dialog && !picker->cancel_posted) {
             // Close() returned S_OK without ending Show on the validated runtime.
@@ -35,6 +35,9 @@ static LRESULT CALLBACK picker_proc(HWND window, UINT message, WPARAM wparam, LP
                     picker->cancel_posted = PostMessageW(shown, WM_CLOSE, 0, 0) != 0;
                 ole->Release();
             }
+            // Cancellation can arrive before Show creates the shell window.
+            if (picker->cancel_posted) KillTimer(window, 1);
+            else if (message == WM_APP + 2) SetTimer(window, 1, 50, nullptr);
         }
         return 0;
     }
@@ -76,7 +79,7 @@ extern "C" int picker_show(file_picker *picker) {
     if (SUCCEEDED(result)) result = picker->dialog->SetOptions(options);
     const COMDLG_FILTERSPEC output = {picker->mkv ? L"Matroska video" : L"MP4 video", picker->mkv ? L"*.mkv" : L"*.mp4"};
     if (SUCCEEDED(result)) result = picker->dialog->SetFileTypes(picker->save ? 1 : 2, picker->save ? &output : filters);
-    if (SUCCEEDED(result)) result = picker->dialog->SetTitle(picker->save ? L"Export selected range (new file)" : L"Open video");
+    if (SUCCEEDED(result)) result = picker->dialog->SetTitle(picker->save ? L"Export video (new file)" : L"Open video");
     if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetDefaultExtension(picker->mkv ? L"mkv" : L"mp4");
     if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetFileName(picker->name);
     WNDCLASSW definition = {};

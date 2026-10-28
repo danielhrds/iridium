@@ -19,7 +19,7 @@ func TestMain(m *testing.M) {
 	if mode := os.Getenv(helperEnvironment); mode != "" {
 		switch mode {
 		case "normal":
-			want := []string{"-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_entries", entries, "-i", os.Getenv("VIDEO_EDITOR_TEST_PROBE_INPUT")}
+			want := []string{"-v", "error", "-protocol_whitelist", "file", "-of", "json", "-show_data_hash", "sha256", "-show_entries", entries, "-i", os.Getenv("VIDEO_EDITOR_TEST_PROBE_INPUT")}
 			if !reflect.DeepEqual(os.Args[1:], want) || os.Getenv("FFREPORT") != "" {
 				fmt.Fprint(os.Stderr, "unexpected arguments or report environment")
 				os.Exit(24)
