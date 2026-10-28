@@ -242,10 +242,9 @@ func (v *Preview) DrawTrimControls() {
 		return
 	}
 	start, end := s.Plan.Requested()
-	imgui.TextUnformatted(fmt.Sprintf("Range #%d: %s to %s", v.trim.selected+1, boundaryTimecode(start), boundaryTimecode(end)))
+	bounds := s.Plan.Bounds()
 	expandedAudio := false
-	for _, b := range s.Plan.Bounds() {
-		imgui.TextUnformatted(fmt.Sprintf("Copy %s #%d: %s to %s", b.Kind, b.Index, boundaryTimecode(b.Start), boundaryTimecode(b.End)))
+	for _, b := range bounds {
 		if b.Kind == "audio" && (b.Start < start || b.End > end) {
 			expandedAudio = true
 		}
@@ -261,6 +260,10 @@ func (v *Preview) DrawTrimControls() {
 		v.requestTrimSave()
 	}
 	imgui.EndDisabled()
+	imgui.TextUnformatted(fmt.Sprintf("Range #%d: %s to %s", v.trim.selected+1, boundaryTimecode(start), boundaryTimecode(end)))
+	for _, b := range bounds {
+		imgui.TextUnformatted(fmt.Sprintf("Copy %s #%d: %s to %s", b.Kind, b.Index, boundaryTimecode(b.Start), boundaryTimecode(b.End)))
+	}
 }
 
 func (v *Preview) drawPreparedJoin(plan *cut.JoinPlan, focused bool) {

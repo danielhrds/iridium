@@ -42,7 +42,7 @@ func main() {
 				imgui.Checkbox("Preview", &showPreview)
 				imgui.Checkbox("Source", &showSource)
 				imgui.Checkbox("Segments", &showSegments)
-				imgui.Checkbox("Stream copy", &showCuts)
+				imgui.Checkbox("Export", &showCuts)
 				imgui.EndMenu()
 			}
 			imgui.EndMainMenuBar()
@@ -77,7 +77,7 @@ func main() {
 		if showCuts {
 			imgui.SetNextWindowSizeV(imgui.Vec2{X: size.X*0.32 - 15, Y: rightHeight * 0.35}, imgui.CondOnce)
 			imgui.SetNextWindowPosV(imgui.Vec2{X: position.X + size.X*0.68 + 5, Y: position.Y + menuHeight + 30 + rightHeight*0.65}, imgui.CondOnce, imgui.Vec2{})
-			if imgui.BeginV("Stream copy", &showCuts, 0) {
+			if imgui.BeginV("Export", &showCuts, 0) {
 				preview.DrawCutAnalysis()
 			}
 			imgui.End()

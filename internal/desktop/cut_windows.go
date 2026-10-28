@@ -76,6 +76,8 @@ func (v *Preview) DrawCutAnalysis() {
 	imgui.PushTextWrapPos()
 	defer imgui.PopTextWrapPos()
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
+	imgui.TextUnformatted("Lossless / Stream Copy")
+	imgui.TextDisabled("Precise / Re-encode: unavailable")
 	if v.cuts.format == "" {
 		v.cuts.format = domain.MP4
 	}
@@ -95,6 +97,11 @@ func (v *Preview) DrawCutAnalysis() {
 	}
 	imgui.EndDisabled()
 	v.DrawTrimControls()
+	if imgui.CollapsingHeaderTreeNodeFlags("Stream-copy limits") {
+		imgui.TextUnformatted("Copies video and audio without re-encoding.")
+		imgui.TextUnformatted("Cuts require verified keyframes. Whole audio packets may extend cut edges or add brief spacing at joins.")
+		imgui.TextUnformatted("Preserves source FPS. Size limits, FPS changes and visual filters require re-encoding.")
+	}
 	if v.cuts.actionError != "" {
 		imgui.TextUnformatted(v.cuts.actionError)
 	}
