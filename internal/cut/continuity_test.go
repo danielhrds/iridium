@@ -48,6 +48,13 @@ func TestDecodedCutContinuity(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDecodedExports(t, ctx, w, tools, generated.OutputPath, "cfr")
+	mixed, err := w.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{
+		"-i", generated.OutputPath, "-map", "0", "-c", "copy", "-c:a:1", "aac", "-ar:a:1", "44100", "-ac:a:1", "2",
+	}, OutputName: "markers-mixed-rates.mp4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDecodedExports(t, ctx, w, tools, mixed.OutputPath, "mixed-rates")
 	vfr, err := w.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{
 		"-i", generated.OutputPath, "-map", "0", "-vf", "select='not(eq(mod(n,6),2))'", "-fps_mode", "vfr",
 		"-c:v", "libx264", "-g", "50", "-bf", "0", "-sc_threshold", "0", "-threads", "2", "-c:a", "copy",
@@ -75,6 +82,19 @@ func checkDecodedExports(t *testing.T, ctx context.Context, w *ffmpeg.Workspace,
 					for _, start := range []time.Duration{0, 8, 2, 10, 6} {
 						r.Ranges = append(r.Ranges, testRequest(start*time.Second, (start+2)*time.Second).Ranges...)
 					}
+				}
+				if container == domain.MKV {
+					var prepareErr error
+					if joined {
+						_, prepareErr = PrepareJoin(ctx, tools, r)
+					} else {
+						_, prepareErr = PrepareTrim(ctx, tools, r)
+					}
+					if prepareErr == nil || !strings.Contains(prepareErr.Error(), "Matroska cannot safely present audio packets crossing a cut boundary") {
+						t.Fatalf("partial audio packet boundary was not rejected for MKV: %v", prepareErr)
+					}
+					t.Log("MKV partial audio packet boundaries rejected before export")
+					return
 				}
 				out := filepath.Join(t.TempDir(), "export."+string(container))
 				var result TrimResult

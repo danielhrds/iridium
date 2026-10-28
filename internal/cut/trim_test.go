@@ -12,6 +12,7 @@ import (
 	"video-editor/internal/domain"
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
+	"video-editor/internal/probe"
 )
 
 func TestTrimExportIntegration(t *testing.T) {
@@ -90,6 +91,11 @@ func TestTrimExportIntegration(t *testing.T) {
 	r = testRequest(2*time.Second, 4*time.Second)
 	r.Path = audio
 	r.AudioStreams = []int{1, 2}
+	r.Settings.Container = domain.MKV
+	if _, err := PrepareTrim(ctx, tools, r); err == nil || !strings.Contains(err.Error(), "Matroska cannot safely present audio packets crossing a cut boundary") {
+		t.Fatalf("partial audio packet boundary was not rejected for MKV: %v", err)
+	}
+	r.Settings.Container = domain.MP4
 	plan, err := PrepareTrim(ctx, tools, r)
 	if err != nil {
 		t.Fatal(err)
@@ -203,6 +209,27 @@ func TestTrimExportIntegration(t *testing.T) {
 		if hashMedia(t, obs) != obsHash {
 			t.Fatal("OBS input changed")
 		}
+	}
+}
+
+func TestMatroskaAudioBoundaryValidation(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		container domain.Container
+		streams   []trimStream
+		wantError bool
+	}{{"partial leading audio packet", domain.MKV, []trimStream{{metadata: probe.Stream{Index: 1, Audio: &probe.Audio{}}, minPTS: 1990 * time.Millisecond, maxEnd: 4 * time.Second}}, true},
+		{"partial trailing audio packet", domain.MKV, []trimStream{{metadata: probe.Stream{Index: 1, Audio: &probe.Audio{}}, minPTS: 2 * time.Second, maxEnd: 4010 * time.Millisecond}}, true},
+		{"packet aligned audio", domain.MKV, []trimStream{{metadata: probe.Stream{Index: 1, Audio: &probe.Audio{}}, minPTS: 2 * time.Second, maxEnd: 4 * time.Second}}, false},
+		{"video only", domain.MKV, nil, false},
+		{"MP4 permits partial audio packets", domain.MP4, []trimStream{{metadata: probe.Stream{Index: 1, Audio: &probe.Audio{}}, minPTS: 1990 * time.Millisecond, maxEnd: 4010 * time.Millisecond}}, false}} {
+		t.Run(test.name, func(t *testing.T) {
+			plan := &TrimPlan{request: Request{Settings: domain.ExportSettings{Container: test.container}}, start: 2 * time.Second, end: 4 * time.Second, streams: test.streams}
+			err := validateMkvAudioBoundaries(plan)
+			if (err != nil) != test.wantError {
+				t.Fatalf("validation error=%v, wantError=%t", err, test.wantError)
+			}
+		})
 	}
 }
 

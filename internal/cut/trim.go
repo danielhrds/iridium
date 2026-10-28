@@ -216,11 +216,26 @@ func prepareTrims(parent context.Context, tools mediatools.Paths, request Reques
 				plan.Adjusted = true
 			}
 		}
+		if err := validateMkvAudioBoundaries(plan); err != nil {
+			return nil, err
+		}
 	}
 	if err = plans[0].checkSource(); err != nil {
 		return nil, err
 	}
 	return plans, nil
+}
+
+func validateMkvAudioBoundaries(plan *TrimPlan) error {
+	if plan.request.Settings.Container != domain.MKV {
+		return nil
+	}
+	for _, stream := range plan.streams {
+		if stream.metadata.Audio != nil && (stream.minPTS < plan.start || stream.maxEnd > plan.end) {
+			return fmt.Errorf("Matroska cannot safely present audio packets crossing a cut boundary in stream #%d; choose MP4 or align the range to audio packet boundaries", stream.metadata.Index)
+		}
+	}
+	return nil
 }
 
 func sourceTicks(at time.Duration, base domain.Rational) (int64, error) {

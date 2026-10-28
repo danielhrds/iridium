@@ -5,11 +5,13 @@ Formats and checks the Go project, or builds the Windows release executables.
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 check -ToolchainDirectory C:\Tools\w64devkit
 .EXAMPLE
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 build -GoExecutable C:\Go\bin\go.exe -ToolchainDirectory C:\Tools\w64devkit
+.EXAMPLE
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 cut-check -ToolchainDirectory C:\Tools\w64devkit -FFmpegExecutable C:\Tools\ffmpeg.exe -FFprobeExecutable C:\Tools\ffprobe.exe
 #>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('check', 'build', 'native-check', 'baseline-build')]
+    [ValidateSet('check', 'cut-check', 'build', 'native-check', 'baseline-build')]
     [string]$Task = 'check',
 
     [string]$GoExecutable = 'go',
@@ -17,7 +19,10 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ToolchainDirectory,
 
-    [string]$MpvDLL
+    [string]$MpvDLL,
+
+    [string]$FFmpegExecutable,
+    [string]$FFprobeExecutable
 )
 
 Set-StrictMode -Version Latest
@@ -61,6 +66,30 @@ $environment = @{
     TMP = Join-Path $cacheRoot 'tmp'
     GOTOOLCHAIN = 'local'
 }
+
+function Resolve-TestMediaTool {
+    param([string]$Name, [string]$Explicit)
+
+    if (-not $Explicit) {
+        $Explicit = [Environment]::GetEnvironmentVariable("VIDEO_EDITOR_$($Name.ToUpperInvariant())_PATH", 'Process')
+    }
+    if (-not $Explicit) {
+        $localTool = Join-Path $projectRoot "bin\$Name.exe"
+        $Explicit = if (Test-Path -LiteralPath $localTool -PathType Leaf) { $localTool } else { $Name }
+    }
+    $command = @(Get-Command -Name $Explicit -CommandType Application -ErrorAction SilentlyContinue)
+    if ($command.Count -ne 1) {
+        throw "Required $Name executable '$Explicit' was not found. Provide its path with -FFmpegExecutable/-FFprobeExecutable, or place $Name.exe in bin or PATH."
+    }
+    return $command[0].Source
+}
+
+if ($Task -eq 'cut-check' -or $FFmpegExecutable) {
+    $environment.VIDEO_EDITOR_FFMPEG_PATH = Resolve-TestMediaTool 'ffmpeg' $FFmpegExecutable
+}
+if ($Task -eq 'cut-check' -or $FFprobeExecutable) {
+    $environment.VIDEO_EDITOR_FFPROBE_PATH = Resolve-TestMediaTool 'ffprobe' $FFprobeExecutable
+}
 $previousEnvironment = @{}
 foreach ($name in $environment.Keys) {
     $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -94,6 +123,16 @@ try {
         Invoke-Go -Arguments @('vet', '-mod=readonly', '-tags=native_smoke,preview_baseline', './internal/desktop', './internal/playback')
         Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke,preview_baseline', '-run=^TestBaselineDropCounterResets$', './internal/desktop')
         Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke,preview_baseline', '-c', '-trimpath', '-ldflags=-s -w -H=windowsgui', '-o', '.cache/preview-baseline.exe', './internal/desktop')
+    } elseif ($Task -eq 'cut-check') {
+        Write-Output "FFmpeg: $env:VIDEO_EDITOR_FFMPEG_PATH"
+        Write-Output "ffprobe: $env:VIDEO_EDITOR_FFPROBE_PATH"
+        foreach ($fixture in @('VIDEO_EDITOR_CUT_OBS', 'VIDEO_EDITOR_JOIN_AUDIO')) {
+            if (-not [Environment]::GetEnvironmentVariable($fixture, 'Process')) {
+                Write-Output "Optional recording checks not configured: $fixture. Synthetic media tests remain required."
+            }
+        }
+        Invoke-Go -Arguments @('vet', '-mod=readonly', './internal/cut')
+        Invoke-Go -Arguments @('test', '-mod=readonly', '-count=1', '-v', '-timeout=5m', './internal/cut')
     } elseif ($Task -eq 'check') {
         Invoke-Go -Arguments @('mod', 'verify')
         Invoke-Go -Arguments @('fmt', './...')

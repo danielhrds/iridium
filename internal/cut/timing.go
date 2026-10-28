@@ -31,6 +31,14 @@ func (r timingRange) outside(expected timingRange, tolerance time.Duration) bool
 		r.max > expected.max && uint64(r.max)-uint64(expected.max) > uint64(tolerance)
 }
 
+func (r timingRange) covers(expected timingRange, tolerance time.Duration) bool {
+	if !r.known || !expected.known {
+		return false
+	}
+	return !(r.min > expected.min && uint64(r.min)-uint64(expected.min) > uint64(tolerance) ||
+		r.max < expected.max && uint64(expected.max)-uint64(r.max) > uint64(tolerance))
+}
+
 // Packet timing envelopes are bounded independently of the number of packets.
 // DTS intervals permit VFR; PTS need not increase in B-frame decode order.
 type packetTiming struct {

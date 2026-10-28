@@ -59,6 +59,12 @@ func TestJoinExportIntegration(t *testing.T) {
 					if reversed {
 						r.Ranges[0], r.Ranges[1] = r.Ranges[1], r.Ranges[0]
 					}
+					if source.name == "audio" && container == domain.MKV {
+						if _, err := PrepareJoin(ctx, tools, r); err == nil || !strings.Contains(err.Error(), "Matroska cannot safely present audio packets crossing a cut boundary") {
+							t.Fatalf("partial audio packet boundary was not rejected for MKV: %v", err)
+						}
+						return
+					}
 					plan, err := PrepareJoin(ctx, tools, r)
 					if err != nil {
 						t.Fatal(err)
@@ -121,6 +127,12 @@ func TestJoinExportIntegration(t *testing.T) {
 		r.Ranges = append(r.Ranges, testRequest(4*time.Second, 6*time.Second).Ranges...)
 		for _, container := range []domain.Container{domain.MP4, domain.MKV} {
 			r.Settings.Container = container
+			if container == domain.MKV {
+				if _, err := PrepareJoin(ctx, tools, r); err == nil || !strings.Contains(err.Error(), "Matroska cannot safely present audio packets crossing a cut boundary") {
+					t.Fatalf("partial AAC audio boundary was not rejected for MKV: %v", err)
+				}
+				continue
+			}
 			plan, err := PrepareJoin(ctx, tools, r)
 			if err != nil {
 				t.Fatal(err)
@@ -130,13 +142,6 @@ func TestJoinExportIntegration(t *testing.T) {
 			if container == domain.MP4 {
 				if err != nil {
 					t.Fatal(err)
-				}
-			} else {
-				if err == nil || !strings.Contains(err.Error(), "MKV did not preserve AAC packet duration") {
-					t.Fatalf("AAC end-duration loss was not rejected clearly: %v", err)
-				}
-				if _, err := os.Stat(out); !os.IsNotExist(err) {
-					t.Fatal("unverified AAC output published")
 				}
 			}
 		}
@@ -343,20 +348,45 @@ func TestMP4JoinVideoPacketSpacing(t *testing.T) {
 	}
 	pts, dts, duration := int64(128051), int64(128051), int64(687)
 	packet := probe.Packet{PTS: &pts, DTS: &dts, Duration: &duration}
-	end, extended, err := mp4JoinVideoEnd(parts, 0, 0, base, packet)
+	end, extended, err := mp4JoinPacketEnd(parts, 0, 0, base, packet)
 	if err != nil || !extended || end != 8381380208*time.Nanosecond {
 		t.Fatalf("valid MP4 hold rejected: %s %v %v", end, extended, err)
 	}
 	for _, value := range []*int64{&dts, &duration} {
 		*value++
-		if _, _, err := mp4JoinVideoEnd(parts, 0, 0, base, packet); err == nil {
+		if _, _, err := mp4JoinPacketEnd(parts, 0, 0, base, packet); err == nil {
 			t.Fatal("one-tick packet timing corruption accepted")
 		}
 		*value--
 	}
 	parts[1].offset = 0
-	if _, _, err := mp4JoinVideoEnd(parts, 0, 0, base, packet); err == nil {
+	if _, _, err := mp4JoinPacketEnd(parts, 0, 0, base, packet); err == nil {
 		t.Fatal("backward decode spacing accepted")
+	}
+}
+
+func TestMP4JoinAudioPacketSpacing(t *testing.T) {
+	base := domain.Rational{Numerator: 1, Denominator: 44100}
+	parts := []joinedPart{
+		{metadata: probe.Metadata{Streams: []probe.Stream{{TimeBase: &base}}}, edges: []packetEdges{{maxPTSDTS: 88262, maxPTS: 88262, maxDuration: 1024, maxKnown: true}}},
+		{metadata: probe.Metadata{Streams: []probe.Stream{{TimeBase: &base}}}, edges: []packetEdges{{firstDTS: 0, firstPTS: 0, firstKnown: true}}, offset: 2026667 * time.Microsecond},
+	}
+	pts, dts, duration := int64(88262), int64(88262), int64(1114)
+	packet := probe.Packet{PTS: &pts, DTS: &dts, Duration: &duration}
+	end, extended, err := mp4JoinPacketEnd(parts, 0, 0, base, packet)
+	if err != nil || !extended || end != 2026666667*time.Nanosecond {
+		t.Fatalf("exact AAC boundary spacing rejected: %s %v %v", end, extended, err)
+	}
+	for _, value := range []*int64{&dts, &duration} {
+		*value++
+		if _, _, err := mp4JoinPacketEnd(parts, 0, 0, base, packet); err == nil {
+			t.Fatal("corrupt AAC boundary timing was accepted")
+		}
+		*value--
+	}
+	duration = 1024
+	if _, extended, err := mp4JoinPacketEnd(parts, 0, 0, base, packet); err != nil || extended {
+		t.Fatalf("unchanged coded duration rejected: %v %v", extended, err)
 	}
 }
 
@@ -413,6 +443,12 @@ func TestJoinRealAV1Audio(t *testing.T) {
 	r.Ranges = append(r.Ranges, testRequest(25*time.Second, 33333333333*time.Nanosecond).Ranges...)
 	for _, container := range []domain.Container{domain.MP4, domain.MKV} {
 		r.Settings.Container = container
+		if container == domain.MKV {
+			if _, err := PrepareJoin(ctx, tools, r); err == nil || !strings.Contains(err.Error(), "Matroska cannot safely present audio packets crossing a cut boundary") {
+				t.Fatalf("partial audio packet boundary was not rejected for MKV: %v", err)
+			}
+			continue
+		}
 		plan, err := PrepareJoin(ctx, tools, r)
 		if err != nil {
 			t.Fatal(err)

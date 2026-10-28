@@ -93,6 +93,29 @@ func TestPacketTimingVFRMissingDTSAndOverflow(t *testing.T) {
 	}
 }
 
+func TestPresentedAudioCoverage(t *testing.T) {
+	requested := timingRange{min: 2 * time.Second, max: 4 * time.Second, known: true}
+	for _, test := range []struct {
+		name     string
+		observed timingRange
+		want     bool
+	}{{"packet overhang", timingRange{min: 1990 * time.Millisecond, max: 4010 * time.Millisecond, known: true}, true},
+		{"padding trimmed after selection", timingRange{min: 2 * time.Second, max: 4010 * time.Millisecond, known: true}, true},
+		{"requested start missing", timingRange{min: 2002 * time.Millisecond, max: 4 * time.Second, known: true}, false},
+		{"requested end missing", timingRange{min: 2 * time.Second, max: 3998 * time.Millisecond, known: true}, false},
+		{"within timestamp tolerance", timingRange{min: 2*time.Second + time.Nanosecond, max: 4*time.Second - time.Nanosecond, known: true}, true}} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := test.observed.covers(requested, time.Millisecond); got != test.want {
+				t.Fatalf("coverage=%t, want %t", got, test.want)
+			}
+		})
+	}
+	full := timingRange{min: math.MinInt64, max: math.MaxInt64, known: true}
+	if !full.covers(requested, time.Millisecond) {
+		t.Fatal("full signed range did not cover the requested interval")
+	}
+}
+
 func BenchmarkPacketTiming(b *testing.B) {
 	for _, fixture := range []struct {
 		name     string

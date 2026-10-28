@@ -14,6 +14,7 @@ $tools = @{
 .\scripts\native-deps.ps1 -BindingSource '<path-to-pinned-cimgui-go>'
 .\scripts\native-deps.ps1 -WithMpv -MpvHeaderSource '<path-to-include/mpv>'
 .\scripts\dev.ps1 check @tools
+.\scripts\dev.ps1 cut-check @tools
 .\scripts\dev.ps1 build @tools -MpvDLL '<path-to-pinned-libmpv-2.dll>'
 ```
 
@@ -31,8 +32,8 @@ Custom tool paths can be passed with `-mpv`, `-ffmpeg`, and `-ffprobe` before th
 
 - Open a video with **File → Open** or drag-and-drop.
 - Mark In/Out and use **Add selection** to keep a segment; **New selection** starts another.
-- In **Stream copy**, prepare the selected range or all kept ranges, review adjustments, then export. Joining follows the list order.
+- In **Export**, prepare the selected range or all kept ranges, review adjustments, then export. Joining follows the list order.
 
-Stream copy requires supported keyframe boundaries; whole audio packets can extend cuts. Exports never modify the source or replace existing files.
+Stream copy requires supported keyframe boundaries; whole audio packets can extend cuts. MKV audio cuts must align to packet boundaries; use MP4 for partial audio packets. Exports never modify the source or replace existing files.
 
 Third-party notices: `third_party/licenses/`. libmpv redistribution requires review before packaging.
