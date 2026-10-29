@@ -84,7 +84,7 @@ func TestPlanRejectsUnrepresentableOrUnsupportedRequests(t *testing.T) {
 		{"zero budget", "budget", 0, func(*domain.ExportRequest) {}},
 		{"oversized budget", "budget", math.MaxInt32 + 1, func(*domain.ExportRequest) {}},
 		{"stream copy", "Re-encode", 64, func(r *domain.ExportRequest) { r.Settings.Mode = domain.StreamCopy }},
-		{"FPS conversion", "frame-rate", 64, func(r *domain.ExportRequest) { r.Settings.FrameRate = &domain.Rational{Numerator: 60, Denominator: 1} }},
+		{"unsupported FPS", "frame rate", 64, func(r *domain.ExportRequest) { r.Settings.FrameRate = &domain.Rational{Numerator: 25, Denominator: 1} }},
 		{"target size", "target-size", 64, func(r *domain.ExportRequest) { r.Settings.MaxBytes = new(int64(20_000_000)) }},
 		{"submicrosecond interval", "microsecond precision", 64, func(r *domain.ExportRequest) {
 			r.Project.Clips = r.Project.Clips[:1]

@@ -237,6 +237,8 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 	format := "mp4"
 	if p.plan.Container() == domain.MKV {
 		format = "matroska"
+	} else {
+		arguments = append(arguments, "-movie_timescale", fmt.Sprint(ffmpegTimeScale))
 	}
 	arguments = append(arguments, "-f", format)
 	output, err := p.run(ctx, workspace, "Encoding H.264 / AAC", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded." + string(p.plan.Container())}, notify)

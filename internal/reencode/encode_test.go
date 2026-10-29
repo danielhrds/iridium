@@ -82,8 +82,17 @@ func TestSoftwareExportFailureSafety(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"cancel", "collision", "source-change", "corrupt-output", "shifted-audio"} {
+	for _, kind := range []string{"cancel", "collision", "source-change", "corrupt-output", "shifted-audio", "shifted-video"} {
 		t.Run(kind, func(t *testing.T) {
+			activePlan := plan
+			if kind == "shifted-video" {
+				fixed := request
+				fixed.Settings.FrameRate = &domain.Rational{Numerator: 60, Denominator: 1}
+				activePlan, err = Prepare(ctx, tools, fixed, BuiltinProfiles()[1], Resources{BufferedFrames: 1024, Threads: 2})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			dir := t.TempDir()
 			out := filepath.Join(dir, "protected.mkv")
 			child, cancel := context.WithCancel(ctx)
@@ -123,13 +132,17 @@ func TestSoftwareExportFailureSafety(t *testing.T) {
 					if err := os.WriteFile(files[0], []byte("invalid media"), 0600); err != nil {
 						t.Error(err)
 					}
-				case "shifted-audio":
+				case "shifted-audio", "shifted-video":
 					files, _ := filepath.Glob(filepath.Join(dir, "video-editor-*", "encoded.mkv"))
 					if len(files) != 1 {
 						t.Errorf("pending output: %v", files)
 						return
 					}
-					modified, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{"-copyts", "-i", files[0], "-map", "0", "-c", "copy", "-bsf:a", "setts=pts=PTS+0.25/TB:dts=DTS+0.25/TB", "-avoid_negative_ts", "disabled", "-f", "matroska"}, OutputName: "shifted-audio.mkv"})
+					bitstreamOption := "-bsf:a"
+					if kind == "shifted-video" {
+						bitstreamOption = "-bsf:v"
+					}
+					modified, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{"-copyts", "-i", files[0], "-map", "0", "-c", "copy", bitstreamOption, "setts=pts=PTS+0.25/TB:dts=DTS+0.25/TB", "-avoid_negative_ts", "disabled", "-f", "matroska"}, OutputName: kind + ".mkv"})
 					if err != nil {
 						t.Error(err)
 						return
@@ -144,7 +157,7 @@ func TestSoftwareExportFailureSafety(t *testing.T) {
 					}
 				}
 			}
-			_, err = Export(child, plan, out, callback)
+			_, err = Export(child, activePlan, out, callback)
 			if err == nil {
 				t.Fatal("unsafe export succeeded")
 			}
@@ -153,7 +166,7 @@ func TestSoftwareExportFailureSafety(t *testing.T) {
 					t.Fatalf("expected cancellation: %v", err)
 				}
 			} else {
-				diagnostic := map[string]string{"collision": "cannot publish", "source-change": "source changed", "corrupt-output": "output decoding", "shifted-audio": "discontinuous presentation timing"}[kind]
+				diagnostic := map[string]string{"collision": "cannot publish", "source-change": "source changed", "corrupt-output": "output decoding", "shifted-audio": "discontinuous presentation timing", "shifted-video": "changed presentation time"}[kind]
 				if !strings.Contains(err.Error(), diagnostic) {
 					t.Fatalf("expected %q: %v", diagnostic, err)
 				}

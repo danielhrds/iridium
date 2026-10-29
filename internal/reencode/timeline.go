@@ -168,6 +168,13 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 			if stream.Video == nil || stream.Video.PixelFormat != p.profile.PixelFormat {
 				return result, errors.New("software output changed pixel format")
 			}
+			if p.plan.cadence != nil {
+				for _, rate := range []*domain.Rational{stream.Video.NominalFrameRate, stream.Video.AverageFrameRate} {
+					if rate == nil || *rate != p.plan.cadence.FrameRate {
+						return result, errors.New("software output metadata does not match the selected frame rate")
+					}
+				}
+			}
 			for _, property := range [][2]string{{p.video.ColorTransfer, stream.Video.ColorTransfer}, {p.video.ColorPrimaries, stream.Video.ColorPrimaries}, {p.video.ColorSpace, stream.Video.ColorSpace}, {p.video.ColorRange, stream.Video.ColorRange}} {
 				if property[0] != "" && property[0] != "unknown" && property[0] != property[1] {
 					return result, errors.New("software output changed source color metadata")
@@ -200,11 +207,17 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 			return result, errors.New("selected source pipeline produced an empty stream")
 		}
 	}
-	videoReference, err := openTimeline(referencePath, len(p.streams))
-	if err != nil {
-		return result, err
+	if p.plan.cadence != nil && int64(expectedBounds[0].count) != p.plan.cadence.Frames {
+		return result, errors.New("source conversion did not produce the planned frame count")
 	}
-	defer func() { err = errors.Join(err, videoReference.file.Close()) }()
+	var videoReference *timelineReader
+	if p.plan.cadence == nil {
+		videoReference, err = openTimeline(referencePath, len(p.streams))
+		if err != nil {
+			return result, err
+		}
+		defer func() { err = errors.Join(err, videoReference.file.Close()) }()
+	}
 	output, err := openTimeline(outputPath, len(p.streams))
 	if err != nil {
 		return result, err
@@ -224,17 +237,22 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 			return result, errors.New("decoded output changed stream order")
 		}
 		if frame.stream == 0 {
-			var expected decodedFrame
-			for {
-				expected, e = videoReference.next(ctx)
-				if e != nil {
-					return result, errors.New("software output contains unexpected video frames")
+			var pts int64
+			if p.plan.cadence != nil {
+				pts, e = domain.RescaleTicks(int64(actualBounds[0].count), p.plan.cadence.frameTimeBase(), stream.base)
+			} else {
+				var expected decodedFrame
+				for {
+					expected, e = videoReference.next(ctx)
+					if e != nil {
+						return result, fmt.Errorf("software output contains unexpected video frames: %w", e)
+					}
+					if expected.stream == 0 {
+						break
+					}
 				}
-				if expected.stream == 0 {
-					break
-				}
+				pts, e = domain.RescaleTicks(expected.pts, videoReference.streams[0].base, stream.base)
 			}
-			pts, e := domain.RescaleTicks(expected.pts, videoReference.streams[0].base, stream.base)
 			if e != nil {
 				return result, e
 			}
@@ -278,7 +296,7 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 			return result, errors.New("software output changed pixel aspect ratio")
 		}
 	}
-	var end, expectedEnd, lastPTS time.Duration
+	var expectedEnd, lastPTS time.Duration
 	precision, err := domain.RescaleTicks(1, p.videoTimeBase, domain.Rational{Numerator: 1, Denominator: int64(time.Second)})
 	if err != nil {
 		return result, err
@@ -287,7 +305,6 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 		if !bounds.seen {
 			return result, errors.New("software output contains an empty stream")
 		}
-		end = max(end, bounds.end)
 		expectedEnd = max(expectedEnd, expectedBounds[index].end)
 		lastPTS = max(lastPTS, bounds.lastPTS)
 		tick, e := domain.RescaleTicks(1, *metadata.Streams[index].TimeBase, domain.Rational{Numerator: 1, Denominator: int64(time.Second)})
@@ -306,6 +323,14 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 		return result, domain.ErrTimeOverflow
 	}
 	precision += int64(time.Microsecond)
+	actualBounds[0].end, err = videoPresentationEnd(actualBounds[0], metadata.Streams[0], expectedBounds[0].end, time.Duration(precision))
+	if err != nil {
+		return result, err
+	}
+	var end time.Duration
+	for _, bounds := range actualBounds {
+		end = max(end, bounds.end)
+	}
 	if !nearTicks(int64(end), int64(expectedEnd), precision) {
 		return result, fmt.Errorf("decoded presentation ends at %s, expected %s", end, expectedEnd)
 	}
@@ -317,6 +342,23 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 	result.VideoStart = actualBounds[0].first
 	result.VideoEnd = actualBounds[0].end
 	return result, nil
+}
+
+func videoPresentationEnd(decoded decodedBounds, stream probe.Stream, expected, precision time.Duration) (time.Duration, error) {
+	if stream.StartPTS == nil || stream.DurationTS == nil {
+		return decoded.end, nil
+	}
+	if *stream.StartPTS > math.MaxInt64-*stream.DurationTS {
+		return 0, domain.ErrTimeOverflow
+	}
+	end, err := domain.RescaleTicks(*stream.StartPTS+*stream.DurationTS, *stream.TimeBase, domain.Rational{Numerator: 1, Denominator: int64(time.Second)})
+	if err != nil {
+		return 0, err
+	}
+	if time.Duration(end) <= decoded.lastPTS || !nearTicks(end, int64(expected), int64(precision)) {
+		return 0, fmt.Errorf("declared video presentation ends at %s, expected %s", time.Duration(end), expected)
+	}
+	return time.Duration(end), nil
 }
 
 func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadata, first, last, end, precision time.Duration) error {

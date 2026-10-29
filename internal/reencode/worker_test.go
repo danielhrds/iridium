@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"video-editor/internal/domain"
 	"video-editor/internal/mediatools"
 )
 
@@ -46,6 +47,7 @@ func TestSoftwareWorkerSnapshotAndExport(t *testing.T) {
 	})
 	t.Cleanup(func() { closeEncoder(t, worker) })
 	request := planRequest(source)
+	request.Settings.FrameRate = &domain.Rational{Numerator: 60, Denominator: 1}
 	if !worker.Prepare(request, BuiltinProfiles()[1], Resources{BufferedFrames: 1024, Threads: 2}) {
 		t.Fatal("preparation was refused")
 	}
@@ -57,12 +59,16 @@ func TestSoftwareWorkerSnapshotAndExport(t *testing.T) {
 	*request.Project.Assets[0].Duration = nanosecondTimestamp(1)
 	request.Project.Clips[0].Range.End = nanosecondTimestamp(1)
 	request.AudioStreams[0] = 99
+	request.Settings.FrameRate.Numerator = 24
 	state := awaitEncoder(t, worker, wake)
 	if state.Error != "" || state.Cancelled || state.Plan == nil {
 		t.Fatalf("preparation failed: %+v", state)
 	}
 	if state.Plan.Streams()[1].SourceIndex != 2 {
 		t.Fatal("queued stream selection was mutated")
+	}
+	if state.Plan.Timeline().Cadence().FrameRate.Numerator != 60 {
+		t.Fatal("queued frame rate was mutated")
 	}
 	out := filepath.Join(t.TempDir(), "worker.mkv")
 	if !worker.Export(out) || worker.Export(out) {
