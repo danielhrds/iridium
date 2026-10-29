@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
@@ -113,16 +114,10 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 	if err = plan.parts[0].checkSource(); err != nil {
 		return result, err
 	}
-	destination, err = filepath.Abs(destination)
+	container := plan.parts[0].request.Settings.Container
+	destination, err = exportfile.ResolveDestination(destination, "."+string(container))
 	if err != nil {
 		return result, err
-	}
-	container := plan.parts[0].request.Settings.Container
-	if !strings.EqualFold(filepath.Ext(destination), "."+string(container)) {
-		return result, errors.New("destination extension must match the chosen MP4/MKV container")
-	}
-	if _, err = os.Lstat(destination); !os.IsNotExist(err) {
-		return result, errors.New("destination already exists or cannot be inspected; choose a new filename")
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
@@ -243,8 +238,8 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 	if err = ctx.Err(); err != nil {
 		return TrimResult{}, err
 	}
-	if err = os.Link(joined.OutputPath, destination); err != nil {
-		return TrimResult{}, fmt.Errorf("cannot publish join without overwriting: %w", err)
+	if err = exportfile.Publish(joined.OutputPath, destination); err != nil {
+		return TrimResult{}, err
 	}
 	result.Path = destination
 	return result, nil

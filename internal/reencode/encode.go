@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
@@ -205,15 +205,9 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 	if err := p.checkSource(); err != nil {
 		return result, err
 	}
-	destination, err = filepath.Abs(destination)
+	destination, err = exportfile.ResolveDestination(destination, "."+string(p.plan.Container()))
 	if err != nil {
 		return result, err
-	}
-	if !strings.EqualFold(filepath.Ext(destination), "."+string(p.plan.Container())) {
-		return result, errors.New("destination extension must match the selected container")
-	}
-	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
-		return result, errors.New("destination already exists or cannot be inspected")
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
@@ -296,8 +290,8 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		if err := os.Link(output, destination); err != nil {
-			return Result{}, fmt.Errorf("cannot publish software export without overwriting: %w", err)
+		if err := exportfile.Publish(output, destination); err != nil {
+			return Result{}, err
 		}
 		result.Path, result.Bytes, result.Attempts = destination, info.Size(), attempt
 		return result, nil

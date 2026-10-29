@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
@@ -262,15 +263,9 @@ func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, 
 	if err = plan.checkSource(); err != nil {
 		return result, err
 	}
-	destination, err = filepath.Abs(destination)
+	destination, err = exportfile.ResolveDestination(destination, "."+string(plan.request.Settings.Container))
 	if err != nil {
 		return result, err
-	}
-	if !strings.EqualFold(filepath.Ext(destination), "."+string(plan.request.Settings.Container)) {
-		return result, errors.New("destination extension must match the chosen MP4/MKV container")
-	}
-	if _, err = os.Lstat(destination); !os.IsNotExist(err) {
-		return result, errors.New("destination already exists or cannot be inspected; choose a new filename")
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
@@ -316,10 +311,8 @@ func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, 
 	if err = ctx.Err(); err != nil {
 		return TrimResult{}, err
 	}
-	// Same-volume hard-link creation is atomic and cannot replace an existing
-	// destination. Workspace cleanup removes only its temporary link afterward.
-	if err = os.Link(output.OutputPath, destination); err != nil {
-		return TrimResult{}, fmt.Errorf("cannot publish export without overwriting: %w", err)
+	if err = exportfile.Publish(output.OutputPath, destination); err != nil {
+		return TrimResult{}, err
 	}
 	result.Path = destination
 	return result, nil
