@@ -1,7 +1,6 @@
 package desktop
 
 /*
-#include <stdlib.h>
 #include "native_windows.h"
 */
 import "C"
@@ -9,9 +8,7 @@ import "C"
 import (
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"unsafe"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/cut"
@@ -36,7 +33,7 @@ func (v *Preview) resetTrim() {
 	}
 	v.trim.accept = false
 	v.trim.error = ""
-	if v.picker != nil && v.picker.save {
+	if v.picker != nil && v.picker.save && v.picker.saveMode != domain.Reencode {
 		C.picker_cancel(v.picker.native)
 	}
 }
@@ -63,6 +60,9 @@ func (v *Preview) prepareAllRanges() {
 }
 
 func (v *Preview) prepareCopy(all bool) {
+	if v.encoding.worker != nil && v.encoding.worker.Snapshot().Busy {
+		return
+	}
 	r, available := v.cutRequest()
 	selected := v.segments.selected >= 0 && v.segments.selected < len(r.Ranges)
 	if !available || !all && !selected || all && len(r.Ranges) < 2 {
@@ -114,30 +114,15 @@ func (v *Preview) requestTrimSave() {
 	if s.Join != nil {
 		suffix = "-joined."
 	}
-	name := C.CString(strings.TrimSuffix(base, filepath.Ext(base)) + suffix + string(v.trim.format))
-	defer C.free(unsafe.Pointer(name))
-	mkv := C.int(0)
-	if v.trim.format == domain.MKV {
-		mkv = 1
-	}
-	picker := &filePicker{native: C.picker_create_save(C.host_window_handle(), mkv, name), done: make(chan struct{}), save: true}
-	if picker.native == nil {
+	name := strings.TrimSuffix(base, filepath.Ext(base)) + suffix + string(v.trim.format)
+	if !v.beginExportSave(v.trim.format, name, domain.StreamCopy) {
 		v.trim.error = "Cannot allocate export file picker."
-		return
 	}
-	v.picker = picker
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		picker.status = int(C.picker_show(picker.native))
-		close(picker.done)
-		C.host_wake()
-	}()
 }
 
 func (v *Preview) startTrim(destination string) {
 	v.syncTrim()
-	if v.trim.worker != nil && !v.closing {
+	if v.trim.worker != nil && !v.closing && (v.encoding.worker == nil || !v.encoding.worker.Snapshot().Busy) {
 		v.trim.worker.Export(destination, v.trim.accept)
 	}
 }

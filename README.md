@@ -34,7 +34,10 @@ Custom tool paths can be passed with `-mpv`, `-ffmpeg`, and `-ffprobe` before th
 - Open a video with **File → Open** or drag-and-drop.
 - Mark In/Out and use **Add selection** to keep a segment; **New selection** starts another.
 - In **Export**, prepare the selected range or all kept ranges, review adjustments, then export. Joining follows the list order.
+- Choose **Precise / Re-encode** for quality presets or manual H.264/HEVC, CRF or average bitrate, output FPS, and resolution. Resizing preserves display proportions with Fit. Select audio streams independently; AAC works in MP4/MKV, PCM 16-bit requires MKV.
 
 Stream copy requires supported keyframe boundaries; whole audio packets can extend cuts. MKV audio cuts must align to packet boundaries; use MP4 for partial audio packets. Exports never modify the source or replace existing files.
+
+Software re-encoding currently supports 8-bit 4:2:0 SDR sources. FPS conversion repeats/drops frames and preserves the last selected source image. Average bitrate is a single-pass target, not a maximum file size. Quality presets are built in; saving custom profiles is not available yet.
 
 Third-party notices: `third_party/licenses/`. libmpv redistribution requires review before packaging.

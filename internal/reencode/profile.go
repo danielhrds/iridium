@@ -4,7 +4,30 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"video-editor/internal/domain"
 )
+
+type RateControl string
+
+const (
+	Quality        RateControl = "quality"
+	AverageBitrate RateControl = "average_bitrate"
+)
+
+type Resolution struct{ Width, Height int }
+
+func (r Resolution) Source() bool { return r == (Resolution{}) }
+
+func (r Resolution) Validate() error {
+	if r.Source() {
+		return nil
+	}
+	if r.Width < 2 || r.Height < 2 || r.Width > 8192 || r.Height > 8192 || r.Width%2 != 0 || r.Height%2 != 0 {
+		return errors.New("output dimensions must be even values between 2 and 8192")
+	}
+	return nil
+}
 
 type Profile struct {
 	Name         string
@@ -14,6 +37,9 @@ type Profile struct {
 	Speed        string
 	AudioEncoder string
 	AudioKbps    int
+	RateControl  RateControl
+	VideoKbps    int
+	Resolution   Resolution
 }
 
 func BuiltinProfiles() []Profile {
@@ -28,21 +54,83 @@ func (p Profile) Validate() error {
 	if p.Name == "" {
 		return errors.New("export profile needs a name")
 	}
-	if p.VideoEncoder != "libx264" || p.PixelFormat != "yuv420p" || p.AudioEncoder != "aac" {
-		return errors.New("initial software profiles require libx264/yuv420p video and AAC audio")
+	if !slices.Contains([]string{"libx264", "libx265"}, p.VideoEncoder) || p.PixelFormat != "yuv420p" || !slices.Contains([]string{"aac", "pcm_s16le"}, p.AudioEncoder) {
+		return errors.New("software profiles support H.264/HEVC 8-bit 4:2:0 video and AAC/PCM 16-bit audio")
 	}
-	if p.CRF < 0 || p.CRF > 51 {
-		return errors.New("H.264 CRF must be between 0 and 51")
+	switch p.RateControl {
+	case "", Quality:
+		if p.CRF < 0 || p.CRF > 51 {
+			return errors.New("video CRF must be between 0 and 51")
+		}
+	case AverageBitrate:
+		if p.VideoKbps < 1 || p.VideoKbps > 1_000_000 {
+			return errors.New("average video bitrate must be between 1 and 1000000 kbit/s")
+		}
+	default:
+		return errors.New("unsupported video rate-control mode")
 	}
 	if !slices.Contains([]string{"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"}, p.Speed) {
-		return errors.New("unsupported x264 speed preset")
+		return errors.New("unsupported software encoder speed preset")
 	}
-	if p.AudioKbps < 8 || p.AudioKbps > 512 {
+	if p.AudioEncoder == "aac" && (p.AudioKbps < 8 || p.AudioKbps > 512) {
 		return errors.New("AAC bitrate must be between 8 and 512 kbit/s per stream")
+	}
+	if err := p.Resolution.Validate(); err != nil {
+		return err
+	}
+	if p.VideoEncoder == "libx265" && !p.Resolution.Source() && min(p.Resolution.Width, p.Resolution.Height) < 16 {
+		return errors.New("HEVC requires output dimensions of at least 16 pixels")
 	}
 	return nil
 }
 
+func (p Profile) ValidateContainer(container domain.Container, audio bool) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if container != domain.MP4 && container != domain.MKV {
+		return errors.New("unsupported output container")
+	}
+	if audio && container == domain.MP4 && p.AudioEncoder == "pcm_s16le" {
+		return errors.New("PCM 16-bit audio requires MKV; select AAC for MP4")
+	}
+	return nil
+}
+
+func (p Profile) videoCodec() string {
+	if p.VideoEncoder == "libx265" {
+		return "hevc"
+	}
+	return "h264"
+}
+
+func (p Profile) VideoName() string {
+	if p.VideoEncoder == "libx265" {
+		return "HEVC"
+	}
+	return "H.264"
+}
+
+func (p Profile) AudioName() string {
+	if p.AudioEncoder == "pcm_s16le" {
+		return "PCM 16-bit"
+	}
+	return "AAC"
+}
+
 func (p Profile) arguments(threads int) []string {
-	return []string{"-enc_time_base:v", "filter", "-c:v", p.VideoEncoder, "-pix_fmt", p.PixelFormat, "-crf", fmt.Sprint(p.CRF), "-preset", p.Speed, "-threads:v", fmt.Sprint(threads), "-c:a", p.AudioEncoder, "-profile:a", "aac_low", "-b:a", fmt.Sprintf("%dk", p.AudioKbps)}
+	args := []string{"-enc_time_base:v", "filter", "-c:v", p.VideoEncoder, "-pix_fmt", p.PixelFormat, "-preset", p.Speed, "-threads:v", fmt.Sprint(threads)}
+	if p.RateControl == AverageBitrate {
+		args = append(args, "-b:v", fmt.Sprintf("%dk", p.VideoKbps))
+	} else {
+		args = append(args, "-crf", fmt.Sprint(p.CRF))
+	}
+	if p.VideoEncoder == "libx265" {
+		args = append(args, "-x265-params", fmt.Sprintf("pools=%d:frame-threads=1:log-level=error", threads))
+	}
+	args = append(args, "-c:a", p.AudioEncoder)
+	if p.AudioEncoder == "aac" {
+		args = append(args, "-profile:a", "aac_low", "-b:a", fmt.Sprintf("%dk", p.AudioKbps))
+	}
+	return args
 }

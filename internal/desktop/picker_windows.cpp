@@ -18,6 +18,56 @@ struct file_picker {
     char error[256] = {};
 };
 static const wchar_t *picker_class = L"VideoEditorFilePickerWake";
+
+static constexpr DWORD save_status = 1001;
+
+class save_dialog_events final : public IFileDialogEvents {
+    std::atomic<ULONG> references{1};
+    IFileDialogCustomize *controls;
+public:
+    explicit save_dialog_events(IFileDialogCustomize *value) : controls(value) { controls->AddRef(); }
+    ~save_dialog_events() { controls->Release(); }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **object) override {
+        if (!object) return E_POINTER;
+        *object = nullptr;
+        if (id != IID_IUnknown && id != IID_IFileDialogEvents) return E_NOINTERFACE;
+        *object = static_cast<IFileDialogEvents *>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG remaining = --references;
+        if (!remaining) delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE OnFileOk(IFileDialog *dialog) override {
+        IShellItem *item = nullptr;
+        PWSTR path = nullptr;
+        HRESULT result = dialog->GetResult(&item);
+        if (SUCCEEDED(result)) result = item->GetDisplayName(SIGDN_FILESYSPATH, &path);
+        bool available = false;
+        const wchar_t *message = L"Cannot inspect this destination. Choose another filename or folder.";
+        if (SUCCEEDED(result)) {
+            DWORD attributes = GetFileAttributesW(path);
+            DWORD error = attributes == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+            available = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+            if (attributes != INVALID_FILE_ATTRIBUTES)
+                message = L"That destination already exists. Enter a different filename to export.";
+        }
+        CoTaskMemFree(path);
+        if (item) item->Release();
+        if (!available) controls->SetControlLabel(save_status, message);
+        return available ? S_OK : S_FALSE;
+    }
+    HRESULT STDMETHODCALLTYPE OnFolderChanging(IFileDialog *, IShellItem *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE OnFolderChange(IFileDialog *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE OnSelectionChange(IFileDialog *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE OnShareViolation(IFileDialog *, IShellItem *, FDE_SHAREVIOLATION_RESPONSE *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE OnTypeChange(IFileDialog *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE OnOverwrite(IFileDialog *, IShellItem *, FDE_OVERWRITE_RESPONSE *) override { return E_NOTIMPL; }
+};
+
 static LRESULT CALLBACK picker_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == WM_NCCREATE) {
         auto creation = (CREATESTRUCTW *)lparam;
@@ -82,6 +132,22 @@ extern "C" int picker_show(file_picker *picker) {
     if (SUCCEEDED(result)) result = picker->dialog->SetTitle(picker->save ? L"Export video (new file)" : L"Open video");
     if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetDefaultExtension(picker->mkv ? L"mkv" : L"mp4");
     if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetFileName(picker->name);
+    IFileDialogCustomize *controls = nullptr;
+    save_dialog_events *events = nullptr;
+    DWORD cookie = 0;
+    bool advised = false;
+    if (SUCCEEDED(result) && picker->save) {
+        result = picker->dialog->QueryInterface(IID_PPV_ARGS(&controls));
+        if (SUCCEEDED(result)) result = controls->AddText(save_status, L"Choose a new filename. Existing files are not replaced.");
+        if (SUCCEEDED(result)) {
+            events = new(std::nothrow) save_dialog_events(controls);
+            result = events ? S_OK : E_OUTOFMEMORY;
+        }
+        if (SUCCEEDED(result)) {
+            result = picker->dialog->Advise(events, &cookie);
+            advised = SUCCEEDED(result);
+        }
+    }
     WNDCLASSW definition = {};
     definition.lpfnWndProc = picker_proc;
     definition.hInstance = GetModuleHandleW(nullptr);
@@ -114,6 +180,9 @@ extern "C" int picker_show(file_picker *picker) {
     }
     CoTaskMemFree(wide);
     if (item) item->Release();
+    if (advised) picker->dialog->Unadvise(cookie);
+    if (events) events->Release();
+    if (controls) controls->Release();
     if (picker->dialog) { picker->dialog->Release(); picker->dialog = nullptr; }
     picker->wake.store(nullptr);
     if (wake) DestroyWindow(wake);

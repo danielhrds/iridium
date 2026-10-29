@@ -47,6 +47,7 @@ type Preview struct {
 	segments      segmentControls
 	cuts          cutControls
 	trim          trimControls
+	encoding      encodeControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -89,6 +90,7 @@ func (v *Preview) update(skip bool) {
 	v.takeDrop()
 	v.syncCutAnalysis()
 	v.syncTrim()
+	v.syncEncode()
 	if v.retiring {
 		v.retire()
 		return
@@ -226,6 +228,9 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	if v.encoding.worker != nil {
+		v.encoding.worker.Close()
+	}
 	if v.trim.worker != nil {
 		v.trim.worker.Close()
 	}
@@ -270,7 +275,7 @@ func (v *Preview) close() (err error) {
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		v.pickFile()
-		playerDone, sourceDone, cutsDone, trimDone := v.player == nil, v.source == nil, v.cuts.worker == nil, v.trim.worker == nil
+		playerDone, sourceDone, cutsDone, trimDone, encodeDone := v.player == nil, v.source == nil, v.cuts.worker == nil, v.trim.worker == nil, v.encoding.worker == nil
 		if v.player != nil {
 			select {
 			case <-v.player.Done():
@@ -299,11 +304,18 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && v.picker == nil {
+		if v.encoding.worker != nil {
+			select {
+			case <-v.encoding.worker.Done():
+				encodeDone = true
+			default:
+			}
+		}
+		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && v.picker == nil {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, export done: %t, picker done: %t)", playerDone, sourceDone, cutsDone, trimDone, v.picker == nil))
+			return errors.Join(err, fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, picker done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, v.picker == nil))
 		}
 		C.host_events(10)
 	}

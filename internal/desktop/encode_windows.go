@@ -1,0 +1,204 @@
+package desktop
+
+/*
+#include "native_windows.h"
+*/
+import "C"
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"video-editor/internal/domain"
+	"video-editor/internal/mediatools"
+	"video-editor/internal/reencode"
+)
+
+type encodeControls struct {
+	mode                               domain.ExportMode
+	profile                            reencode.Profile
+	preset                             int
+	fps                                int64
+	customResolution                   bool
+	customSize                         [2]int32
+	excludedAudio                      map[int]bool
+	audioGeneration                    uint64
+	settingsRevision, preparedSettings uint64
+	source, segments                   uint64
+	selected                           int
+	all                                bool
+	format                             domain.Container
+	worker                             *reencode.Worker
+	error                              string
+}
+
+func (e *encodeControls) initialize() {
+	if e.profile.Name != "" {
+		return
+	}
+	e.profile = reencode.BuiltinProfiles()[1]
+	e.preset = 1
+	e.customSize = [2]int32{1920, 1080}
+}
+
+func (v *Preview) exportBusy() bool {
+	return v.trim.worker != nil && v.trim.worker.Snapshot().Busy || v.encoding.worker != nil && v.encoding.worker.Snapshot().Busy
+}
+
+func (v *Preview) setExportMode(mode domain.ExportMode) {
+	if v.exportBusy() || v.picker != nil || v.encoding.mode == mode {
+		return
+	}
+	v.resetTrim()
+	v.resetCutAnalysis()
+	v.resetEncode()
+	v.encoding.mode = mode
+}
+
+func (v *Preview) resetEncode() {
+	if v.encoding.worker != nil {
+		v.encoding.worker.Cancel()
+	}
+	v.encoding.error = ""
+	if v.picker != nil && v.picker.save && v.picker.saveMode == domain.Reencode {
+		C.picker_cancel(v.picker.native)
+	}
+}
+
+func (v *Preview) encodeSettingsChanged() {
+	v.encoding.settingsRevision++
+	if v.encoding.worker == nil || !v.encoding.worker.Snapshot().Exporting {
+		v.resetEncode()
+	}
+}
+
+func (v *Preview) syncEncode() {
+	e := &v.encoding
+	if e.worker == nil {
+		return
+	}
+	s := e.worker.Snapshot()
+	if s.Exporting || s.Result.Path != "" {
+		return
+	}
+	if (s.Preparing || s.Plan != nil) && (e.source != v.Source().Generation || e.segments != v.segments.list.Revision() || e.preparedSettings != e.settingsRevision || e.format != v.cuts.format || !e.all && e.selected != v.segments.selected) {
+		v.resetEncode()
+	}
+}
+
+func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
+	s := v.Source()
+	e := &v.encoding
+	if e.audioGeneration != s.Generation {
+		e.excludedAudio = nil
+		e.audioGeneration = s.Generation
+	}
+	if s.Loading || s.Error != "" || s.Metadata.Duration == nil || !v.controlsAvailable() {
+		return domain.ExportRequest{}, errors.New("load valid media before preparing export")
+	}
+	ranges := v.segments.list.Ranges()
+	if len(ranges) == 0 {
+		return domain.ExportRequest{}, errors.New("add at least one kept range")
+	}
+	if !all {
+		if v.segments.selected < 0 || v.segments.selected >= len(ranges) {
+			return domain.ExportRequest{}, errors.New("select a kept range")
+		}
+		ranges = ranges[v.segments.selected : v.segments.selected+1]
+	}
+	duration := domain.Timestamp{Ticks: int64(*s.Metadata.Duration), TimeBase: domain.Rational{Numerator: 1, Denominator: int64(time.Second)}}
+	asset := domain.Asset{ID: "source", Path: s.Path, Duration: &duration}
+	r := domain.ExportRequest{VideoStream: -1, Settings: domain.ExportSettings{Mode: domain.Reencode, Container: v.cuts.format}}
+	if r.Settings.Container == "" {
+		r.Settings.Container = domain.MP4
+	}
+	if e.fps != 0 {
+		r.Settings.FrameRate = &domain.Rational{Numerator: e.fps, Denominator: 1}
+	}
+	for _, stream := range s.Metadata.Streams {
+		asset.Streams = append(asset.Streams, domain.Stream{Index: stream.Index, Kind: domain.StreamKind(stream.Type), Codec: stream.Codec, Title: stream.Title, Language: stream.Language, AttachedPicture: stream.Video != nil && stream.Video.AttachedPicture})
+		if stream.Video != nil && !stream.Video.AttachedPicture && r.VideoStream < 0 {
+			r.VideoStream = stream.Index
+		}
+		if stream.Audio != nil && !e.excludedAudio[stream.Index] {
+			r.AudioStreams = append(r.AudioStreams, stream.Index)
+		}
+	}
+	r.Project.Assets = []domain.Asset{asset}
+	for n, span := range ranges {
+		r.Project.Clips = append(r.Project.Clips, domain.Clip{ID: fmt.Sprint(n), AssetID: asset.ID, Range: span})
+	}
+	if err := r.Validate(); err != nil {
+		return r, err
+	}
+	return r, e.profile.ValidateContainer(r.Settings.Container, len(r.AudioStreams) > 0)
+}
+
+func (v *Preview) prepareEncode(all bool) {
+	if v.closing || v.exportBusy() {
+		return
+	}
+	e := &v.encoding
+	e.initialize()
+	if v.cuts.format == "" {
+		v.cuts.format = domain.MP4
+	}
+	r, err := v.encodeRequest(all)
+	if err != nil {
+		e.error = err.Error()
+		return
+	}
+	if e.worker == nil {
+		e.worker = reencode.NewWorker(mediatools.Paths{FFmpeg: v.options.FFmpegPath, FFprobe: v.options.FFprobePath}, func() { C.host_wake() })
+	}
+	resources := reencode.Resources{BufferedFrames: 128, Threads: min(4, max(1, runtime.NumCPU()/2))}
+	if e.worker.Prepare(r, e.profile, resources) {
+		e.error = ""
+		e.source = v.Source().Generation
+		e.segments = v.segments.list.Revision()
+		e.preparedSettings = e.settingsRevision
+		e.selected = v.segments.selected
+		e.all = all
+		e.format = r.Settings.Container
+	}
+}
+
+func (v *Preview) requestEncodeSave() {
+	v.syncEncode()
+	e := &v.encoding
+	if e.worker == nil || v.closing || v.picker != nil || v.wantDialog {
+		return
+	}
+	s := e.worker.Snapshot()
+	if s.Busy || s.Plan == nil {
+		return
+	}
+	base := filepath.Base(s.Plan.Timeline().InputPath())
+	suffix := "-encoded."
+	if len(s.Plan.Timeline().Segments()) > 1 {
+		suffix = "-joined-encoded."
+	}
+	name := strings.TrimSuffix(base, filepath.Ext(base)) + suffix + string(e.format)
+	if !v.beginExportSave(e.format, name, domain.Reencode) {
+		e.error = "Cannot allocate export file picker."
+	}
+}
+
+func (v *Preview) startEncode(destination string) {
+	v.syncEncode()
+	if !v.closing && v.encoding.worker != nil && (v.trim.worker == nil || !v.trim.worker.Snapshot().Busy) {
+		v.encoding.worker.Export(destination)
+	}
+}
+
+func durationText(value domain.Timestamp) string {
+	nanos, err := domain.RescaleTicks(value.Ticks, value.TimeBase, domain.Rational{Numerator: 1, Denominator: int64(time.Second)})
+	if err != nil {
+		return err.Error()
+	}
+	return boundaryTimecode(time.Duration(nanos))
+}

@@ -76,8 +76,16 @@ func (v *Preview) DrawCutAnalysis() {
 	imgui.PushTextWrapPos()
 	defer imgui.PopTextWrapPos()
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
-	imgui.TextUnformatted("Lossless / Stream Copy")
-	imgui.TextDisabled("Precise / Re-encode: unavailable")
+	if v.encoding.mode == "" {
+		v.encoding.mode = domain.StreamCopy
+	}
+	imgui.BeginDisabledV(!focused || v.exportBusy())
+	if imgui.RadioButtonBool("Lossless / Stream Copy", v.encoding.mode == domain.StreamCopy) {
+		v.setExportMode(domain.StreamCopy)
+	}
+	if imgui.RadioButtonBool("Precise / Re-encode", v.encoding.mode == domain.Reencode) {
+		v.setExportMode(domain.Reencode)
+	}
 	if v.cuts.format == "" {
 		v.cuts.format = domain.MP4
 	}
@@ -85,10 +93,21 @@ func (v *Preview) DrawCutAnalysis() {
 		if imgui.RadioButtonBool(string(format), v.cuts.format == format) && focused {
 			v.cuts.format = format
 			v.resetCutAnalysis()
+			v.resetTrim()
+			v.encodeSettingsChanged()
 		}
 		imgui.SameLine()
 	}
 	imgui.NewLine()
+	imgui.EndDisabled()
+	if v.encoding.mode == domain.Reencode {
+		v.DrawEncodeControls()
+		return
+	}
+	v.drawStreamCopyAnalysis(focused)
+}
+
+func (v *Preview) drawStreamCopyAnalysis(focused bool) {
 	source := v.Source()
 	available := !source.Loading && source.Error == "" && len(source.Metadata.Streams) > 0 && v.controlsAvailable() && v.segments.list.Len() > 0
 	imgui.BeginDisabledV(!available)

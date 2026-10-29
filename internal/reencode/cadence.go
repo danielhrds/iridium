@@ -26,13 +26,13 @@ func (c VideoCadence) Duration() domain.Timestamp {
 	return domain.Timestamp{Ticks: c.Frames, TimeBase: c.frameTimeBase()}
 }
 
-func (c VideoCadence) writeFilterGraph(graph *strings.Builder) {
+func (c VideoCadence) writeFilterGraph(graph *strings.Builder, output string) {
 	fps := c.FrameRate.Numerator
 	last := c.Frames - 1
 	graph.WriteString("[vselected]split[vbody][vterminal];")
 	fmt.Fprintf(graph, "[vbody]fps=fps=%d:start_time=0:round=near:eof_action=pass,tpad=stop_mode=clone:stop=-1,trim=end_frame=%d[vbodyout];", fps, last)
 	fmt.Fprintf(graph, "[vterminal]fps=fps=%d:start_time=0:round=down:eof_action=pass,tpad=stop_mode=clone:stop=-1,trim=start_frame=%d:end_frame=%d,setpts=PTS-%d[vterminalout];", fps, last, c.Frames, last)
-	fmt.Fprintf(graph, "[vbodyout][vterminalout]concat=n=2:v=1:a=0,settb=expr=1/%d[vout]", fps)
+	fmt.Fprintf(graph, "[vbodyout][vterminalout]concat=n=2:v=1:a=0,settb=expr=1/%d[%s]", fps, output)
 }
 
 func planCadence(rate *domain.Rational, duration int64) (*VideoCadence, error) {

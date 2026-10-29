@@ -55,13 +55,13 @@ func (p *ExportPlan) Profile() Profile         { return p.profile }
 func (p *ExportPlan) Streams() []StreamMapping { return slices.Clone(p.streams) }
 
 func Prepare(parent context.Context, tools mediatools.Paths, request domain.ExportRequest, profile Profile, resources Resources) (*ExportPlan, error) {
-	if err := profile.Validate(); err != nil {
+	if err := profile.ValidateContainer(request.Settings.Container, len(request.AudioStreams) > 0); err != nil {
 		return nil, err
 	}
 	if resources.Threads < 1 || resources.Threads > 256 {
 		return nil, errors.New("software export requires 1–256 threads")
 	}
-	plan, err := BuildPlan(request, resources.BufferedFrames)
+	plan, err := buildPlan(request, resources.BufferedFrames, profile.Resolution)
 	if err != nil {
 		return nil, err
 	}
@@ -106,11 +106,13 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	var rates []int64
 	if len(request.AudioStreams) > 0 {
 		if !hasCapability(report.Capabilities.Encoders, profile.AudioEncoder) {
-			return nil, errors.New("AAC encoder is unavailable")
+			return nil, fmt.Errorf("required %s audio encoder is unavailable", profile.AudioName())
 		}
-		rates, err = mediatools.EncoderSampleRates(ctx, p.tools.FFmpeg, profile.AudioEncoder)
-		if err != nil {
-			return nil, err
+		if profile.AudioEncoder == "aac" {
+			rates, err = mediatools.EncoderSampleRates(ctx, p.tools.FFmpeg, profile.AudioEncoder)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	for slot, index := range append([]int{request.VideoStream}, request.AudioStreams...) {
@@ -134,24 +136,27 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 				return nil, errors.New("source video is missing its time base")
 			}
 			p.videoTimeBase = *source.TimeBase
-			if source.Video.Width <= 0 || source.Video.Height <= 0 || source.Video.Width%2 != 0 || source.Video.Height%2 != 0 {
-				return nil, errors.New("initial H.264 profiles require even source dimensions; resizing is not implemented yet")
+			if source.Video.Width <= 0 || source.Video.Height <= 0 || profile.Resolution.Source() && (source.Video.Width%2 != 0 || source.Video.Height%2 != 0) {
+				return nil, errors.New("source-sized 4:2:0 output requires even source dimensions; select an output resolution to resize")
 			}
 			if !slices.Contains([]string{"yuv420p", "nv12"}, source.Video.PixelFormat) || source.Video.ColorTransfer == "smpte2084" || source.Video.ColorTransfer == "arib-std-b67" {
 				return nil, errors.New("initial software profiles support 8-bit 4:2:0 SDR sources")
 			}
-			mapping.OutputCodec = "h264"
+			if profile.VideoEncoder == "libx265" && profile.Resolution.Source() && min(source.Video.Width, source.Video.Height) < 16 {
+				return nil, errors.New("HEVC requires dimensions of at least 16 pixels")
+			}
+			mapping.OutputCodec = profile.videoCodec()
 		} else {
 			if source.Audio == nil || source.Audio.SampleRate == nil || source.Audio.Channels <= 0 {
 				return nil, fmt.Errorf("source audio #%d has incomplete format information", index)
 			}
-			if !slices.Contains(rates, *source.Audio.SampleRate) {
+			if profile.AudioEncoder == "aac" && !slices.Contains(rates, *source.Audio.SampleRate) {
 				return nil, fmt.Errorf("AAC cannot preserve source #%d sample rate %d; resampling requires an explicit setting", index, *source.Audio.SampleRate)
 			}
 			if source.Audio.Channels > 2 && source.Audio.ChannelLayout == "" {
 				return nil, fmt.Errorf("source audio #%d needs an identified channel layout", index)
 			}
-			mapping.OutputCodec = "aac"
+			mapping.OutputCodec = profile.AudioEncoder
 			mapping.SampleRate = *source.Audio.SampleRate
 			mapping.Channels = source.Audio.Channels
 			mapping.Layout = source.Audio.ChannelLayout
@@ -221,7 +226,7 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 		if p.video.ColorRange == "pc" {
 			fullRange = 1
 		}
-		arguments = append(arguments, "-bsf:v", fmt.Sprintf("h264_metadata=video_full_range_flag=%d", fullRange))
+		arguments = append(arguments, "-bsf:v", fmt.Sprintf("%s_metadata=video_full_range_flag=%d", p.profile.videoCodec(), fullRange))
 	}
 	for _, stream := range p.streams {
 		if stream.Kind == "audio" {
@@ -239,9 +244,16 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 		format = "matroska"
 	} else {
 		arguments = append(arguments, "-movie_timescale", fmt.Sprint(ffmpegTimeScale))
+		if p.profile.VideoEncoder == "libx265" {
+			arguments = append(arguments, "-tag:v", "hvc1")
+		}
 	}
 	arguments = append(arguments, "-f", format)
-	output, err := p.run(ctx, workspace, "Encoding H.264 / AAC", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded." + string(p.plan.Container())}, notify)
+	stage := "Encoding " + p.profile.VideoName()
+	if len(p.streams) > 1 {
+		stage += " / " + p.profile.AudioName()
+	}
+	output, err := p.run(ctx, workspace, stage, ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded." + string(p.plan.Container())}, notify)
 	if err != nil {
 		return result, err
 	}

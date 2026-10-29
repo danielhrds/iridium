@@ -51,7 +51,7 @@ func TestTrimNativeWorkflow(t *testing.T) {
 		imgui.SetNextWindowPos(imgui.Vec2{Y: 240})
 		imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 260})
 		imgui.BeginV("Stream copy", nil, imgui.WindowFlagsNoDecoration)
-		imgui.SetKeyboardFocusHereV(3)
+		imgui.SetKeyboardFocusHereV(5)
 		v.DrawCutAnalysis()
 		imgui.End()
 	}

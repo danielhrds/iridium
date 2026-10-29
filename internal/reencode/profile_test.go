@@ -1,6 +1,10 @@
 package reencode
 
-import "testing"
+import (
+	"testing"
+
+	"video-editor/internal/domain"
+)
 
 func TestSoftwareProfiles(t *testing.T) {
 	profiles := BuiltinProfiles()
@@ -27,5 +31,45 @@ func TestSoftwareProfiles(t *testing.T) {
 		if err := profile.Validate(); err == nil {
 			t.Fatal("invalid software profile accepted")
 		}
+	}
+}
+
+func TestEssentialProfileValidation(t *testing.T) {
+	base := BuiltinProfiles()[1]
+	for _, test := range []struct {
+		name   string
+		change func(*Profile)
+	}{
+		{"missing bitrate", func(p *Profile) { p.RateControl = AverageBitrate; p.VideoKbps = 0 }},
+		{"unknown rate control", func(p *Profile) { p.RateControl = "invalid" }},
+		{"odd dimensions", func(p *Profile) { p.Resolution = Resolution{Width: 1279, Height: 720} }},
+		{"missing height", func(p *Profile) { p.Resolution = Resolution{Width: 1920} }},
+		{"oversized output", func(p *Profile) { p.Resolution = Resolution{Width: 8194, Height: 720} }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			profile := base
+			test.change(&profile)
+			if err := profile.Validate(); err == nil {
+				t.Fatalf("invalid profile accepted: %+v", profile)
+			}
+		})
+	}
+	base.AudioEncoder = "pcm_s16le"
+	base.AudioKbps = 0
+	if err := base.ValidateContainer(domain.MP4, true); err == nil {
+		t.Fatal("PCM was allowed in MP4")
+	}
+	if err := base.ValidateContainer(domain.MKV, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := base.ValidateContainer(domain.MP4, false); err != nil {
+		t.Fatal("unused audio settings blocked a silent export")
+	}
+	base.VideoEncoder = "libx265"
+	base.RateControl = AverageBitrate
+	base.VideoKbps = 6000
+	base.Resolution = Resolution{Width: 1280, Height: 720}
+	if err := base.Validate(); err != nil {
+		t.Fatal(err)
 	}
 }

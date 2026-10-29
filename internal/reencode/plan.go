@@ -37,6 +37,13 @@ type Plan struct {
 }
 
 func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
+	return buildPlan(request, bufferedFrames, Resolution{})
+}
+
+func buildPlan(request domain.ExportRequest, bufferedFrames int, resolution Resolution) (Plan, error) {
+	if err := resolution.Validate(); err != nil {
+		return Plan{}, err
+	}
 	if bufferedFrames <= 0 || bufferedFrames > math.MaxInt32 {
 		return Plan{}, errors.New("FFmpeg frame-buffer budget must be between 1 and 2147483647 frames")
 	}
@@ -77,7 +84,7 @@ func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	graph, maps, inputs := buildFilterGraph(request, path, segments, cadence)
+	graph, maps, inputs := buildFilterGraph(request, path, segments, cadence, resolution)
 	duration, err := request.Project.Duration()
 	if err != nil {
 		return Plan{}, err
@@ -109,7 +116,7 @@ func (plan Plan) FFmpegFilterArguments() []string {
 }
 
 func (plan Plan) filterArguments(threads int) []string {
-	arguments := []string{"-filter_buffered_frames", fmt.Sprint(plan.bufferedFrames)}
+	arguments := []string{"-copyts", "-start_at_zero", "-filter_buffered_frames", fmt.Sprint(plan.bufferedFrames)}
 	for _, argument := range plan.inputArguments {
 		if argument == "-i" && threads > 0 {
 			arguments = append(arguments, "-threads", fmt.Sprint(threads))
@@ -155,27 +162,41 @@ func planSegments(clips []domain.Clip) ([]Segment, error) {
 	return segments, nil
 }
 
-func buildFilterGraph(request domain.ExportRequest, path string, segments []Segment, cadence *VideoCadence) (string, []string, []string) {
+func buildFilterGraph(request domain.ExportRequest, path string, segments []Segment, cadence *VideoCadence, resolution Resolution) (string, []string, []string) {
 	var graph strings.Builder
 	var inputs []string
+	input := 0
 	for index, segment := range segments {
 		start := formatMicroseconds(segment.InputRange.Start.Ticks)
 		end := formatMicroseconds(segment.InputRange.End.Ticks)
-		inputs = append(inputs, "-t", end, "-protocol_whitelist", "file", "-i", path)
-		fmt.Fprintf(&graph, "[%d:%d]settb=AVTB,trim=start=%s:end=%s,setpts=PTS-(%d)+(%d)[vseg%d];", index, request.VideoStream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index)
-		for audio, stream := range request.AudioStreams {
-			fmt.Fprintf(&graph, "[%d:%d]atrim=start=%s:end=%s,asettb=AVTB,asetpts=PTS-(%d)+(%d)[aseg%d_%d];", index, stream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index, audio)
+		inputs = append(inputs, "-ss", start, "-noaccurate_seek", "-t", end, "-an", "-protocol_whitelist", "file", "-i", path)
+		fmt.Fprintf(&graph, "[%d:%d]settb=AVTB,trim=start=%s:end=%s,setpts=PTS-(%d)+(%d)[vseg%d];", input, request.VideoStream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index)
+		input++
+		if len(request.AudioStreams) == 0 {
+			continue
 		}
+		inputs = append(inputs, "-t", end, "-vn", "-protocol_whitelist", "file", "-i", path)
+		for audio, stream := range request.AudioStreams {
+			fmt.Fprintf(&graph, "[%d:%d]atrim=start=%s:end=%s,asettb=AVTB,asetpts=PTS-(%d)+(%d)[aseg%d_%d];", input, stream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index, audio)
+		}
+		input++
 	}
 	for index := range segments {
 		fmt.Fprintf(&graph, "[vseg%d]", index)
 	}
 	fmt.Fprintf(&graph, "interleave=nb_inputs=%d:duration=longest", len(segments))
+	videoOutput := "vout"
+	if !resolution.Source() {
+		videoOutput = "vresize"
+	}
 	if cadence == nil {
-		graph.WriteString("[vout]")
+		fmt.Fprintf(&graph, "[%s]", videoOutput)
 	} else {
 		graph.WriteString("[vselected];")
-		cadence.writeFilterGraph(&graph)
+		cadence.writeFilterGraph(&graph, videoOutput)
+	}
+	if !resolution.Source() {
+		fmt.Fprintf(&graph, ";[vresize]scale=w=%d:h=%d:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=w=%d:h=%d:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1[vout]", resolution.Width, resolution.Height, resolution.Width, resolution.Height)
 	}
 	maps := []string{"[vout]"}
 	for audio := range request.AudioStreams {

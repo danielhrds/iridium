@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/domain"
 	"video-editor/internal/playback"
 	"video-editor/internal/probe"
 	"video-editor/internal/source"
@@ -25,6 +26,7 @@ func (v *Preview) Open(path string) {
 	}
 	v.resetCutAnalysis()
 	v.resetTrim()
+	v.resetEncode()
 	v.source.Load(path)
 	v.pendingPath = path
 	v.importError = ""
@@ -57,10 +59,36 @@ func (v *Preview) Source() source.State {
 }
 
 type filePicker struct {
-	native *C.file_picker
-	done   chan struct{}
-	status int
-	save   bool
+	native   *C.file_picker
+	done     chan struct{}
+	status   int
+	save     bool
+	saveMode domain.ExportMode
+}
+
+func (v *Preview) beginExportSave(format domain.Container, filename string, mode domain.ExportMode) bool {
+	if v.closing || v.picker != nil || v.wantDialog {
+		return false
+	}
+	name := C.CString(filename)
+	defer C.free(unsafe.Pointer(name))
+	mkv := C.int(0)
+	if format == domain.MKV {
+		mkv = 1
+	}
+	picker := &filePicker{native: C.picker_create_save(C.host_window_handle(), mkv, name), done: make(chan struct{}), save: true, saveMode: mode}
+	if picker.native == nil {
+		return false
+	}
+	v.picker = picker
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		picker.status = int(C.picker_show(picker.native))
+		close(picker.done)
+		C.host_wake()
+	}()
+	return true
 }
 
 func (v *Preview) pickFile() {
@@ -73,13 +101,21 @@ func (v *Preview) pickFile() {
 			switch v.picker.status {
 			case 1:
 				if v.picker.save {
-					v.startTrim(C.GoString(C.picker_path(v.picker.native)))
+					if v.picker.saveMode == domain.Reencode {
+						v.startEncode(C.GoString(C.picker_path(v.picker.native)))
+					} else {
+						v.startTrim(C.GoString(C.picker_path(v.picker.native)))
+					}
 				} else {
 					v.Open(C.GoString(C.picker_path(v.picker.native)))
 				}
 			case -1:
 				if v.picker.save {
-					v.trim.error = C.GoString(C.picker_error(v.picker.native))
+					if v.picker.saveMode == domain.Reencode {
+						v.encoding.error = C.GoString(C.picker_error(v.picker.native))
+					} else {
+						v.trim.error = C.GoString(C.picker_error(v.picker.native))
+					}
 				} else {
 					v.importError = C.GoString(C.picker_error(v.picker.native))
 				}
