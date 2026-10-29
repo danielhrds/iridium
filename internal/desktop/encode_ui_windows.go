@@ -239,14 +239,36 @@ func (v *Preview) DrawEncodeControls() {
 	v.syncEncode()
 	e := &v.encoding
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
+	state := reencode.State{}
+	if e.worker != nil {
+		state = e.worker.Snapshot()
+	}
+	if state.Busy {
+		v.drawEncodeActivity(state, focused)
+		return
+	}
+	if state.Error != "" {
+		if state.Error != e.lastError {
+			imgui.SetScrollYFloat(0)
+		}
+		imgui.TextWrapped("Re-encode failed: " + state.Error)
+	}
+	e.lastError = state.Error
+	if state.Cancelled {
+		imgui.TextUnformatted("Re-encode cancelled.")
+	}
+	if state.Result.Path != "" {
+		imgui.TextWrapped("Exported: " + state.Result.Path)
+		imgui.TextUnformatted("Presentation duration: " + boundaryTimecode(state.Result.Duration))
+		imgui.TextUnformatted("File size: " + megabytesText(state.Result.Bytes) + " MB")
+		if state.Result.Attempts > 1 {
+			imgui.TextUnformatted("Encoded twice to meet the size limit.")
+		}
+	}
 	v.drawEncodeSettings(focused)
 	_, validation := v.encodeRequest(true)
 	if validation != nil {
 		imgui.TextUnformatted(validation.Error())
-	}
-	state := reencode.State{}
-	if e.worker != nil {
-		state = e.worker.Snapshot()
 	}
 	imgui.Separator()
 	wholeVideo := v.segments.list.Len() == 0
@@ -273,30 +295,8 @@ func (v *Preview) DrawEncodeControls() {
 		imgui.TextUnformatted(e.error)
 	}
 	if state.Busy {
-		imgui.TextUnformatted(state.Progress.Stage)
-		if state.Exporting {
-			imgui.TextUnformatted(fmt.Sprintf("Processed %s · %.1f MB", boundaryTimecode(state.Progress.OutputTime), float64(state.Progress.Bytes)/1_000_000))
-		}
-		imgui.BeginDisabledV(!focused)
-		if imgui.Button("Cancel re-encode") {
-			e.worker.Cancel()
-		}
-		imgui.EndDisabled()
+		v.drawEncodeActivity(state, focused)
 		return
-	}
-	if state.Error != "" {
-		imgui.TextUnformatted("Re-encode failed: " + state.Error)
-	}
-	if state.Cancelled {
-		imgui.TextUnformatted("Re-encode cancelled.")
-	}
-	if state.Result.Path != "" {
-		imgui.TextUnformatted("Exported: " + state.Result.Path)
-		imgui.TextUnformatted("Presentation duration: " + boundaryTimecode(state.Result.Duration))
-		imgui.TextUnformatted("File size: " + megabytesText(state.Result.Bytes) + " MB")
-		if state.Result.Attempts > 1 {
-			imgui.TextUnformatted("Encoded twice to meet the size limit.")
-		}
 	}
 	if state.Plan == nil {
 		return

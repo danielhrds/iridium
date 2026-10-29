@@ -95,7 +95,7 @@ func (w *Worker) Export(destination string) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
 	plan := w.state.Plan
-	w.state = State{Busy: true, Exporting: true, Plan: plan}
+	w.state = State{Busy: true, Exporting: true, Plan: plan, Progress: Update{Stage: "Starting software export"}}
 	w.jobs <- encoderJob{ctx: ctx, plan: plan, destination: destination}
 	return true
 }
@@ -109,7 +109,7 @@ func (w *Worker) Cancel() {
 	w.state.Plan = nil
 	w.state.Result = Result{}
 	w.state.Error = ""
-	w.state.Cancelled = true
+	w.state.Cancelled = w.state.Busy || w.state.Cancelled
 }
 
 func (w *Worker) Close() {

@@ -115,7 +115,7 @@ func (t *Trimmer) Cancel() {
 	t.state.Guidance = nil
 	t.state.Result = TrimResult{}
 	t.state.Error = ""
-	t.state.Cancelled = true
+	t.state.Cancelled = t.state.Busy || t.state.Cancelled
 	if !t.state.Busy {
 		t.state.Status = ""
 	}

@@ -38,6 +38,8 @@ type encodeControls struct {
 	wholeVideo                         bool
 	format                             domain.Container
 	worker                             *reencode.Worker
+	activityVisible                    bool
+	lastError                          string
 	error                              string
 }
 
@@ -174,6 +176,7 @@ func (v *Preview) prepareEncode(all bool) {
 	resources := reencode.Resources{BufferedFrames: 128, Threads: min(16, runtime.NumCPU())}
 	if e.worker.Prepare(r, e.profile, resources) {
 		e.error = ""
+		e.lastError = ""
 		e.source = v.Source().Generation
 		e.segments = v.segments.list.Revision()
 		e.preparedSettings = e.settingsRevision

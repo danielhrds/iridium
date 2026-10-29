@@ -194,8 +194,8 @@ func TestSizeLimitNativeWorkflow(t *testing.T) {
 		t.Fatal("displayed maximum was rounded upward")
 	}
 	edit("2.5")
-	if e.worker.Snapshot().Plan != nil {
-		t.Fatal("changed maximum retained a stale prepared export")
+	if state := e.worker.Snapshot(); state.Plan != nil || state.Cancelled {
+		t.Fatal("changed maximum retained a stale export or reported a job cancellation")
 	}
 	activateJoinControl(h, "Prepare all kept ranges", nil)
 	h.wait(func() bool { return !e.worker.Snapshot().Busy })
@@ -224,5 +224,115 @@ func TestSizeLimitNativeWorkflow(t *testing.T) {
 	lossless, _ := v.cutRequest()
 	if lossless.Settings.MaxBytes != nil || lossless.Settings.FrameRate != nil {
 		t.Fatal("stream copy inherited size/FPS conversion settings")
+	}
+}
+
+func TestBackgroundExportProgressAndCancellation(t *testing.T) {
+	h := selectionHarness(t)
+	v := h.v
+	v.options.FFmpegPath = os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
+	h.wait(func() bool { return !v.Source().Loading && v.Source().Error == "" })
+	v.setExportMode(domain.Reencode)
+	e := &v.encoding
+	e.initialize()
+	e.limitSize, e.sizePresetMB, e.fps = true, 20, 120
+	e.profile.Speed = "veryslow"
+	e.profile.Resolution = reencode.Resolution{Width: 1280, Height: 720}
+	focusCancel, scrollToBottom := false, false
+	var cancelID imgui.ID
+	var scrollY, scrollMax float32
+	h.after = func() {
+		imgui.SetNextWindowPos(imgui.Vec2{Y: 320})
+		imgui.SetNextWindowSize(imgui.Vec2{X: 360, Y: 180})
+		if focusCancel {
+			imgui.SetNextWindowFocus()
+		}
+		imgui.BeginV("Stream copy", nil, imgui.WindowFlagsNoDecoration)
+		cancelID = imgui.IDStr("Cancel export")
+		if scrollToBottom {
+			imgui.SetScrollYFloat(imgui.ScrollMaxY())
+		}
+		if focusCancel {
+			imgui.SetKeyboardFocusHere()
+		}
+		v.DrawCutAnalysis()
+		scrollY, scrollMax = imgui.ScrollY(), imgui.ScrollMaxY()
+		imgui.End()
+	}
+	v.prepareEncode(true)
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	if state := e.worker.Snapshot(); state.Error != "" || state.Plan == nil {
+		t.Fatalf("background export was not prepared: %+v", state)
+	}
+	scrollToBottom = true
+	h.step()
+	scrollToBottom = false
+	h.step()
+	if scrollY <= 0 {
+		t.Fatal("settings fixture did not scroll")
+	}
+	directory := t.TempDir()
+	output := filepath.Join(directory, "cancelled.mp4")
+	v.startEncode(output)
+	before := h.draws
+	h.wait(func() bool {
+		state := e.worker.Snapshot()
+		return state.Exporting && strings.HasSuffix(state.Progress.Stage, "(pass 2/2)") && state.Progress.OutputTime > 0
+	})
+	if h.draws-before < 3 || scrollY != 0 || scrollMax != 0 {
+		t.Fatalf("active progress was hidden or the UI stopped drawing: draws=%d, scroll=%v/%v", h.draws-before, scrollY, scrollMax)
+	}
+	v.prepareTrim()
+	v.prepareEncode(false)
+	v.setExportMode(domain.StreamCopy)
+	other := filepath.Join(directory, "concurrent.mp4")
+	v.startEncode(other)
+	if v.trim.worker != nil || e.mode != domain.Reencode || !e.worker.Snapshot().Exporting {
+		t.Fatal("an active export allowed concurrent work or a mode change")
+	}
+	h.move(v.Seek(2*time.Second), v.frames)
+	focusCancel = true
+	h.step()
+	h.step()
+	if imgui.CurrentContext().NavId() != cancelID {
+		t.Fatal("active export cancellation was not accessible")
+	}
+	focusCancel = false
+	imgui.SetNavCursorVisible(true)
+	selectionKey(h, imgui.KeyEnter)
+	if state := e.worker.Snapshot(); !state.Cancelled {
+		t.Fatalf("native Cancel did not receive keyboard activation: %+v", state)
+	}
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	if state := e.worker.Snapshot(); !state.Cancelled || state.Error != "" || state.Result.Path != "" {
+		t.Fatalf("UI cancellation did not stop re-encoding: %+v", state)
+	}
+	v.setExportMode(domain.StreamCopy)
+	v.prepareTrim()
+	h.wait(func() bool { return !v.trim.worker.Snapshot().Busy })
+	if state := v.trim.worker.Snapshot(); state.Error != "" || state.Plan == nil {
+		t.Fatalf("cancellation prevented a subsequent export: %+v", state)
+	}
+	copyOutput := filepath.Join(directory, "cancelled-copy.mp4")
+	v.startTrim(copyOutput)
+	focusCancel = true
+	h.step()
+	h.step()
+	if imgui.CurrentContext().NavId() != cancelID {
+		t.Fatal("stream-copy cancellation was not accessible")
+	}
+	focusCancel = false
+	selectionKey(h, imgui.KeyEnter)
+	h.wait(func() bool { return !v.trim.worker.Snapshot().Busy })
+	if state := v.trim.worker.Snapshot(); !state.Cancelled || state.Error != "" || state.Result.Path != "" {
+		t.Fatalf("UI cancellation did not stop stream copy: %+v", state)
+	}
+	for _, path := range []string{output, other, copyOutput} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("cancelled or refused export published %s: %v", path, err)
+		}
+	}
+	if files, err := filepath.Glob(filepath.Join(directory, "video-editor-*")); err != nil || len(files) != 0 {
+		t.Fatalf("cancelled jobs retained temporary files: %v, %v", files, err)
 	}
 }

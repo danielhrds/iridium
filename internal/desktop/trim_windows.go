@@ -99,6 +99,7 @@ func (v *Preview) prepareCopy(all bool) {
 	}
 	if started {
 		v.trim.error = ""
+		v.trim.lastError = ""
 		v.trim.source, v.trim.revision = v.Source().Generation, v.segments.list.Revision()
 		v.trim.selected, v.trim.format, v.trim.accept = v.segments.selected, v.cuts.format, false
 		v.trim.all = all
@@ -138,8 +139,21 @@ func (v *Preview) DrawTrimControls() {
 	if v.trim.worker != nil {
 		s = v.trim.worker.Snapshot()
 	}
+	if s.Busy {
+		v.drawCopyActivity(s, focused)
+		return
+	}
 	newError := s.Error != "" && s.Error != v.trim.lastError
 	v.trim.lastError = s.Error
+	if s.Error != "" {
+		if newError {
+			imgui.SetScrollYFloat(0)
+		}
+		if s.Guidance == nil {
+			imgui.TextUnformatted("Stream copy failed:")
+		}
+		imgui.TextWrapped(s.Error)
+	}
 	source := v.Source()
 	metadataReady := !source.Loading && source.Error == "" && len(source.Metadata.Streams) > 0
 	wholeVideo := v.segments.list.Len() == 0
@@ -178,20 +192,8 @@ func (v *Preview) DrawTrimControls() {
 		}
 	}
 	if s.Busy {
-		imgui.TextUnformatted(s.Status)
-		if imgui.Button("Cancel export") && focused {
-			v.trim.worker.Cancel()
-		}
+		v.drawCopyActivity(s, focused)
 		return
-	}
-	if s.Error != "" {
-		if s.Guidance == nil {
-			imgui.TextUnformatted("Stream copy failed:")
-			if newError {
-				imgui.SetScrollHereYV(0)
-			}
-		}
-		imgui.TextUnformatted(s.Error)
 	}
 	if s.Guidance != nil {
 		index := max(0, v.trim.selected)

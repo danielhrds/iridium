@@ -81,6 +81,9 @@ func (v *Preview) DrawCutAnalysis() {
 	imgui.PushTextWrapPos()
 	defer imgui.PopTextWrapPos()
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
+	if v.drawActiveExport(focused) {
+		return
+	}
 	if v.encoding.mode == "" {
 		v.encoding.mode = domain.StreamCopy
 	}
