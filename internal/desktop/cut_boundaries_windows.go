@@ -23,7 +23,7 @@ func (v *Preview) applyVideoBoundary(index int, edge selectionEdge, position tim
 		v.cuts.actionError = "Unknown video boundary."
 		return false
 	}
-	if err := v.segments.list.Update(index, start, end, v.state.Duration); err != nil {
+	if err := v.segments.list.Update(index, start, end, v.selection.rangeValue.duration); err != nil {
 		v.cuts.actionError = err.Error()
 		return false
 	}

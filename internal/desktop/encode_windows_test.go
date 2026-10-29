@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/probe"
 	"video-editor/internal/reencode"
@@ -119,5 +120,109 @@ func TestReencodeNativeWorkflow(t *testing.T) {
 	h.wait(func() bool { return !worker.Snapshot().Busy })
 	if worker.Snapshot().Plan != nil {
 		t.Fatal("source replacement retained a stale software export")
+	}
+}
+
+func TestSizeLimitNativeWorkflow(t *testing.T) {
+	h := selectionHarness(t)
+	v := h.v
+	v.options.FFmpegPath = os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
+	h.wait(func() bool { return !v.Source().Loading && v.Source().Error == "" })
+	for _, bounds := range [][2]time.Duration{{0, time.Second}, {2 * time.Second, 3 * time.Second}} {
+		if err := v.segments.list.Add(bounds[0], bounds[1], v.state.Duration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v.segments.selected = 0
+	h.after = func() { drawJoinTestWindow(v) }
+	activateJoinControl(h, "Precise / Re-encode", nil)
+	e := &v.encoding
+	e.profile.CRF = -1
+	e.fps = 30
+	choose := func(label string, index int) {
+		activateJoinControl(h, "##"+label, nil)
+		selectionKey(h, imgui.KeyHome)
+		for n := 0; n < index; n++ {
+			selectionKey(h, imgui.KeyDownArrow)
+		}
+		selectionKey(h, imgui.KeyEnter)
+	}
+	choose("Rate control", 2)
+	if !e.limitSize {
+		t.Fatal("maximum-size rate control was not selected")
+	}
+	for index, expected := range []int64{20_000_000, 50_000_000, 200_000_000, 500_000_000} {
+		choose("Maximum file size", index)
+		request, err := v.encodeRequest(true)
+		if err != nil || request.Settings.MaxBytes == nil || *request.Settings.MaxBytes != expected {
+			t.Fatalf("preset %d: %+v, %v", index, request.Settings, err)
+		}
+	}
+	choose("Maximum file size", 4)
+	edit := func(text string) {
+		activateJoinControl(h, "##Maximum MB", nil)
+		imgui.CurrentIO().AddInputCharactersUTF8(text)
+		h.step()
+		processSelectionInput(h)
+		selectionKey(h, imgui.KeyEnter)
+		if e.customMaxMB != text {
+			t.Fatalf("custom size input was not replaced: %q", e.customMaxMB)
+		}
+	}
+	edit("0")
+	if _, err := v.encodeRequest(true); err == nil {
+		t.Fatal("zero maximum size was accepted")
+	}
+	edit("0.05")
+	activateJoinControl(h, "Prepare selected range", nil)
+	if e.worker == nil {
+		t.Fatal("size-limit preparation was not submitted")
+	}
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	state := e.worker.Snapshot()
+	if state.Plan != nil || !strings.Contains(state.Error, "container reserve") {
+		t.Fatalf("infeasible size limit was not explained: %+v", state)
+	}
+	edit("1.2345678")
+	activateJoinControl(h, "Prepare all kept ranges", nil)
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	state = e.worker.Snapshot()
+	if state.Error != "" || state.Plan == nil || state.Plan.Timeline().MaxBytes() != 1_234_567 || state.Plan.Profile().RateControl != reencode.AverageBitrate || state.Plan.Profile().VideoKbps <= 0 {
+		t.Fatalf("custom size budget was not prepared: %+v", state)
+	}
+	if megabytesText(state.Plan.Timeline().MaxBytes()) != "1.234567" {
+		t.Fatal("displayed maximum was rounded upward")
+	}
+	edit("2.5")
+	if e.worker.Snapshot().Plan != nil {
+		t.Fatal("changed maximum retained a stale prepared export")
+	}
+	activateJoinControl(h, "Prepare all kept ranges", nil)
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	prepared := e.worker.Snapshot().Plan
+	if prepared == nil {
+		t.Fatal(e.worker.Snapshot().Error)
+	}
+	output := filepath.Join(t.TempDir(), "size-limited.mp4")
+	v.startEncode(output)
+	if !e.worker.Snapshot().Exporting {
+		t.Fatal("size-limited export did not start")
+	}
+	e.customMaxMB = "4.5"
+	v.encodeSettingsChanged()
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	state = e.worker.Snapshot()
+	if state.Error != "" || state.Result.Path != output || state.Result.Bytes <= 0 || state.Result.Bytes > 2_500_000 || state.Result.Duration != 2*time.Second || prepared.Timeline().MaxBytes() != 2_500_000 {
+		t.Fatalf("size-limited export lost its snapshot: %+v", state)
+	}
+	choose("Rate control", 0)
+	request, err := v.encodeRequest(true)
+	if e.limitSize || request.Settings.MaxBytes != nil || err == nil || !strings.Contains(err.Error(), "CRF") {
+		t.Fatal("manual quality settings were not restored independently")
+	}
+	activateJoinControl(h, "Lossless / Stream Copy", nil)
+	lossless, _ := v.cutRequest()
+	if lossless.Settings.MaxBytes != nil || lossless.Settings.FrameRate != nil {
+		t.Fatal("stream copy inherited size/FPS conversion settings")
 	}
 }

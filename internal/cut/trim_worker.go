@@ -80,7 +80,7 @@ func (t *Trimmer) prepare(request Request, all bool) bool {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.cancel = cancel
-	status := "Preparing selected range..."
+	status := "Preparing video export..."
 	if all {
 		status = "Preparing kept ranges..."
 	}

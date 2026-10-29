@@ -64,7 +64,11 @@ func (v *Preview) prepareCopy(all bool) {
 		return
 	}
 	r, available := v.cutRequest()
-	selected := v.segments.selected >= 0 && v.segments.selected < len(r.Ranges)
+	wholeVideo := v.segments.list.Len() == 0
+	if wholeVideo {
+		all = false
+	}
+	selected := wholeVideo || v.segments.selected >= 0 && v.segments.selected < len(r.Ranges)
 	if !available || !all && !selected || all && len(r.Ranges) < 2 {
 		source := v.Source()
 		switch {
@@ -81,7 +85,7 @@ func (v *Preview) prepareCopy(all bool) {
 		}
 		return
 	}
-	if !all {
+	if !all && !wholeVideo {
 		r.Ranges = r.Ranges[v.segments.selected : v.segments.selected+1]
 	}
 	if v.trim.worker == nil {
@@ -138,18 +142,25 @@ func (v *Preview) DrawTrimControls() {
 	v.trim.lastError = s.Error
 	source := v.Source()
 	metadataReady := !source.Loading && source.Error == "" && len(source.Metadata.Streams) > 0
+	wholeVideo := v.segments.list.Len() == 0
 	selected := v.segments.selected >= 0 && v.segments.selected < v.segments.list.Len()
-	available := v.controlsAvailable() && selected && metadataReady && !s.Busy && focused
+	available := v.controlsAvailable() && (selected || wholeVideo) && metadataReady && !s.Busy && focused
+	label := "Prepare selected range"
+	if wholeVideo {
+		label = "Prepare whole video"
+	}
 	imgui.BeginDisabledV(!available)
-	if imgui.Button("Prepare selected range") && focused {
+	if imgui.Button(label) && focused {
 		v.prepareTrim()
 	}
 	imgui.EndDisabled()
-	imgui.BeginDisabledV(!v.controlsAvailable() || v.segments.list.Len() < 2 || !metadataReady || s.Busy || !focused)
-	if imgui.Button("Prepare all kept ranges") && focused {
-		v.prepareAllRanges()
+	if !wholeVideo {
+		imgui.BeginDisabledV(!v.controlsAvailable() || v.segments.list.Len() < 2 || !metadataReady || s.Busy || !focused)
+		if imgui.Button("Prepare all kept ranges") && focused {
+			v.prepareAllRanges()
+		}
+		imgui.EndDisabled()
 	}
-	imgui.EndDisabled()
 	if v.trim.worker != nil {
 		s = v.trim.worker.Snapshot()
 	}
@@ -183,7 +194,7 @@ func (v *Preview) DrawTrimControls() {
 		imgui.TextUnformatted(s.Error)
 	}
 	if s.Guidance != nil {
-		index := v.trim.selected
+		index := max(0, v.trim.selected)
 		if v.trim.all {
 			index = s.GuidanceIndex
 		}
@@ -241,11 +252,19 @@ func (v *Preview) DrawTrimControls() {
 		imgui.Checkbox("Accept shown packet bounds", &v.trim.accept)
 	}
 	imgui.BeginDisabledV(s.Plan.Adjusted && !v.trim.accept)
-	if imgui.Button("Export selected range...") && focused {
+	label = "Export selected range..."
+	if wholeVideo {
+		label = "Export whole video..."
+	}
+	if imgui.Button(label) && focused {
 		v.requestTrimSave()
 	}
 	imgui.EndDisabled()
-	imgui.TextUnformatted(fmt.Sprintf("Range #%d: %s to %s", v.trim.selected+1, boundaryTimecode(start), boundaryTimecode(end)))
+	if wholeVideo {
+		imgui.TextUnformatted("Whole video: " + boundaryTimecode(start) + " to " + boundaryTimecode(end))
+	} else {
+		imgui.TextUnformatted(fmt.Sprintf("Range #%d: %s to %s", v.trim.selected+1, boundaryTimecode(start), boundaryTimecode(end)))
+	}
 	for _, b := range bounds {
 		imgui.TextUnformatted(fmt.Sprintf("Copy %s #%d: %s to %s", b.Kind, b.Index, boundaryTimecode(b.Start), boundaryTimecode(b.End)))
 	}

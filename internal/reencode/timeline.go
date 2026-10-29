@@ -33,6 +33,10 @@ type timelineReader struct {
 	count   int
 }
 
+func timelineArguments(pixelFormat string) []string {
+	return []string{"-fps_mode:v", "passthrough", "-enc_time_base:v", "filter", "-c:v", "wrapped_avframe", "-pix_fmt", pixelFormat, "-c:a", "pcm_s32le", "-f", "framecrc"}
+}
+
 func openTimeline(path string, count int) (*timelineReader, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -103,7 +107,7 @@ func (r *timelineReader) next(ctx context.Context) (decodedFrame, error) {
 			values[index] = n
 		}
 		stream, pts, duration := values[0], values[2], values[3]
-		if stream < 0 || stream >= int64(len(r.streams)) || r.streams[stream].base.Validate() != nil || duration <= 0 || pts > math.MaxInt64-duration || values[4] <= 0 || len(strings.TrimSpace(fields[5])) != 64 {
+		if stream < 0 || stream >= int64(len(r.streams)) || r.streams[stream].base.Validate() != nil || duration <= 0 || pts > math.MaxInt64-duration || values[4] <= 0 {
 			return decodedFrame{}, errors.New("decoded timeline has invalid frame fields")
 		}
 		return decodedFrame{stream: int(stream), pts: pts, duration: duration}, nil

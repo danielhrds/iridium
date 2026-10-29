@@ -57,7 +57,7 @@ func (p *ExportPlan) Profile() Profile         { return p.profile }
 func (p *ExportPlan) Streams() []StreamMapping { return slices.Clone(p.streams) }
 
 func Prepare(parent context.Context, tools mediatools.Paths, request domain.ExportRequest, profile Profile, resources Resources) (*ExportPlan, error) {
-	if err := profile.ValidateContainer(request.Settings.Container, len(request.AudioStreams) > 0); err != nil {
+	if err := profile.ValidateExport(request.Settings, len(request.AudioStreams) > 0); err != nil {
 		return nil, err
 	}
 	if resources.Threads < 1 || resources.Threads > 256 {
@@ -80,7 +80,7 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{profile.VideoEncoder, "rawvideo", "pcm_s32le"} {
+	for _, name := range []string{profile.VideoEncoder, "wrapped_avframe", "pcm_s32le"} {
 		if !hasCapability(report.Capabilities.Encoders, name) {
 			return nil, fmt.Errorf("required encoder %s is unavailable", name)
 		}
@@ -223,7 +223,7 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 	}
 	closeWorkspace := func(workspace *ffmpeg.Workspace) { err = errors.Join(err, workspace.Close()) }
 	defer closeWorkspace(referenceWorkspace)
-	reference, err := p.run(ctx, referenceWorkspace, "Reading selected source timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: append(p.plan.filterArguments(p.resources.Threads), "-enc_time_base:v", "filter", "-c:v", "rawvideo", "-threads:v", fmt.Sprint(p.resources.Threads), "-pix_fmt", p.profile.PixelFormat, "-c:a", "pcm_s32le", "-f", "framehash"), OutputName: "source-timeline.sha256"}, notify)
+	reference, err := p.readReference(ctx, referenceWorkspace, notify)
 	if err != nil {
 		return result, err
 	}
@@ -259,7 +259,11 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 				notify(update)
 			}
 		}
-		output, result, err := p.encodeAttempt(ctx, workspace, profile, reference.OutputPath, attemptNotify)
+		statsPath, err := filepath.Rel(workspace.Directory(), filepath.Join(referenceWorkspace.Directory(), "video-stats"))
+		if err != nil {
+			return Result{}, err
+		}
+		output, result, err := p.encodeAttempt(ctx, workspace, profile, reference.OutputPath, filepath.ToSlash(statsPath), attemptNotify)
 		if err != nil {
 			return Result{}, err
 		}
@@ -301,18 +305,32 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 	return Result{}, errors.New("software export exhausted its encoding attempts")
 }
 
-func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Workspace, profile Profile, referencePath string, notify func(Update)) (path string, result Result, err error) {
+func (p *ExportPlan) readReference(ctx context.Context, workspace *ffmpeg.Workspace, notify func(Update)) (ffmpeg.Result, error) {
+	plan := p.plan
+	stage := "Reading selected source timeline"
+	if plan.maxBytes > 0 {
+		plan.filterGraph += fmt.Sprintf(";%ssplit=2[vpass][vreference]", plan.outputMaps[0])
+		plan.outputMaps = []string{"[vpass]"}
+		stage = "Encoding " + p.profile.VideoName() + " (pass 1/2)"
+	}
+	arguments := plan.filterArguments(p.resources.Threads)
+	if plan.maxBytes > 0 {
+		arguments = append(arguments, p.profile.videoArguments(p.resources.Threads, 1, p.frameRateHint(), "video-stats")...)
+		arguments = append(arguments, "-an", "-f", "null", "analysis.null", "-map", "[vreference]")
+		for _, outputMap := range p.plan.outputMaps[1:] {
+			arguments = append(arguments, "-map", outputMap)
+		}
+	}
+	arguments = append(arguments, timelineArguments(p.profile.PixelFormat)...)
+	return p.run(ctx, workspace, stage, ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "source-timeline.crc"}, notify)
+}
+
+func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Workspace, profile Profile, referencePath, statsPath string, notify func(Update)) (path string, result Result, err error) {
 	pass := 0
 	if p.plan.maxBytes > 0 {
-		videoPlan := p.plan.videoOnly(p.streams[0].SourceIndex, profile.Resolution)
-		arguments := append(videoPlan.filterArguments(p.resources.Threads), profile.videoArguments(p.resources.Threads, 1, p.frameRateHint())...)
-		arguments = append(arguments, "-an", "-f", "null")
-		if _, err := p.run(ctx, workspace, "Encoding "+profile.VideoName()+" (pass 1/2)", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "analysis.null"}, notify); err != nil {
-			return "", result, err
-		}
 		pass = 2
 	}
-	arguments := p.outputArguments(profile, pass)
+	arguments := p.outputArguments(profile, pass, statsPath)
 	stage := "Encoding " + profile.VideoName()
 	if len(p.streams) > 1 {
 		stage += " / " + profile.AudioName()
@@ -324,7 +342,9 @@ func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Worksp
 	if err != nil {
 		return "", result, err
 	}
-	decoded, err := p.run(ctx, workspace, "Checking encoded timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: []string{"-v", "error", "-xerror", "-err_detect", "explode", "-copyts", "-threads", fmt.Sprint(p.resources.Threads), "-protocol_whitelist", "file", "-i", output.OutputPath, "-map", "0:v", "-map", "0:a?", "-fps_mode:v", "passthrough", "-enc_time_base:v", "filter", "-c:v", "rawvideo", "-threads:v", fmt.Sprint(p.resources.Threads), "-c:a", "pcm_s32le", "-f", "framehash"}, OutputName: "encoded-timeline.sha256"}, notify)
+	decodeArguments := []string{"-v", "error", "-xerror", "-err_detect", "explode", "-copyts", "-threads", fmt.Sprint(p.resources.Threads), "-protocol_whitelist", "file", "-i", output.OutputPath, "-map", "0:v", "-map", "0:a?"}
+	decodeArguments = append(decodeArguments, timelineArguments(p.profile.PixelFormat)...)
+	decoded, err := p.run(ctx, workspace, "Checking encoded timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: decodeArguments, OutputName: "encoded-timeline.crc"}, notify)
 	if err != nil {
 		return "", result, fmt.Errorf("software output decoding: %w", err)
 	}
@@ -339,8 +359,8 @@ func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Worksp
 	return output.OutputPath, result, nil
 }
 
-func (p *ExportPlan) outputArguments(profile Profile, pass int) []string {
-	arguments := append(p.plan.filterArguments(p.resources.Threads), profile.videoArguments(p.resources.Threads, pass, p.frameRateHint())...)
+func (p *ExportPlan) outputArguments(profile Profile, pass int, statsPath string) []string {
+	arguments := append(p.plan.filterArguments(p.resources.Threads), profile.videoArguments(p.resources.Threads, pass, p.frameRateHint(), statsPath)...)
 	arguments = append(arguments, profile.audioArguments()...)
 	arguments = append(arguments, "-map_metadata", "-1", "-map_chapters", "-1", "-avoid_negative_ts", "disabled")
 	for _, property := range [][2]string{{"-color_range", p.video.ColorRange}, {"-colorspace", p.video.ColorSpace}, {"-color_primaries", p.video.ColorPrimaries}, {"-color_trc", p.video.ColorTransfer}} {

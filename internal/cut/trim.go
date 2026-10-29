@@ -63,7 +63,7 @@ func (p *TrimPlan) Bounds() []StreamBounds {
 func (p *TrimPlan) Requested() (time.Duration, time.Duration) { return p.start, p.end }
 
 func PrepareTrim(parent context.Context, tools mediatools.Paths, request Request) (*TrimPlan, error) {
-	if len(request.Ranges) != 1 {
+	if !request.WholeSource && len(request.Ranges) != 1 {
 		return nil, errors.New("select exactly one kept range for this export")
 	}
 	plans, err := prepareTrims(parent, tools, request, false)
@@ -89,7 +89,11 @@ func prepareTrims(parent context.Context, tools mediatools.Paths, request Reques
 	if err != nil {
 		return nil, err
 	}
-	if report.Verdict == Blocked || report.Verdict == Unknown || len(report.Ranges) != len(request.Ranges) {
+	expectedRanges := len(request.Ranges)
+	if request.WholeSource {
+		expectedRanges = 1
+	}
+	if report.Verdict == Blocked || report.Verdict == Unknown || len(report.Ranges) != expectedRanges {
 		return nil, fmt.Errorf("cannot prepare stream copy: %s; %s", report.Verdict, strings.Join(report.Reasons, " "))
 	}
 	for n, r := range report.Ranges {
@@ -143,7 +147,9 @@ func prepareTrims(parent context.Context, tools mediatools.Paths, request Reques
 	plans := make([]*TrimPlan, len(report.Ranges))
 	for n, r := range report.Ranges {
 		part := request
-		part.Ranges = slices.Clone(request.Ranges[n : n+1])
+		if !request.WholeSource {
+			part.Ranges = slices.Clone(request.Ranges[n : n+1])
+		}
 		p := &TrimPlan{request: part, identity: identity, start: r.In.Requested, end: r.Out.Requested, origin: origin}
 		for _, s := range streams {
 			p.streams = append(p.streams, trimStream{metadata: s, digest: sha256.New()})
@@ -168,7 +174,7 @@ func prepareTrims(parent context.Context, tools mediatools.Paths, request Reques
 			s := &plan.streams[slot]
 			// Preserve whole overlapping audio packets and their original offsets.
 			// Their extra content at either edge must be accepted before export.
-			if !packetSelected(s.metadata.Audio != nil, a, b, plan.start, plan.end) {
+			if !plan.selectsPacket(s.metadata.Audio != nil, a, b) {
 				continue
 			}
 			if s.count == 0 {
@@ -197,7 +203,7 @@ func prepareTrims(parent context.Context, tools mediatools.Paths, request Reques
 			if err != nil {
 				return nil, err
 			}
-			if s.minPTS != plan.start || s.maxEnd != plan.end {
+			if !request.WholeSource && (s.minPTS != plan.start || s.maxEnd != plan.end) {
 				plan.Adjusted = true
 			}
 		}
@@ -225,6 +231,10 @@ func validateMkvAudioBoundaries(plan *TrimPlan) error {
 
 func sourceTicks(at time.Duration, base domain.Rational) (int64, error) {
 	return domain.RescaleTicks(int64(at), domain.Rational{Numerator: 1, Denominator: int64(time.Second)}, base)
+}
+
+func (p *TrimPlan) selectsPacket(audio bool, start, end time.Duration) bool {
+	return p.request.WholeSource || packetSelected(audio, start, end, p.start, p.end)
 }
 
 func (p *TrimPlan) checkSource() error {
@@ -318,14 +328,22 @@ func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, 
 func (p *TrimPlan) arguments() []string {
 	origin := p.streams[0].firstPTS
 	absolute, _ := timestampDuration(domain.Timestamp{Ticks: origin, TimeBase: *p.streams[0].metadata.TimeBase})
-	args := []string{"-v", "error", "-copyts", "-seek_timestamp", "1", "-ss", fmt.Sprintf("%.9f", absolute.Seconds()), "-protocol_whitelist", "file", "-i", p.request.Path}
+	args := []string{"-v", "error", "-copyts"}
+	if !p.request.WholeSource {
+		args = append(args, "-seek_timestamp", "1", "-ss", fmt.Sprintf("%.9f", absolute.Seconds()))
+	}
+	args = append(args, "-protocol_whitelist", "file", "-i", p.request.Path)
 	for _, s := range p.streams {
 		args = append(args, "-map", fmt.Sprintf("0:%d", s.metadata.Index))
 	}
 	args = append(args, "-map_metadata", "0", "-map_chapters", "-1", "-c", "copy", "-avoid_negative_ts", "disabled")
 	for n, s := range p.streams {
 		b := s.metadata.TimeBase
-		filter := fmt.Sprintf("setts=time_base=%d/%d:prescale=1:pts=PTS:dts=DTS,trim=start=%d:end=%d:end_type=dts:trim_packets=0,setts=pts=PTS-(%d):dts=DTS-(%d)", b.Numerator, b.Denominator, s.firstPTS, s.endDTS, s.shift, s.shift)
+		filter := fmt.Sprintf("setts=time_base=%d/%d:prescale=1:pts=PTS:dts=DTS", b.Numerator, b.Denominator)
+		if !p.request.WholeSource {
+			filter += fmt.Sprintf(",trim=start=%d:end=%d:end_type=dts:trim_packets=0", s.firstPTS, s.endDTS)
+		}
+		filter += fmt.Sprintf(",setts=pts=PTS-(%d):dts=DTS-(%d)", s.shift, s.shift)
 		args = append(args, fmt.Sprintf("-bsf:%d", n), filter)
 	}
 	format := "mp4"

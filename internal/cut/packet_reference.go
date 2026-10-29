@@ -90,7 +90,7 @@ func buildPacketReferences(ctx context.Context, executable, directory string, pl
 		}
 		needed := false
 		for part, plan := range plans {
-			if !packetSelected(stream.Audio != nil, start, end, plan.start, plan.end) {
+			if !plan.selectsPacket(stream.Audio != nil, start, end) {
 				continue
 			}
 			span := &r.spans[part][slot]

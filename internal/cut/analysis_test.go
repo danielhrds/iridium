@@ -108,6 +108,15 @@ func TestInvalidTimingDoesNotBecomeEligible(t *testing.T) {
 }
 
 func TestRangeOrderValidationAndLimits(t *testing.T) {
+	whole := testRequest(0, time.Second)
+	whole.WholeSource = true
+	if _, err := newInspection(whole, testMetadata()); err == nil {
+		t.Fatal("whole-source scope accepted explicit cut ranges")
+	}
+	whole.Ranges = nil
+	if _, err := newInspection(whole, testMetadata()); err != nil {
+		t.Fatal(err)
+	}
 	r := testRequest(200*time.Millisecond, 400*time.Millisecond)
 	r.Ranges = append(r.Ranges, testRequest(0, 200*time.Millisecond).Ranges...)
 	i, err := newInspection(r, testMetadata())

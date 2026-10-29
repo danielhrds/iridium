@@ -47,29 +47,51 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 	imgui.BeginDisabledV(!focused || v.exportBusy())
 	defer imgui.EndDisabled()
 	changed := false
-	presets := reencode.BuiltinProfiles()
-	name := "Manual"
-	if e.preset >= 0 && e.preset < len(presets) {
-		name = presets[e.preset].Name
+	manual := false
+	mode := "Quality (CRF)"
+	if e.limitSize {
+		mode = "Maximum file size"
+	} else if e.profile.RateControl == reencode.AverageBitrate {
+		mode = "Average bitrate"
 	}
-	names := []string{"Manual"}
-	for _, preset := range presets {
-		names = append(names, preset.Name)
-	}
-	if selected, ok := choice("Quality preset", name, names); ok {
-		e.preset = -1
-		e.profile.Name = "Custom"
-		for n, preset := range presets {
-			if preset.Name == selected {
-				e.preset = n
-				e.profile.CRF = preset.CRF
-				e.profile.Speed = preset.Speed
-				e.profile.AudioKbps = preset.AudioKbps
-				e.profile.RateControl = reencode.Quality
-				e.profile.Name = preset.Name
+	if selected, ok := choice("Rate control", mode, []string{"Quality (CRF)", "Average bitrate", "Maximum file size"}); ok {
+		e.limitSize = selected == "Maximum file size"
+		if !e.limitSize {
+			e.profile.RateControl = reencode.Quality
+			if selected == "Average bitrate" {
+				e.profile.RateControl = reencode.AverageBitrate
+				if e.profile.VideoKbps == 0 {
+					e.profile.VideoKbps = 6000
+				}
 			}
 		}
-		changed = true
+		changed, manual = true, true
+	}
+	if !e.limitSize {
+		presets := reencode.BuiltinProfiles()
+		name := "Manual"
+		if e.preset >= 0 && e.preset < len(presets) {
+			name = presets[e.preset].Name
+		}
+		names := []string{"Manual"}
+		for _, preset := range presets {
+			names = append(names, preset.Name)
+		}
+		if selected, ok := choice("Quality preset", name, names); ok {
+			e.preset = -1
+			e.profile.Name = "Custom"
+			for n, preset := range presets {
+				if preset.Name == selected {
+					e.preset = n
+					e.profile.CRF = preset.CRF
+					e.profile.Speed = preset.Speed
+					e.profile.AudioKbps = preset.AudioKbps
+					e.profile.RateControl = reencode.Quality
+					e.profile.Name = preset.Name
+				}
+			}
+			changed = true
+		}
 	}
 	if selected, ok := choice("Video codec", e.profile.VideoName(), []string{"H.264", "HEVC"}); ok {
 		e.profile.VideoEncoder = "libx264"
@@ -78,23 +100,28 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 		}
 		changed = true
 	}
-	mode := "Quality (CRF)"
-	if e.profile.RateControl == reencode.AverageBitrate {
-		mode = "Average bitrate"
-	}
-	manual := false
-	if selected, ok := choice("Rate control", mode, []string{"Quality (CRF)", "Average bitrate"}); ok {
-		e.profile.RateControl = reencode.Quality
-		if selected == "Average bitrate" {
-			e.profile.RateControl = reencode.AverageBitrate
-			if e.profile.VideoKbps == 0 {
-				e.profile.VideoKbps = 6000
+	if e.limitSize {
+		name := fmt.Sprintf("%d MB", e.sizePresetMB)
+		if e.customSizeLimit {
+			name = "Custom"
+		}
+		if selected, ok := choice("Maximum file size", name, []string{"20 MB", "50 MB", "200 MB", "500 MB", "Custom"}); ok {
+			e.customSizeLimit = selected == "Custom"
+			if !e.customSizeLimit {
+				fmt.Sscanf(selected, "%d MB", &e.sizePresetMB)
+			}
+			changed = true
+		}
+		if e.customSizeLimit {
+			imgui.TextUnformatted("Maximum MB")
+			imgui.SetNextItemWidth(-1)
+			if imgui.InputTextWithHint("##Maximum MB", "e.g. 35.5", &e.customMaxMB, imgui.InputTextFlagsAutoSelectAll, nil) {
+				changed = true
 			}
 		}
-		changed = true
-		manual = true
-	}
-	if e.profile.RateControl == reencode.AverageBitrate {
+		imgui.TextDisabled("Maximum, not an exact final size. 1 MB = 1,000,000 bytes.")
+		imgui.TextDisabled("Two-pass encoding. Smaller limits, higher FPS or larger frames can reduce quality.")
+	} else if e.profile.RateControl == reencode.AverageBitrate {
 		if integerField("Video kbit/s", &e.profile.VideoKbps) {
 			changed = true
 			manual = true
@@ -222,16 +249,23 @@ func (v *Preview) DrawEncodeControls() {
 		state = e.worker.Snapshot()
 	}
 	imgui.Separator()
-	imgui.BeginDisabledV(!focused || v.exportBusy() || validation != nil || v.segments.selected < 0)
-	if imgui.Button("Prepare selected range") {
+	wholeVideo := v.segments.list.Len() == 0
+	label := "Prepare selected range"
+	if wholeVideo {
+		label = "Prepare whole video"
+	}
+	imgui.BeginDisabledV(!focused || v.exportBusy() || validation != nil || !wholeVideo && v.segments.selected < 0)
+	if imgui.Button(label) {
 		v.prepareEncode(false)
 	}
 	imgui.EndDisabled()
-	imgui.BeginDisabledV(!focused || v.exportBusy() || validation != nil)
-	if imgui.Button("Prepare all kept ranges") {
-		v.prepareEncode(true)
+	if !wholeVideo {
+		imgui.BeginDisabledV(!focused || v.exportBusy() || validation != nil)
+		if imgui.Button("Prepare all kept ranges") {
+			v.prepareEncode(true)
+		}
+		imgui.EndDisabled()
 	}
-	imgui.EndDisabled()
 	if e.worker != nil {
 		state = e.worker.Snapshot()
 	}
@@ -259,6 +293,10 @@ func (v *Preview) DrawEncodeControls() {
 	if state.Result.Path != "" {
 		imgui.TextUnformatted("Exported: " + state.Result.Path)
 		imgui.TextUnformatted("Presentation duration: " + boundaryTimecode(state.Result.Duration))
+		imgui.TextUnformatted("File size: " + megabytesText(state.Result.Bytes) + " MB")
+		if state.Result.Attempts > 1 {
+			imgui.TextUnformatted("Encoded twice to meet the size limit.")
+		}
 	}
 	if state.Plan == nil {
 		return
@@ -266,7 +304,15 @@ func (v *Preview) DrawEncodeControls() {
 	plan := state.Plan.Timeline()
 	profile := state.Plan.Profile()
 	imgui.Separator()
-	imgui.TextUnformatted(fmt.Sprintf("%d kept ranges · edited duration %s", len(plan.Segments()), durationText(plan.TargetDuration())))
+	if e.wholeVideo {
+		imgui.TextUnformatted("Whole video · duration " + durationText(plan.TargetDuration()))
+	} else {
+		imgui.TextUnformatted(fmt.Sprintf("%d kept ranges · edited duration %s", len(plan.Segments()), durationText(plan.TargetDuration())))
+	}
+	if plan.MaxBytes() > 0 {
+		imgui.TextUnformatted(fmt.Sprintf("Maximum: %s MB · estimated video bitrate: %d kbit/s", megabytesText(plan.MaxBytes()), profile.VideoKbps))
+		imgui.TextDisabled("Estimated; final size is verified before saving.")
+	}
 	if cadence := plan.Cadence(); cadence != nil {
 		imgui.TextUnformatted(fmt.Sprintf("%d FPS · %d video frames · video duration %s", cadence.FrameRate.Numerator, cadence.Frames, durationText(cadence.Duration())))
 		imgui.TextDisabled("The last video frame may extend less than one frame past the edited duration.")

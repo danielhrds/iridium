@@ -54,23 +54,29 @@ func BuiltinProfiles() []Profile {
 }
 
 func (p Profile) Validate() error {
+	return p.validate(true)
+}
+
+func (p Profile) validate(checkRateControl bool) error {
 	if p.Name == "" {
 		return errors.New("export profile needs a name")
 	}
 	if !slices.Contains([]string{"libx264", "libx265"}, p.VideoEncoder) || p.PixelFormat != "yuv420p" || !slices.Contains([]string{"aac", "pcm_s16le"}, p.AudioEncoder) {
 		return errors.New("software profiles support H.264/HEVC 8-bit 4:2:0 video and AAC/PCM 16-bit audio")
 	}
-	switch p.RateControl {
-	case "", Quality:
-		if p.CRF < 0 || p.CRF > 51 {
-			return errors.New("video CRF must be between 0 and 51")
+	if checkRateControl {
+		switch p.RateControl {
+		case "", Quality:
+			if p.CRF < 0 || p.CRF > 51 {
+				return errors.New("video CRF must be between 0 and 51")
+			}
+		case AverageBitrate:
+			if p.VideoKbps < minVideoKbps || p.VideoKbps > maxVideoKbps {
+				return fmt.Errorf("average video bitrate must be between %d and %d kbit/s", minVideoKbps, maxVideoKbps)
+			}
+		default:
+			return errors.New("unsupported video rate-control mode")
 		}
-	case AverageBitrate:
-		if p.VideoKbps < minVideoKbps || p.VideoKbps > maxVideoKbps {
-			return fmt.Errorf("average video bitrate must be between %d and %d kbit/s", minVideoKbps, maxVideoKbps)
-		}
-	default:
-		return errors.New("unsupported video rate-control mode")
 	}
 	if !slices.Contains([]string{"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"}, p.Speed) {
 		return errors.New("unsupported software encoder speed preset")
@@ -88,13 +94,20 @@ func (p Profile) Validate() error {
 }
 
 func (p Profile) ValidateContainer(container domain.Container, audio bool) error {
-	if err := p.Validate(); err != nil {
+	return p.ValidateExport(domain.ExportSettings{Mode: domain.Reencode, Container: container}, audio)
+}
+
+func (p Profile) ValidateExport(settings domain.ExportSettings, audio bool) error {
+	if err := settings.Validate(); err != nil {
 		return err
 	}
-	if container != domain.MP4 && container != domain.MKV {
-		return errors.New("unsupported output container")
+	if settings.Mode != domain.Reencode {
+		return errors.New("software profiles require Re-encode mode")
 	}
-	if audio && container == domain.MP4 && p.AudioEncoder == "pcm_s16le" {
+	if err := p.validate(settings.MaxBytes == nil); err != nil {
+		return err
+	}
+	if audio && settings.Container == domain.MP4 && p.AudioEncoder == "pcm_s16le" {
 		return errors.New("PCM 16-bit audio requires MKV; select AAC for MP4")
 	}
 	return nil
@@ -121,7 +134,7 @@ func (p Profile) AudioName() string {
 	return "AAC"
 }
 
-func (p Profile) videoArguments(threads, pass int, frameRate *domain.Rational) []string {
+func (p Profile) videoArguments(threads, pass int, frameRate *domain.Rational, statsPath string) []string {
 	args := []string{"-enc_time_base:v", "filter", "-c:v", p.VideoEncoder, "-pix_fmt", p.PixelFormat, "-preset", p.Speed, "-threads:v", fmt.Sprint(threads)}
 	if p.RateControl == AverageBitrate {
 		args = append(args, "-b:v", fmt.Sprintf("%dk", p.VideoKbps))
@@ -131,11 +144,11 @@ func (p Profile) videoArguments(threads, pass int, frameRate *domain.Rational) [
 	if p.VideoEncoder == "libx265" {
 		parameters := fmt.Sprintf("pools=%d:frame-threads=1:log-level=error", threads)
 		if pass > 0 {
-			parameters += fmt.Sprintf(":pass=%d:stats=video-stats:fps=%d/%d", pass, frameRate.Numerator, frameRate.Denominator)
+			parameters += fmt.Sprintf(":pass=%d:stats=%s:fps=%d/%d", pass, statsPath, frameRate.Numerator, frameRate.Denominator)
 		}
 		args = append(args, "-x265-params", parameters)
 	} else if pass > 0 {
-		args = append(args, "-pass:v", fmt.Sprint(pass), "-passlogfile:v", "video-stats", "-x264-params", fmt.Sprintf("fps=%d/%d", frameRate.Numerator, frameRate.Denominator))
+		args = append(args, "-pass:v", fmt.Sprint(pass), "-passlogfile:v", statsPath, "-x264-params", fmt.Sprintf("fps=%d/%d", frameRate.Numerator, frameRate.Denominator))
 	}
 	return args
 }

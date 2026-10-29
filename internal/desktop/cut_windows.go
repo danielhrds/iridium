@@ -7,6 +7,7 @@ import "C"
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/cut"
@@ -34,7 +35,11 @@ func (v *Preview) resetCutAnalysis() {
 
 func (v *Preview) cutRequest() (cut.Request, bool) {
 	s := v.Source()
-	r := cut.Request{Path: s.Path, VideoStream: -1, Ranges: v.segments.list.Ranges(), Settings: domain.ExportSettings{Mode: domain.StreamCopy, Container: v.cuts.format}}
+	var duration time.Duration
+	if s.Metadata.Duration != nil {
+		duration = *s.Metadata.Duration
+	}
+	r := cut.Request{Path: s.Path, VideoStream: -1, Ranges: v.segments.list.Ranges(), WholeSource: v.segments.list.Len() == 0, Settings: domain.ExportSettings{Mode: domain.StreamCopy, Container: v.cuts.format}}
 	if r.Settings.Container == "" {
 		r.Settings.Container = domain.MP4
 	}
@@ -46,7 +51,7 @@ func (v *Preview) cutRequest() (cut.Request, bool) {
 			r.AudioStreams = append(r.AudioStreams, stream.Index)
 		}
 	}
-	return r, !s.Loading && s.Error == "" && r.VideoStream >= 0 && len(r.Ranges) > 0 && v.segments.list.Validate(v.state.Duration) == nil
+	return r, !s.Loading && s.Error == "" && duration > 0 && r.VideoStream >= 0 && (r.WholeSource || len(r.Ranges) > 0) && v.segments.list.Validate(duration) == nil
 }
 
 func (v *Preview) syncCutAnalysis() {
@@ -104,14 +109,19 @@ func (v *Preview) DrawCutAnalysis() {
 		v.DrawEncodeControls()
 		return
 	}
+	imgui.TextDisabled("Size limits and FPS changes require Precise / Re-encode.")
 	v.drawStreamCopyAnalysis(focused)
 }
 
 func (v *Preview) drawStreamCopyAnalysis(focused bool) {
 	source := v.Source()
-	available := !source.Loading && source.Error == "" && len(source.Metadata.Streams) > 0 && v.controlsAvailable() && v.segments.list.Len() > 0
+	available := !source.Loading && source.Error == "" && source.Metadata.Duration != nil && *source.Metadata.Duration > 0 && len(source.Metadata.Streams) > 0 && v.controlsAvailable()
+	label := "Analyze kept ranges"
+	if v.segments.list.Len() == 0 {
+		label = "Analyze whole video"
+	}
 	imgui.BeginDisabledV(!available)
-	if imgui.Button("Analyze kept ranges") && focused {
+	if imgui.Button(label) && focused {
 		v.analyzeCuts()
 	}
 	imgui.EndDisabled()
@@ -125,7 +135,7 @@ func (v *Preview) drawStreamCopyAnalysis(focused bool) {
 		imgui.TextUnformatted(v.cuts.actionError)
 	}
 	if !available {
-		imgui.TextUnformatted("Load a video and add kept ranges in Segments.")
+		imgui.TextUnformatted("Load a video with valid media information.")
 		return
 	}
 	if !v.cuts.submitted {

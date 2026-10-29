@@ -26,6 +26,7 @@ type Request struct {
 	VideoStream  int
 	AudioStreams []int
 	Ranges       []domain.TimeRange
+	WholeSource  bool
 	Settings     domain.ExportSettings
 }
 
@@ -62,6 +63,7 @@ type accessPoint struct {
 type streamTiming struct {
 	stream                      probe.Stream
 	seen, invalid               bool
+	firstStart                  time.Duration
 	dts                         int64
 	lastEnd, groupMin, groupEnd time.Duration
 	keys                        []accessPoint
@@ -84,8 +86,18 @@ func newInspection(request Request, metadata probe.Metadata) (*inspection, error
 	if request.Settings.Mode != domain.StreamCopy {
 		return nil, errors.New("choose stream copy to analyze lossless boundaries")
 	}
-	if len(request.Ranges) == 0 || len(request.Ranges) > 64 || len(request.AudioStreams) > 32 || metadata.Duration == nil {
+	if metadata.Duration == nil || len(request.AudioStreams) > 32 {
 		return nil, errors.New("analysis requires a known duration, 1–64 kept ranges and at most 32 audio streams")
+	}
+	ranges := request.Ranges
+	if request.WholeSource {
+		if len(ranges) > 0 {
+			return nil, errors.New("whole-source export cannot also select cut ranges")
+		}
+		ranges = []domain.TimeRange{{Start: stamp(0), End: stamp(*metadata.Duration)}}
+	}
+	if len(ranges) == 0 || len(ranges) > 64 {
+		return nil, errors.New("analysis requires a whole source or 1–64 kept ranges")
 	}
 	i := &inspection{streams: make(map[int]*streamTiming)}
 	if metadata.StartTime != nil {
@@ -109,7 +121,7 @@ func newInspection(request Request, metadata probe.Metadata) (*inspection, error
 		}
 		duration = max(duration, end-i.origin)
 	}
-	for _, r := range request.Ranges {
+	for _, r := range ranges {
 		if err := r.Validate(stamp(duration)); err != nil {
 			return nil, err
 		}
@@ -123,7 +135,7 @@ func newInspection(request Request, metadata probe.Metadata) (*inspection, error
 		}
 		i.requests = append(i.requests, start, end)
 	}
-	ordered := slices.Clone(request.Ranges)
+	ordered := slices.Clone(ranges)
 	slices.SortFunc(ordered, func(a, b domain.TimeRange) int { n, _ := a.Start.Compare(b.Start); return n })
 	for n := 1; n < len(ordered); n++ {
 		if order, _ := ordered[n-1].End.Compare(ordered[n].Start); order > 0 {
@@ -179,6 +191,9 @@ func (i *inspection) packet(p probe.Packet) error {
 	start, end = start-i.origin, end-i.origin
 	if s != i.video && end <= 0 {
 		return nil
+	}
+	if !s.seen {
+		s.firstStart = start
 	}
 	if s.seen && *p.DTS <= s.dts {
 		s.invalid = true

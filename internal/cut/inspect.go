@@ -80,9 +80,30 @@ func Inspect(parent context.Context, tools mediatools.Paths, request Request) (R
 
 func (i *inspection) report(request Request, verify func(accessPoint) bool) Report {
 	report := Report{Verdict: Candidate, Container: request.Settings.Container, Packets: i.packets}
-	for n := range request.Ranges {
-		r := RangeResult{In: i.boundary(i.requests[2*n]), Out: i.boundary(i.requests[2*n+1]), Verdict: Candidate}
+	requests := i.requests
+	if request.WholeSource {
+		var end time.Duration
+		for _, stream := range i.streams {
+			end = max(end, stream.lastEnd)
+		}
+		requests = []time.Duration{0, end}
+	}
+	for n := 0; n < len(requests)/2; n++ {
+		r := RangeResult{In: i.boundary(requests[2*n]), Out: i.boundary(requests[2*n+1]), Verdict: Candidate}
 		for edge, b := range []*Boundary{&r.In, &r.Out} {
+			if request.WholeSource {
+				b.AccessVerified = len(i.video.keys) > 0
+				if edge == 0 && b.AccessVerified {
+					key := i.video.keys[0]
+					b.AccessVerified = key.at == i.video.firstStart && verify(key)
+				}
+				b.PacketAligned = b.AccessVerified
+				b.Description = "Original stream boundary; no cut is applied."
+				if !b.PacketAligned {
+					r.Verdict = worse(r.Verdict, Unknown)
+				}
+				continue
+			}
 			var exact *accessPoint
 			for _, k := range i.video.keys {
 				safe := func() bool { return verify(k) && (edge == 0 || k.previousClosed) }

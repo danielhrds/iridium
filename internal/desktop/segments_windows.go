@@ -46,7 +46,7 @@ func (v *Preview) DrawSegments() {
 	draftValid := v.selection.errors == [2]string{} && v.selection.dirty == [2]bool{}
 	imgui.BeginDisabledV(!draftValid || u.selected >= 0)
 	if imgui.Button("Add selection") && focused {
-		if err := u.list.Add(v.selection.rangeValue.start(), v.selection.rangeValue.end(), v.state.Duration); err != nil {
+		if err := u.list.Add(v.selection.rangeValue.start(), v.selection.rangeValue.end(), v.selection.rangeValue.duration); err != nil {
 			u.error = err.Error()
 		} else {
 			u.selected, u.error = u.list.Len()-1, ""
@@ -103,11 +103,15 @@ func (v *Preview) DrawSegments() {
 			v.followSelectionEdge(selectionIn)
 		}
 	}
-	imgui.TextUnformatted(fmt.Sprintf("Kept ranges: %d · Output: %s", u.list.Len(), timecode(u.list.Duration(), available)))
-	if available && (u.validationRevision != u.list.Revision() || u.validationDuration != v.state.Duration) {
-		u.validationDuration, u.validation = v.state.Duration, ""
+	if u.list.Len() == 0 {
+		imgui.TextUnformatted("Whole video · Output: " + timecode(v.selection.rangeValue.duration, available))
+	} else {
+		imgui.TextUnformatted(fmt.Sprintf("Kept ranges: %d · Output: %s", u.list.Len(), timecode(u.list.Duration(), available)))
+	}
+	if available && (u.validationRevision != u.list.Revision() || u.validationDuration != v.selection.rangeValue.duration) {
+		u.validationDuration, u.validation = v.selection.rangeValue.duration, ""
 		u.validationRevision = u.list.Revision()
-		if err := u.list.Validate(v.state.Duration); err != nil {
+		if err := u.list.Validate(v.selection.rangeValue.duration); err != nil {
 			u.validation = err.Error()
 		}
 	}
@@ -121,7 +125,7 @@ func (v *Preview) DrawSegments() {
 		imgui.PopTextWrapPos()
 	}
 	if u.list.Len() == 0 {
-		imgui.TextWrapped("Set In/Out in Preview, then add the selection here.")
+		imgui.TextWrapped("Operations use the whole video. Add a selection to keep only part of it.")
 		return
 	}
 	if u.selected < 0 {

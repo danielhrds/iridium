@@ -34,7 +34,7 @@ func (v *Preview) setSelection(start, end time.Duration) error {
 		return err
 	}
 	if index := v.segments.selected; index >= 0 && index < v.segments.list.Len() {
-		if err := v.segments.list.Update(index, start, end, v.state.Duration); err != nil {
+		if err := v.segments.list.Update(index, start, end, v.selection.rangeValue.duration); err != nil {
 			return err
 		}
 	}

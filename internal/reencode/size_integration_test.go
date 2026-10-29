@@ -66,7 +66,7 @@ func TestSizeControlledSoftwareExport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(stages) != 4 || !strings.HasSuffix(stages[1], "(pass 1/2)") || !strings.HasSuffix(stages[2], "(pass 2/2)") {
+			if len(stages) != 3 || !strings.HasSuffix(stages[0], "(pass 1/2)") || !strings.HasSuffix(stages[1], "(pass 2/2)") {
 				t.Fatalf("missing separate two-pass progress: %v", stages)
 			}
 			info, err := os.Stat(result.Path)
@@ -218,13 +218,16 @@ func TestSizeControlledRetry(t *testing.T) {
 			output := filepath.Join(dir, "retry espaço.mp4")
 			child, cancel := context.WithCancel(ctx)
 			defer cancel()
-			checks, retrySeen := 0, false
+			checks, analyses, retrySeen := 0, 0, false
 			lastStage := ""
 			result, err := Export(child, plan, output, func(update Update) {
 				if update.Stage == lastStage {
 					return
 				}
 				lastStage = update.Stage
+				if strings.HasSuffix(update.Stage, "(pass 1/2)") {
+					analyses++
+				}
 				if strings.HasPrefix(update.Stage, "Retry 2/2: ") {
 					retrySeen = true
 					if outcome == "cancel" {
@@ -264,8 +267,8 @@ func TestSizeControlledRetry(t *testing.T) {
 					}
 				}
 			})
-			if !retrySeen || checks > 2 || outcome != "cancel" && checks != 2 {
-				t.Fatalf("retry was skipped or exceeded its bound: checks=%d, retry=%t, error=%v", checks, retrySeen, err)
+			if !retrySeen || analyses != 1 || checks > 2 || outcome != "cancel" && checks != 2 {
+				t.Fatalf("retry was skipped or repeated analysis: checks=%d, analyses=%d, retry=%t, error=%v", checks, analyses, retrySeen, err)
 			}
 			if outcome == "success" {
 				if err != nil {

@@ -124,6 +124,23 @@ func TestTrimExportIntegration(t *testing.T) {
 		}
 	}
 	t.Logf("independent audio effective bounds: %+v", result.Streams)
+	whole := generate("whole-source.mp4", "-i", video, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6.25", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=5.5", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "copy", "-c:a", "aac")
+	wholeHash := hashMedia(t, whole)
+	wholeRequest := Request{Path: whole, VideoStream: 0, AudioStreams: []int{1, 2}, WholeSource: true, Settings: domain.ExportSettings{Mode: domain.StreamCopy, Container: domain.MP4}}
+	wholePlan, err := PrepareTrim(ctx, tools, wholeRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wholePlan.Adjusted || wholePlan.Bounds()[0].End >= wholePlan.Bounds()[1].End || wholePlan.Bounds()[2].End >= wholePlan.Bounds()[0].End {
+		t.Fatalf("whole-source stream durations were changed: %+v", wholePlan.Bounds())
+	}
+	wholeResult, err := ExportTrim(ctx, tools, wholePlan, filepath.Join(w.Directory(), "whole-output.mp4"), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wholeResult.Streams) != 3 || hashMedia(t, whole) != wholeHash {
+		t.Fatal("whole-source export changed its source or selected streams")
+	}
 	for _, kind := range []string{"cancel", "source-change", "collision", "corrupt-output"} {
 		t.Run(kind, func(t *testing.T) {
 			r := testRequest(0, 2*time.Second)

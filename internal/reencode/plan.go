@@ -120,9 +120,10 @@ func (plan Plan) FFmpegFilterArguments() []string {
 
 func (plan Plan) filterArguments(threads int) []string {
 	arguments := []string{"-copyts", "-start_at_zero", "-filter_buffered_frames", fmt.Sprint(plan.bufferedFrames)}
+	decoderThreads := max(1, threads/max(1, len(plan.segments)))
 	for _, argument := range plan.inputArguments {
 		if argument == "-i" && threads > 0 {
-			arguments = append(arguments, "-threads", fmt.Sprint(threads))
+			arguments = append(arguments, "-threads", fmt.Sprint(decoderThreads))
 		}
 		arguments = append(arguments, argument)
 	}
@@ -163,11 +164,6 @@ func planSegments(clips []domain.Clip) ([]Segment, error) {
 		offset += duration
 	}
 	return segments, nil
-}
-
-func (plan Plan) videoOnly(stream int, resolution Resolution) Plan {
-	plan.filterGraph, plan.outputMaps, plan.inputArguments = buildFilterGraph(stream, nil, plan.inputPath, plan.segments, plan.cadence, resolution)
-	return plan
 }
 
 func buildFilterGraph(videoStream int, audioStreams []int, path string, segments []Segment, cadence *VideoCadence, resolution Resolution) (string, []string, []string) {

@@ -73,3 +73,30 @@ func TestEssentialProfileValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSizeLimitedProfileValidation(t *testing.T) {
+	profile := BuiltinProfiles()[1]
+	settings := domain.ExportSettings{Mode: domain.Reencode, Container: domain.MP4, MaxBytes: new(int64(20_000_000))}
+	profile.CRF = -1
+	if err := profile.ValidateExport(settings, true); err != nil {
+		t.Fatalf("inactive CRF blocked automatic video budgeting: %v", err)
+	}
+	settings.MaxBytes = nil
+	if err := profile.ValidateExport(settings, true); err == nil {
+		t.Fatal("invalid active CRF was accepted")
+	}
+	settings.MaxBytes = new(int64(20_000_000))
+	profile.RateControl, profile.VideoKbps = AverageBitrate, 0
+	if err := profile.ValidateExport(settings, true); err != nil {
+		t.Fatalf("inactive manual bitrate blocked automatic video budgeting: %v", err)
+	}
+	profile.AudioEncoder = "pcm_s16le"
+	if err := profile.ValidateExport(settings, true); err == nil {
+		t.Fatal("size mode bypassed container/audio compatibility")
+	}
+	settings.Container = domain.MKV
+	profile.Resolution = Resolution{Width: 319, Height: 180}
+	if err := profile.ValidateExport(settings, true); err == nil {
+		t.Fatal("size mode bypassed resolution validation")
+	}
+}

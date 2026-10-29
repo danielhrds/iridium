@@ -100,8 +100,11 @@ func (v *Preview) update(skip bool) {
 		return
 	}
 	v.state = v.player.Snapshot()
-	if v.state.Loaded && v.state.HasDuration {
-		v.selection.rangeValue.updateDuration(v.state.Duration)
+	if v.state.Loaded {
+		source := v.Source()
+		if !source.Loading && source.Error == "" && source.Metadata.Duration != nil {
+			v.selection.rangeValue.updateDuration(*source.Metadata.Duration)
+		}
 	}
 	v.updateTransport()
 	if v.state.Error != "" {

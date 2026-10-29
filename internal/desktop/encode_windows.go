@@ -23,6 +23,10 @@ type encodeControls struct {
 	profile                            reencode.Profile
 	preset                             int
 	fps                                int64
+	limitSize                          bool
+	sizePresetMB                       int
+	customSizeLimit                    bool
+	customMaxMB                        string
 	customResolution                   bool
 	customSize                         [2]int32
 	excludedAudio                      map[int]bool
@@ -31,6 +35,7 @@ type encodeControls struct {
 	source, segments                   uint64
 	selected                           int
 	all                                bool
+	wholeVideo                         bool
 	format                             domain.Container
 	worker                             *reencode.Worker
 	error                              string
@@ -43,6 +48,7 @@ func (e *encodeControls) initialize() {
 	e.profile = reencode.BuiltinProfiles()[1]
 	e.preset = 1
 	e.customSize = [2]int32{1920, 1080}
+	e.sizePresetMB, e.customMaxMB = 50, "50"
 }
 
 func (v *Preview) exportBusy() bool {
@@ -102,9 +108,8 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	}
 	ranges := v.segments.list.Ranges()
 	if len(ranges) == 0 {
-		return domain.ExportRequest{}, errors.New("add at least one kept range")
-	}
-	if !all {
+		ranges = []domain.TimeRange{{Start: selectionTimestamp(0), End: selectionTimestamp(*s.Metadata.Duration)}}
+	} else if !all {
 		if v.segments.selected < 0 || v.segments.selected >= len(ranges) {
 			return domain.ExportRequest{}, errors.New("select a kept range")
 		}
@@ -118,6 +123,17 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	}
 	if e.fps != 0 {
 		r.Settings.FrameRate = &domain.Rational{Numerator: e.fps, Denominator: 1}
+	}
+	if e.limitSize {
+		megabytes := fmt.Sprint(e.sizePresetMB)
+		if e.customSizeLimit {
+			megabytes = e.customMaxMB
+		}
+		bytes, err := domain.ParseMegabytes(megabytes)
+		if err != nil {
+			return r, err
+		}
+		r.Settings.MaxBytes = &bytes
 	}
 	for _, stream := range s.Metadata.Streams {
 		asset.Streams = append(asset.Streams, domain.Stream{Index: stream.Index, Kind: domain.StreamKind(stream.Type), Codec: stream.Codec, Title: stream.Title, Language: stream.Language, AttachedPicture: stream.Video != nil && stream.Video.AttachedPicture})
@@ -135,7 +151,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	if err := r.Validate(); err != nil {
 		return r, err
 	}
-	return r, e.profile.ValidateContainer(r.Settings.Container, len(r.AudioStreams) > 0)
+	return r, e.profile.ValidateExport(r.Settings, len(r.AudioStreams) > 0)
 }
 
 func (v *Preview) prepareEncode(all bool) {
@@ -155,7 +171,7 @@ func (v *Preview) prepareEncode(all bool) {
 	if e.worker == nil {
 		e.worker = reencode.NewWorker(mediatools.Paths{FFmpeg: v.options.FFmpegPath, FFprobe: v.options.FFprobePath}, func() { C.host_wake() })
 	}
-	resources := reencode.Resources{BufferedFrames: 128, Threads: min(4, max(1, runtime.NumCPU()/2))}
+	resources := reencode.Resources{BufferedFrames: 128, Threads: min(16, runtime.NumCPU())}
 	if e.worker.Prepare(r, e.profile, resources) {
 		e.error = ""
 		e.source = v.Source().Generation
@@ -163,6 +179,7 @@ func (v *Preview) prepareEncode(all bool) {
 		e.preparedSettings = e.settingsRevision
 		e.selected = v.segments.selected
 		e.all = all
+		e.wholeVideo = v.segments.list.Len() == 0
 		e.format = r.Settings.Container
 	}
 }
@@ -201,4 +218,9 @@ func durationText(value domain.Timestamp) string {
 		return err.Error()
 	}
 	return boundaryTimecode(time.Duration(nanos))
+}
+
+func megabytesText(bytes int64) string {
+	text := fmt.Sprintf("%d.%06d", bytes/1_000_000, bytes%1_000_000)
+	return strings.TrimSuffix(strings.TrimRight(text, "0"), ".")
 }
