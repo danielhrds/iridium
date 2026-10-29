@@ -33,11 +33,15 @@ type transportHarness struct {
 
 func newTransportHarness(t *testing.T, video string) *transportHarness {
 	t.Helper()
+	return newPreviewHarness(t, silentTransportVideo(t, video))
+}
+
+func newPreviewHarness(t *testing.T, video string) *transportHarness {
+	t.Helper()
 	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
 	if dll == "" {
 		t.Skip("set VIDEO_EDITOR_MPV_DLL")
 	}
-	video = silentTransportVideo(t, video)
 	closeHost, err := openSmokeHost()
 	if err != nil {
 		t.Fatal(err)
@@ -121,7 +125,12 @@ func (h *transportHarness) step() {
 
 func (h *transportHarness) wait(condition func() bool) {
 	h.t.Helper()
-	deadline := time.Now().Add(6 * time.Second)
+	h.waitFor(6*time.Second, condition)
+}
+
+func (h *transportHarness) waitFor(timeout time.Duration, condition func() bool) {
+	h.t.Helper()
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		h.step()
 		if h.v.failure != nil {
