@@ -43,6 +43,7 @@ type rawStream struct {
 	SampleRate        string            `json:"sample_rate"`
 	Channels          int               `json:"channels"`
 	ChannelLayout     string            `json:"channel_layout"`
+	InitialPadding    int64             `json:"initial_padding"`
 	Tags              map[string]string `json:"tags"`
 	Disposition       struct {
 		Default         int `json:"default"`
@@ -101,7 +102,8 @@ func normalizeStream(raw rawStream) (Stream, error) {
 		Index: *raw.Index, Type: raw.Type, Codec: raw.Codec,
 		ExtradataHash: raw.ExtradataHash,
 		StartPTS:      raw.StartPTS, DurationTS: raw.DurationTS,
-		Default: raw.Disposition.Default != 0, Title: raw.Tags["title"], Language: raw.Tags["language"],
+		InitialPadding: raw.InitialPadding,
+		Default:        raw.Disposition.Default != 0, Title: raw.Tags["title"], Language: raw.Tags["language"],
 	}
 	if raw.DurationTS != nil && *raw.DurationTS < 0 {
 		return Stream{}, errors.New("negative duration_ts")
@@ -155,8 +157,8 @@ func normalizeStream(raw rawStream) (Stream, error) {
 		}
 		stream.Video = video
 	case "audio":
-		if raw.Channels < 0 {
-			return Stream{}, errors.New("negative channel count")
+		if raw.Channels < 0 || raw.InitialPadding < 0 {
+			return Stream{}, errors.New("negative channel count or initial padding")
 		}
 		sampleRate, err := parseInteger(raw.SampleRate)
 		if err != nil {

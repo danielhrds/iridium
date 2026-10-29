@@ -56,6 +56,7 @@ func TestPlanReportsCommandPrecision(t *testing.T) {
 
 func TestPlanIsIndependentOfMutableInputs(t *testing.T) {
 	request := planRequest("source espaço '&.mkv")
+	request.Settings.MaxBytes = new(int64(20_000_000))
 	plan, err := BuildPlan(request, 64)
 	if err != nil {
 		t.Fatal(err)
@@ -66,12 +67,16 @@ func TestPlanIsIndependentOfMutableInputs(t *testing.T) {
 	request.Project.Clips[0].Range.Start = nanosecondTimestamp(1)
 	request.AudioStreams[0] = 99
 	request.Settings.Container = domain.MP4
+	*request.Settings.MaxBytes = 1
 	changedArguments, changedMaps, changedSegments := plan.FFmpegFilterArguments(), plan.OutputMaps(), plan.Segments()
 	changedArguments[0] = "changed"
 	changedMaps[0] = "changed"
 	changedSegments[0].InputRange.Start = nanosecondTimestamp(1)
 	if !reflect.DeepEqual(plan.FFmpegFilterArguments(), arguments) || !reflect.DeepEqual(plan.OutputMaps(), maps) || !reflect.DeepEqual(plan.Segments(), segments) || plan.Container() != domain.MKV {
 		t.Fatal("plan snapshot was mutated")
+	}
+	if plan.MaxBytes() != 20_000_000 {
+		t.Fatal("planned size limit was mutated")
 	}
 }
 
@@ -85,7 +90,7 @@ func TestPlanRejectsUnrepresentableOrUnsupportedRequests(t *testing.T) {
 		{"oversized budget", "budget", math.MaxInt32 + 1, func(*domain.ExportRequest) {}},
 		{"stream copy", "Re-encode", 64, func(r *domain.ExportRequest) { r.Settings.Mode = domain.StreamCopy }},
 		{"unsupported FPS", "frame rate", 64, func(r *domain.ExportRequest) { r.Settings.FrameRate = &domain.Rational{Numerator: 25, Denominator: 1} }},
-		{"target size", "target-size", 64, func(r *domain.ExportRequest) { r.Settings.MaxBytes = new(int64(20_000_000)) }},
+		{"invalid target size", "positive byte", 64, func(r *domain.ExportRequest) { r.Settings.MaxBytes = new(int64(0)) }},
 		{"submicrosecond interval", "microsecond precision", 64, func(r *domain.ExportRequest) {
 			r.Project.Clips = r.Project.Clips[:1]
 			r.Project.Clips[0].Range = domain.TimeRange{Start: nanosecondTimestamp(100), End: nanosecondTimestamp(400)}

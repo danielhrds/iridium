@@ -34,6 +34,7 @@ type Plan struct {
 	inputArguments    []string
 	bufferedFrames    int
 	cadence           *VideoCadence
+	maxBytes          int64
 }
 
 func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
@@ -49,9 +50,6 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int, resolution Reso
 	}
 	if request.Settings.Mode != domain.Reencode {
 		return Plan{}, errors.New("re-encode planning requires explicit Re-encode mode")
-	}
-	if request.Settings.MaxBytes != nil {
-		return Plan{}, errors.New("target-size encoding is not supported by the current re-encode plan")
 	}
 	if err := request.Validate(); err != nil {
 		return Plan{}, err
@@ -84,16 +82,20 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int, resolution Reso
 	if err != nil {
 		return Plan{}, err
 	}
-	graph, maps, inputs := buildFilterGraph(request, path, segments, cadence, resolution)
+	graph, maps, inputs := buildFilterGraph(request.VideoStream, request.AudioStreams, path, segments, cadence, resolution)
 	duration, err := request.Project.Duration()
 	if err != nil {
 		return Plan{}, err
 	}
-	return Plan{
+	plan := Plan{
 		inputPath: path, filterGraph: graph, outputMaps: maps, container: request.Settings.Container,
 		requestedDuration: duration, targetDuration: target,
 		segments: segments, inputArguments: inputs, bufferedFrames: bufferedFrames, cadence: cadence,
-	}, nil
+	}
+	if request.Settings.MaxBytes != nil {
+		plan.maxBytes = *request.Settings.MaxBytes
+	}
+	return plan, nil
 }
 
 func (plan Plan) InputPath() string                   { return plan.inputPath }
@@ -103,6 +105,7 @@ func (plan Plan) Container() domain.Container         { return plan.container }
 func (plan Plan) RequestedDuration() domain.Timestamp { return plan.requestedDuration }
 func (plan Plan) TargetDuration() domain.Timestamp    { return plan.targetDuration }
 func (plan Plan) Segments() []Segment                 { return slices.Clone(plan.segments) }
+func (plan Plan) MaxBytes() int64                     { return plan.maxBytes }
 
 func (plan Plan) Cadence() *VideoCadence {
 	if plan.cadence == nil {
@@ -162,7 +165,12 @@ func planSegments(clips []domain.Clip) ([]Segment, error) {
 	return segments, nil
 }
 
-func buildFilterGraph(request domain.ExportRequest, path string, segments []Segment, cadence *VideoCadence, resolution Resolution) (string, []string, []string) {
+func (plan Plan) videoOnly(stream int, resolution Resolution) Plan {
+	plan.filterGraph, plan.outputMaps, plan.inputArguments = buildFilterGraph(stream, nil, plan.inputPath, plan.segments, plan.cadence, resolution)
+	return plan
+}
+
+func buildFilterGraph(videoStream int, audioStreams []int, path string, segments []Segment, cadence *VideoCadence, resolution Resolution) (string, []string, []string) {
 	var graph strings.Builder
 	var inputs []string
 	input := 0
@@ -170,13 +178,13 @@ func buildFilterGraph(request domain.ExportRequest, path string, segments []Segm
 		start := formatMicroseconds(segment.InputRange.Start.Ticks)
 		end := formatMicroseconds(segment.InputRange.End.Ticks)
 		inputs = append(inputs, "-ss", start, "-noaccurate_seek", "-t", end, "-an", "-protocol_whitelist", "file", "-i", path)
-		fmt.Fprintf(&graph, "[%d:%d]settb=AVTB,trim=start=%s:end=%s,setpts=PTS-(%d)+(%d)[vseg%d];", input, request.VideoStream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index)
+		fmt.Fprintf(&graph, "[%d:%d]settb=AVTB,trim=start=%s:end=%s,setpts=PTS-(%d)+(%d)[vseg%d];", input, videoStream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index)
 		input++
-		if len(request.AudioStreams) == 0 {
+		if len(audioStreams) == 0 {
 			continue
 		}
 		inputs = append(inputs, "-t", end, "-vn", "-protocol_whitelist", "file", "-i", path)
-		for audio, stream := range request.AudioStreams {
+		for audio, stream := range audioStreams {
 			fmt.Fprintf(&graph, "[%d:%d]atrim=start=%s:end=%s,asettb=AVTB,asetpts=PTS-(%d)+(%d)[aseg%d_%d];", input, stream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index, audio)
 		}
 		input++
@@ -199,7 +207,7 @@ func buildFilterGraph(request domain.ExportRequest, path string, segments []Segm
 		fmt.Fprintf(&graph, ";[vresize]scale=w=%d:h=%d:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=w=%d:h=%d:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1[vout]", resolution.Width, resolution.Height, resolution.Width, resolution.Height)
 	}
 	maps := []string{"[vout]"}
-	for audio := range request.AudioStreams {
+	for audio := range audioStreams {
 		graph.WriteByte(';')
 		for index := range segments {
 			fmt.Fprintf(&graph, "[aseg%d_%d]", index, audio)

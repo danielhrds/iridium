@@ -18,7 +18,7 @@ const metadataFixture = `{
  "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"58.630000","start_time":"-0.021333","size":"123456789","bit_rate":"16845170"},
  "streams":[
   {"index":0,"codec_type":"video","codec_name":"av1","width":1920,"height":1082,"time_base":"1/60000","start_pts":-1280,"duration_ts":3517800,"duration":"58.630000","r_frame_rate":"60000/1001","avg_frame_rate":"120000/2002","sample_aspect_ratio":"4:3","disposition":{"default":1},"tags":{"rotate":"180"},"side_data_list":[{"side_data_type":"Display Matrix","rotation":90,"displaymatrix":"matrix values"}]},
-  {"index":2,"codec_type":"audio","codec_name":"aac","time_base":"1/48000","sample_rate":"48000","channels":2,"channel_layout":"stereo","bit_rate":"160000","tags":{"title":"Game","language":"por"}},
+  {"index":2,"codec_type":"audio","codec_name":"aac","time_base":"1/48000","sample_rate":"48000","channels":2,"channel_layout":"stereo","initial_padding":1024,"bit_rate":"160000","tags":{"title":"Game","language":"por"}},
   {"index":5,"codec_type":"audio","codec_name":"opus","sample_rate":"48000","channels":1,"tags":{"title":"Microphone"}},
   {"index":6,"codec_type":"subtitle","codec_name":"subrip"}
  ]
@@ -43,6 +43,9 @@ func TestParseMetadata(t *testing.T) {
 		t.Fatalf("display matrix did not take precedence over legacy tag: %#v", video.Video)
 	}
 	game, microphone := got.Streams[1], got.Streams[2]
+	if game.InitialPadding != 1024 || microphone.InitialPadding != 0 {
+		t.Fatal("audio codec delay was lost or applied to another stream")
+	}
 	if game.Index != 2 || microphone.Index != 5 || game.Title != "Game" || microphone.Title != "Microphone" || game.Language != "por" || *game.Audio.SampleRate != 48000 || game.Audio.Channels != 2 || microphone.Audio.Channels != 1 || game.Video != nil {
 		t.Fatalf("audio streams were mixed or reindexed: %#v, %#v", game, microphone)
 	}
@@ -81,6 +84,7 @@ func TestParseMalformedMetadata(t *testing.T) {
 		strings.Replace(metadataFixture, `"index":2`, `"index":0`, 1),
 		strings.Replace(metadataFixture, `"width":1920`, `"width":-1`, 1),
 		strings.Replace(metadataFixture, `"duration_ts":3517800`, `"duration_ts":-1`, 1),
+		strings.Replace(metadataFixture, `"initial_padding":1024`, `"initial_padding":-1`, 1),
 		strings.Replace(metadataFixture, `"60000/1001"`, `"60/0"`, 1),
 		strings.Replace(metadataFixture, `"60000/1001"`, `"-60/1"`, 1),
 		strings.Replace(metadataFixture, `"58.630000"`, `"-1"`, 1),

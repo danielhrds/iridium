@@ -166,6 +166,16 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	if err := p.checkSource(); err != nil {
 		return nil, err
 	}
+	if plan.maxBytes > 0 {
+		if p.frameRateHint() == nil {
+			return nil, errors.New("size-controlled encoding requires a known source frame rate; select an output FPS")
+		}
+		budget, err := p.SizeBudget(plan.maxBytes)
+		if err != nil {
+			return nil, err
+		}
+		p.profile.RateControl, p.profile.VideoKbps = AverageBitrate, budget.VideoKbps
+	}
 	return p, nil
 }
 
@@ -214,7 +224,74 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 	if err != nil {
 		return result, err
 	}
-	arguments := append(p.plan.filterArguments(p.resources.Threads), p.profile.arguments(p.resources.Threads)...)
+	profile, pass := p.profile, 0
+	if p.plan.maxBytes > 0 {
+		end, err := referenceVideoEnd(ctx, reference.OutputPath, len(p.streams))
+		if err != nil {
+			return result, err
+		}
+		budget, err := p.sizeBudgetForVideoDuration(p.plan.maxBytes, end)
+		if err != nil {
+			return result, err
+		}
+		profile.VideoKbps = budget.VideoKbps
+		videoPlan := p.plan.videoOnly(p.streams[0].SourceIndex, profile.Resolution)
+		arguments := append(videoPlan.filterArguments(p.resources.Threads), profile.videoArguments(p.resources.Threads, 1, p.frameRateHint())...)
+		arguments = append(arguments, "-an", "-f", "null")
+		if _, err := p.run(ctx, workspace, "Encoding "+profile.VideoName()+" (pass 1/2)", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "analysis.null"}, notify); err != nil {
+			return result, err
+		}
+		pass = 2
+	}
+	arguments := p.outputArguments(profile, pass)
+	stage := "Encoding " + profile.VideoName()
+	if len(p.streams) > 1 {
+		stage += " / " + profile.AudioName()
+	}
+	if pass > 0 {
+		stage += " (pass 2/2)"
+	}
+	output, err := p.run(ctx, workspace, stage, ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded." + string(p.plan.Container())}, notify)
+	if err != nil {
+		return result, err
+	}
+	decoded, err := p.run(ctx, workspace, "Checking encoded timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: []string{"-v", "error", "-xerror", "-err_detect", "explode", "-copyts", "-threads", fmt.Sprint(p.resources.Threads), "-protocol_whitelist", "file", "-i", output.OutputPath, "-map", "0:v", "-map", "0:a?", "-fps_mode:v", "passthrough", "-enc_time_base:v", "filter", "-c:v", "rawvideo", "-threads:v", fmt.Sprint(p.resources.Threads), "-c:a", "pcm_s32le", "-f", "framehash"}, OutputName: "encoded-timeline.sha256"}, notify)
+	if err != nil {
+		return result, fmt.Errorf("software output decoding: %w", err)
+	}
+	metadata, err := probe.Read(ctx, p.tools.FFprobe, output.OutputPath)
+	if err != nil {
+		return result, err
+	}
+	result, err = p.verify(ctx, reference.OutputPath, decoded.OutputPath, metadata)
+	if err != nil {
+		return Result{}, err
+	}
+	if err = p.checkSource(); err != nil {
+		return Result{}, err
+	}
+	if err = ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if p.plan.maxBytes > 0 {
+		info, err := os.Stat(output.OutputPath)
+		if err != nil {
+			return Result{}, err
+		}
+		if info.Size() > p.plan.maxBytes {
+			return Result{}, fmt.Errorf("encoded output is %d bytes, above the %d-byte maximum; increase the limit or reduce audio bitrate", info.Size(), p.plan.maxBytes)
+		}
+	}
+	if err = os.Link(output.OutputPath, destination); err != nil {
+		return Result{}, fmt.Errorf("cannot publish software export without overwriting: %w", err)
+	}
+	result.Path = destination
+	return result, nil
+}
+
+func (p *ExportPlan) outputArguments(profile Profile, pass int) []string {
+	arguments := append(p.plan.filterArguments(p.resources.Threads), profile.videoArguments(p.resources.Threads, pass, p.frameRateHint())...)
+	arguments = append(arguments, profile.audioArguments()...)
 	arguments = append(arguments, "-map_metadata", "-1", "-map_chapters", "-1", "-avoid_negative_ts", "disabled")
 	for _, property := range [][2]string{{"-color_range", p.video.ColorRange}, {"-colorspace", p.video.ColorSpace}, {"-color_primaries", p.video.ColorPrimaries}, {"-color_trc", p.video.ColorTransfer}} {
 		if property[1] != "" && property[1] != "unknown" {
@@ -249,37 +326,17 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 		}
 	}
 	arguments = append(arguments, "-f", format)
-	stage := "Encoding " + p.profile.VideoName()
-	if len(p.streams) > 1 {
-		stage += " / " + p.profile.AudioName()
+	return arguments
+}
+
+func (p *ExportPlan) frameRateHint() *domain.Rational {
+	if p.plan.cadence != nil {
+		return &p.plan.cadence.FrameRate
 	}
-	output, err := p.run(ctx, workspace, stage, ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded." + string(p.plan.Container())}, notify)
-	if err != nil {
-		return result, err
+	if p.video.NominalFrameRate != nil {
+		return p.video.NominalFrameRate
 	}
-	decoded, err := p.run(ctx, workspace, "Checking encoded timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: []string{"-v", "error", "-xerror", "-err_detect", "explode", "-copyts", "-threads", fmt.Sprint(p.resources.Threads), "-protocol_whitelist", "file", "-i", output.OutputPath, "-map", "0:v", "-map", "0:a?", "-fps_mode:v", "passthrough", "-enc_time_base:v", "filter", "-c:v", "rawvideo", "-threads:v", fmt.Sprint(p.resources.Threads), "-c:a", "pcm_s32le", "-f", "framehash"}, OutputName: "encoded-timeline.sha256"}, notify)
-	if err != nil {
-		return result, fmt.Errorf("software output decoding: %w", err)
-	}
-	metadata, err := probe.Read(ctx, p.tools.FFprobe, output.OutputPath)
-	if err != nil {
-		return result, err
-	}
-	result, err = p.verify(ctx, reference.OutputPath, decoded.OutputPath, metadata)
-	if err != nil {
-		return Result{}, err
-	}
-	if err = p.checkSource(); err != nil {
-		return Result{}, err
-	}
-	if err = ctx.Err(); err != nil {
-		return Result{}, err
-	}
-	if err = os.Link(output.OutputPath, destination); err != nil {
-		return Result{}, fmt.Errorf("cannot publish software export without overwriting: %w", err)
-	}
-	result.Path = destination
-	return result, nil
+	return p.video.AverageFrameRate
 }
 
 func (p *ExportPlan) run(ctx context.Context, workspace *ffmpeg.Workspace, stage string, request ffmpeg.Request, notify func(Update)) (ffmpeg.Result, error) {

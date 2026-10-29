@@ -121,7 +121,7 @@ func (p Profile) AudioName() string {
 	return "AAC"
 }
 
-func (p Profile) arguments(threads int) []string {
+func (p Profile) videoArguments(threads, pass int, frameRate *domain.Rational) []string {
 	args := []string{"-enc_time_base:v", "filter", "-c:v", p.VideoEncoder, "-pix_fmt", p.PixelFormat, "-preset", p.Speed, "-threads:v", fmt.Sprint(threads)}
 	if p.RateControl == AverageBitrate {
 		args = append(args, "-b:v", fmt.Sprintf("%dk", p.VideoKbps))
@@ -129,9 +129,19 @@ func (p Profile) arguments(threads int) []string {
 		args = append(args, "-crf", fmt.Sprint(p.CRF))
 	}
 	if p.VideoEncoder == "libx265" {
-		args = append(args, "-x265-params", fmt.Sprintf("pools=%d:frame-threads=1:log-level=error", threads))
+		parameters := fmt.Sprintf("pools=%d:frame-threads=1:log-level=error", threads)
+		if pass > 0 {
+			parameters += fmt.Sprintf(":pass=%d:stats=video-stats:fps=%d/%d", pass, frameRate.Numerator, frameRate.Denominator)
+		}
+		args = append(args, "-x265-params", parameters)
+	} else if pass > 0 {
+		args = append(args, "-pass:v", fmt.Sprint(pass), "-passlogfile:v", "video-stats", "-x264-params", fmt.Sprintf("fps=%d/%d", frameRate.Numerator, frameRate.Denominator))
 	}
-	args = append(args, "-c:a", p.AudioEncoder)
+	return args
+}
+
+func (p Profile) audioArguments() []string {
+	args := []string{"-c:a", p.AudioEncoder}
 	if p.AudioEncoder == "aac" {
 		args = append(args, "-profile:a", "aac_low", "-b:a", fmt.Sprintf("%dk", p.AudioKbps))
 	}

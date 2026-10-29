@@ -19,21 +19,22 @@ type Metadata struct {
 }
 
 type Stream struct {
-	Index         int
-	Type          string
-	Codec         string
-	ExtradataHash string
-	TimeBase      *Rational
-	StartPTS      *int64
-	DurationTS    *int64
-	StartTime     *time.Duration
-	Duration      *time.Duration
-	BitRate       *int64
-	Default       bool
-	Title         string
-	Language      string
-	Video         *Video
-	Audio         *Audio
+	Index          int
+	Type           string
+	Codec          string
+	ExtradataHash  string
+	TimeBase       *Rational
+	StartPTS       *int64
+	DurationTS     *int64
+	InitialPadding int64
+	StartTime      *time.Duration
+	Duration       *time.Duration
+	BitRate        *int64
+	Default        bool
+	Title          string
+	Language       string
+	Video          *Video
+	Audio          *Audio
 }
 
 type Video struct {

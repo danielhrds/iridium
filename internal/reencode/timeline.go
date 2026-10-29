@@ -121,6 +121,32 @@ type decodedBounds struct {
 	count               int
 }
 
+func referenceVideoEnd(ctx context.Context, path string, streams int) (end domain.Timestamp, err error) {
+	reader, err := openTimeline(path, streams)
+	if err != nil {
+		return end, err
+	}
+	defer func() { err = errors.Join(err, reader.file.Close()) }()
+	for {
+		frame, e := reader.next(ctx)
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return end, e
+		}
+		if frame.stream != 0 {
+			continue
+		}
+		end.Ticks = max(end.Ticks, frame.pts+frame.duration)
+		end.TimeBase = reader.streams[0].base
+	}
+	if end.Ticks <= 0 {
+		return end, errors.New("selected source pipeline produced no video duration")
+	}
+	return end, nil
+}
+
 func observeDecoded(bounds *decodedBounds, frame decodedFrame, stream decodedStream) error {
 	start, err := domain.RescaleTicks(frame.pts, stream.base, domain.Rational{Numerator: 1, Denominator: int64(time.Second)})
 	if err != nil {
@@ -327,14 +353,16 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 	if err != nil {
 		return result, err
 	}
+	first := actualBounds[0].first
 	var end time.Duration
 	for _, bounds := range actualBounds {
+		first = min(first, bounds.first)
 		end = max(end, bounds.end)
 	}
 	if !nearTicks(int64(end), int64(expectedEnd), precision) {
 		return result, fmt.Errorf("decoded presentation ends at %s, expected %s", end, expectedEnd)
 	}
-	if err := p.verifyContainer(ctx, metadata, actualBounds[0].first, lastPTS, expectedEnd, time.Duration(precision)); err != nil {
+	if err := p.verifyContainer(ctx, metadata, first, lastPTS, expectedBounds, time.Duration(precision)); err != nil {
 		return result, err
 	}
 	result.Duration = end
@@ -361,11 +389,24 @@ func videoPresentationEnd(decoded decodedBounds, stream probe.Stream, expected, 
 	return time.Duration(end), nil
 }
 
-func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadata, first, last, end, precision time.Duration) error {
+func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadata, first, last time.Duration, expected []decodedBounds, precision time.Duration) error {
 	if metadata.Duration == nil || *metadata.Duration <= 0 {
 		return errors.New("software output has no valid container duration")
 	}
-	var origin time.Duration
+	offsets := make([]time.Duration, len(metadata.Streams))
+	var end time.Duration
+	for index, stream := range metadata.Streams {
+		offset, err := containerTimestampOffset(p.plan.Container(), stream)
+		if err != nil {
+			return err
+		}
+		offsets[index] = offset
+		if expected[index].end > time.Duration(math.MaxInt64)-offset {
+			return domain.ErrTimeOverflow
+		}
+		end = max(end, expected[index].end+offset)
+	}
+	origin := first
 	if err := probe.ScanPackets(ctx, p.tools.FFprobe, metadata.Path, func(packet probe.Packet) error {
 		if packet.Stream < 0 || packet.Stream >= len(metadata.Streams) || packet.PTS == nil {
 			return errors.New("software output has incomplete packet timing")
@@ -375,7 +416,10 @@ func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadat
 			return err
 		}
 		origin = min(origin, time.Duration(pts))
-		last = max(last, time.Duration(pts))
+		if pts > math.MaxInt64-int64(offsets[packet.Stream]) {
+			return domain.ErrTimeOverflow
+		}
+		last = max(last, time.Duration(pts)+offsets[packet.Stream])
 		return nil
 	}); err != nil {
 		return err
@@ -384,17 +428,35 @@ func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadat
 	if metadata.StartTime != nil {
 		start = *metadata.StartTime
 	}
-	if !withinTicks(int64(start), int64(origin), int64(min(0, first)), int64(precision)) {
+	if !withinTicks(int64(start), int64(origin), int64(first), int64(precision)) {
 		return errors.New("container origin is inconsistent with its presentation timeline")
 	}
-	if start > time.Duration(math.MaxInt64)-*metadata.Duration {
-		return domain.ErrTimeOverflow
+	declaredEnd := *metadata.Duration
+	if p.plan.Container() == domain.MP4 {
+		if start > time.Duration(math.MaxInt64)-*metadata.Duration {
+			return domain.ErrTimeOverflow
+		}
+		declaredEnd += start
 	}
-	declaredEnd := start + *metadata.Duration
 	if !withinTicks(int64(declaredEnd), int64(last), int64(end), int64(precision)) {
 		return fmt.Errorf("container presentation ends at %s, expected between %s and %s", declaredEnd, last, end)
 	}
 	return nil
+}
+
+func containerTimestampOffset(container domain.Container, stream probe.Stream) (time.Duration, error) {
+	if container != domain.MKV || stream.Audio == nil || stream.InitialPadding == 0 {
+		return 0, nil
+	}
+	if stream.Audio.SampleRate == nil || *stream.Audio.SampleRate <= 0 || stream.TimeBase == nil {
+		return 0, errors.New("audio codec delay has incomplete timing information")
+	}
+	ticks, err := domain.RescaleTicks(stream.InitialPadding, domain.Rational{Numerator: 1, Denominator: *stream.Audio.SampleRate}, *stream.TimeBase)
+	if err != nil {
+		return 0, err
+	}
+	nanoseconds, err := domain.RescaleTicks(ticks, *stream.TimeBase, domain.Rational{Numerator: 1, Denominator: int64(time.Second)})
+	return time.Duration(nanoseconds), err
 }
 
 func withinTicks(value, lower, upper, tolerance int64) bool {

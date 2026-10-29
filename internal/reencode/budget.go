@@ -25,13 +25,18 @@ func (p *ExportPlan) SizeBudget(maxBytes int64) (BitrateBudget, error) {
 	if p == nil {
 		return BitrateBudget{}, errors.New("prepare software export before calculating a size budget")
 	}
+	videoDuration := p.plan.TargetDuration()
+	if p.plan.cadence != nil {
+		videoDuration = p.plan.cadence.Duration()
+	}
+	return p.sizeBudgetForVideoDuration(maxBytes, videoDuration)
+}
+
+func (p *ExportPlan) sizeBudgetForVideoDuration(maxBytes int64, videoDuration domain.Timestamp) (BitrateBudget, error) {
 	if maxBytes <= 0 {
 		return BitrateBudget{}, errors.New("maximum output size must be a positive byte count")
 	}
-	budget := BitrateBudget{MaxBytes: maxBytes, AudioDuration: p.plan.TargetDuration(), VideoDuration: p.plan.TargetDuration()}
-	if p.plan.cadence != nil {
-		budget.VideoDuration = p.plan.cadence.Duration()
-	}
+	budget := BitrateBudget{MaxBytes: maxBytes, AudioDuration: p.plan.TargetDuration(), VideoDuration: videoDuration}
 	videoSeconds, err := budgetDuration(budget.VideoDuration)
 	if err != nil {
 		return BitrateBudget{}, err
