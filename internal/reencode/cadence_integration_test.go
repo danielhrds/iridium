@@ -2,7 +2,9 @@ package reencode
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,17 +42,29 @@ func videoPacketTimes(t *testing.T, ctx context.Context, executable string, meta
 
 func TestSoftwareExportFrameRates(t *testing.T) {
 	ctx, tools, workspace := integrationWorkspace(t)
-	source := encodedFixture(t, ctx, workspace, tools.FFmpeg)
-	vfr, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{"-i", source, "-map", "0", "-vf", "select='not(eq(mod(n,5),2)+eq(mod(n,5),3))'", "-fps_mode:v", "passthrough", "-c:v", "ffv1", "-c:a", "copy", "-f", "matroska"}, OutputName: "variable.mkv"})
+	source := cadenceSyncFixture(t, ctx, workspace, tools.FFmpeg, 30)
+	source60 := cadenceSyncFixture(t, ctx, workspace, tools.FFmpeg, 60)
+	vfr, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{"-i", source60, "-map", "0", "-vf", "select='not(eq(mod(n,5),1))'", "-fps_mode:v", "passthrough", "-c:v", "ffv1", "-threads", "2", "-c:a", "copy", "-f", "matroska"}, OutputName: "variable.mkv"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	images := make(map[string][]cadenceImage)
+	originals := make(map[string][sha256.Size]byte)
+	for n, path := range []string{source, source60, vfr.OutputPath} {
+		metadata, err := probe.Read(ctx, tools.FFprobe, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		images[path] = decodeCadenceImages(t, ctx, workspace, tools.FFmpeg, path, fmt.Sprintf("source-%d", n), videoPacketTimes(t, ctx, tools.FFprobe, metadata))
+		originals[path] = hashFile(t, path)
 	}
 	for _, test := range []struct {
 		name, path string
 		fps        int64
 		frames     int
 	}{
-		{"24", source, 24, 25}, {"30", source, 30, 31}, {"60", source, 60, 61}, {"120", source, 120, 122},
+		{"30-to-24", source, 24, 25}, {"30-to-30", source, 30, 31}, {"30-to-60", source, 60, 61}, {"30-to-120", source, 120, 122},
+		{"60-to-30", source60, 30, 31}, {"60-to-60", source60, 60, 61},
 		{"variable-to-60", vfr.OutputPath, 60, 61}, {"variable-preserve", vfr.OutputPath, 0, 0},
 	} {
 		for _, container := range []domain.Container{domain.MP4, domain.MKV} {
@@ -62,7 +76,9 @@ func TestSoftwareExportFrameRates(t *testing.T) {
 				}
 				request.Project.Clips[0].Range = domain.TimeRange{Start: nanosecondTimestamp(2015_000_000), End: nanosecondTimestamp(2520_000_000)}
 				request.Project.Clips[1].Range = domain.TimeRange{Start: nanosecondTimestamp(15_000_000), End: nanosecondTimestamp(520_000_000)}
-				plan, err := Prepare(ctx, tools, request, BuiltinProfiles()[1], Resources{BufferedFrames: 1024, Threads: 2})
+				profile := BuiltinProfiles()[1]
+				profile.CRF = 0
+				plan, err := Prepare(ctx, tools, request, profile, Resources{BufferedFrames: 128, Threads: 2})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -76,6 +92,16 @@ func TestSoftwareExportFrameRates(t *testing.T) {
 				metadata, err := probe.Read(ctx, tools.FFprobe, result.Path)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if len(metadata.Streams) != 3 || metadata.Streams[0].Codec != "h264" || metadata.Streams[0].Video == nil || metadata.Streams[0].Video.Width != cadenceFrameWidth || metadata.Streams[0].Video.Height != cadenceFrameHeight {
+					t.Fatalf("conversion changed video format or stream layout: %+v", metadata.Streams)
+				}
+				if test.fps != 0 {
+					for _, rate := range []*domain.Rational{metadata.Streams[0].Video.NominalFrameRate, metadata.Streams[0].Video.AverageFrameRate} {
+						if rate == nil || *rate != (domain.Rational{Numerator: test.fps, Denominator: 1}) {
+							t.Fatal("output FPS metadata disagrees with the selection")
+						}
+					}
 				}
 				observed := videoPacketTimes(t, ctx, tools.FFprobe, metadata)
 				var expected []time.Duration
@@ -125,7 +151,31 @@ func TestSoftwareExportFrameRates(t *testing.T) {
 						t.Fatalf("video frame %d is at %s, expected %s", n, at, expected[n])
 					}
 				}
+				if test.fps != 0 {
+					expectedEnd := time.Duration(test.frames) * time.Second / time.Duration(test.fps)
+					assertCadenceVideoDuration(t, ctx, tools.FFprobe, metadata, expectedEnd)
+				}
+				name := test.name + "-" + string(container)
+				decoded := decodeCadenceImages(t, ctx, workspace, tools.FFmpeg, result.Path, name, observed)
+				assertCadenceSelection(t, images[test.path], decoded, request.Project.Clips, test.fps, time.Duration(tick)+time.Nanosecond)
+				for slot, audio := range []struct {
+					rate, samples int64
+					channels      int
+					phase         time.Duration
+				}{{44100, 44541, 2, 400 * time.Millisecond}, {48000, 48480, 1, 300 * time.Millisecond}} {
+					stream := metadata.Streams[slot+1]
+					if stream.Codec != "aac" || stream.Audio == nil || stream.Audio.SampleRate == nil || *stream.Audio.SampleRate != audio.rate || stream.Audio.Channels != audio.channels {
+						t.Fatalf("output audio #%d changed its independent format: %+v", slot+1, stream)
+					}
+					onsets := decodeCadenceTones(t, ctx, workspace, tools.FFmpeg, result.Path, name, slot+1, audio.rate, audio.samples)
+					assertCadenceMarkers(t, fmt.Sprintf("audio #%d", slot+1), onsets, cadencePulseTimes(request.Project.Clips, audio.phase), time.Millisecond)
+				}
 			})
+		}
+	}
+	for path, original := range originals {
+		if hashFile(t, path) != original {
+			t.Fatal("frame-rate conversion modified a source")
 		}
 	}
 }
