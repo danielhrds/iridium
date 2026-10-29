@@ -62,6 +62,17 @@ func TestParseUnknownMetadata(t *testing.T) {
 	}
 }
 
+func TestParseVideoColor(t *testing.T) {
+	metadata, err := parse([]byte(`{"format":{"format_name":"mov"},"streams":[{"index":0,"codec_type":"video","pix_fmt":"yuv420p","color_range":"tv","color_space":"bt709","color_transfer":"bt709","color_primaries":"bt709"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	video := metadata.Streams[0].Video
+	if video.PixelFormat != "yuv420p" || video.ColorRange != "tv" || video.ColorSpace != "bt709" || video.ColorTransfer != "bt709" || video.ColorPrimaries != "bt709" {
+		t.Fatalf("video color information was lost: %+v", video)
+	}
+}
+
 func TestParseMalformedMetadata(t *testing.T) {
 	for _, data := range []string{
 		`{`, `null`, `{}`, metadataFixture + `{}`,

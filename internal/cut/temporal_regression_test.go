@@ -81,34 +81,44 @@ func TestReencodePreservesSourceTimeline(t *testing.T) {
 				}
 				offset += span[1] - span[0]
 			}
-			plan, err := reencode.BuildPlan(request, 1024)
-			if err != nil {
-				t.Fatal(err)
-			}
-			arguments := append(plan.FFmpegFilterArguments(), "-c:v", "ffv1", "-c:a", "pcm_s16le", "-f", "matroska")
-			encodingWorkspace, err := ffmpeg.NewWorkspace(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := encodingWorkspace.Close(); err != nil {
-					t.Error(err)
-				}
-			})
-			output, err := encodingWorkspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: arguments, OutputName: test.name + "-output.mkv"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			observed := decodedMarkers(t, ctx, workspace, tools.FFmpeg, output.OutputPath, test.name+"-output")
-			for stream := range expected {
-				if len(observed[stream]) != len(expected[stream]) {
-					t.Fatalf("stream #%d marker count=%d, expected %d", stream, len(observed[stream]), len(expected[stream]))
-				}
-				for index, at := range expected[stream] {
-					if absDuration(observed[stream][index]-at) > time.Millisecond {
-						t.Errorf("stream #%d marker #%d at %s, expected %s", stream, index, observed[stream][index], at)
+			for _, encoding := range []string{"ffv1", "mp4", "mkv"} {
+				t.Run(encoding, func(t *testing.T) {
+					var outputPath string
+					if encoding == "ffv1" {
+						plan, err := reencode.BuildPlan(request, 1024)
+						if err != nil {
+							t.Fatal(err)
+						}
+						arguments := append(plan.FFmpegFilterArguments(), "-c:v", "ffv1", "-c:a", "pcm_s16le", "-f", "matroska")
+						output, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: arguments, OutputName: test.name + "-lossless-output.mkv"})
+						if err != nil {
+							t.Fatal(err)
+						}
+						outputPath = output.OutputPath
+					} else {
+						request.Settings.Container = domain.Container(encoding)
+						plan, err := reencode.Prepare(ctx, tools, request, reencode.BuiltinProfiles()[1], reencode.Resources{BufferedFrames: 1024, Threads: 2})
+						if err != nil {
+							t.Fatal(err)
+						}
+						result, err := reencode.Export(ctx, plan, filepath.Join(t.TempDir(), "encoded."+encoding), nil)
+						if err != nil {
+							t.Fatal(err)
+						}
+						outputPath = result.Path
 					}
-				}
+					observed := decodedMarkers(t, ctx, workspace, tools.FFmpeg, outputPath, test.name+"-output-"+encoding)
+					for stream := range expected {
+						if len(observed[stream]) != len(expected[stream]) {
+							t.Fatalf("stream #%d marker count=%d, expected %d", stream, len(observed[stream]), len(expected[stream]))
+						}
+						for index, at := range expected[stream] {
+							if absDuration(observed[stream][index]-at) > time.Millisecond {
+								t.Errorf("stream #%d marker #%d at %s, expected %s", stream, index, observed[stream][index], at)
+							}
+						}
+					}
+				})
 			}
 		})
 	}

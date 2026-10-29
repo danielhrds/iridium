@@ -19,6 +19,11 @@ type rawFormat struct {
 }
 
 type rawStream struct {
+	PixelFormat       string            `json:"pix_fmt"`
+	ColorTransfer     string            `json:"color_transfer"`
+	ColorPrimaries    string            `json:"color_primaries"`
+	ColorSpace        string            `json:"color_space"`
+	ColorRange        string            `json:"color_range"`
 	Index             *int              `json:"index"`
 	Type              string            `json:"codec_type"`
 	Codec             string            `json:"codec_name"`
@@ -116,7 +121,11 @@ func normalizeStream(raw rawStream) (Stream, error) {
 	}
 	switch raw.Type {
 	case "video":
-		video := &Video{Width: raw.Width, Height: raw.Height, AttachedPicture: raw.Disposition.AttachedPicture != 0}
+		video := &Video{
+			Width: raw.Width, Height: raw.Height, AttachedPicture: raw.Disposition.AttachedPicture != 0,
+			PixelFormat: raw.PixelFormat, ColorRange: raw.ColorRange, ColorSpace: raw.ColorSpace,
+			ColorTransfer: raw.ColorTransfer, ColorPrimaries: raw.ColorPrimaries,
+		}
 		if raw.NALLengthSize != "" {
 			size, err := parseInteger(raw.NALLengthSize)
 			if err != nil || size == nil || *size < 1 || *size > 4 {

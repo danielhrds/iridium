@@ -2,6 +2,8 @@ package ffmpeg
 
 import (
 	"errors"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,10 +45,40 @@ func TestProgressResetsAbsentFields(t *testing.T) {
 	}
 }
 
+func TestProgressMicrosecondRange(t *testing.T) {
+	for _, test := range []struct {
+		micros    int64
+		available bool
+	}{
+		{math.MinInt64, false}, {math.MinInt64 + 1, false},
+		{-9223372036854776, false}, {-9223372036854775, true}, {0, true},
+		{9223372036854775, true}, {9223372036854776, false}, {math.MaxInt64, false},
+	} {
+		t.Run(strconv.FormatInt(test.micros, 10), func(t *testing.T) {
+			var updates []Progress
+			writer := progressWriter{publish: func(p Progress) { updates = append(updates, p) }, cancel: func() { t.Error("unrepresentable progress cancelled the process") }}
+			writer.Write([]byte("out_time_us=" + strconv.FormatInt(test.micros, 10) + "\nprogress=continue\nout_time_us=1000000\nprogress=end\n"))
+			if writer.err != nil || len(updates) != 2 {
+				t.Fatalf("progress failed: %+v %v", updates, writer.err)
+			}
+			first, last := updates[0], updates[1]
+			if (first.OutputTime != nil) != test.available {
+				t.Fatalf("incorrect duration representation: %+v", first)
+			}
+			if test.available && *first.OutputTime != time.Duration(test.micros)*time.Microsecond {
+				t.Fatal("progress time changed")
+			}
+			if last.OutputTime == nil || *last.OutputTime != time.Second || !last.Done {
+				t.Fatalf("progress did not recover: %+v", last)
+			}
+		})
+	}
+}
+
 func TestInvalidProgressCancels(t *testing.T) {
 	for _, input := range []string{
 		"not a record\n", "=value\n", "bad key=value\n", "frame=-1\n", "frame=oops\n",
-		"total_size=-2\n", "out_time_us=9223372036854775807\n", "out_time_us=-9223372036854775808\n",
+		"total_size=-2\n", "out_time_us=9223372036854775808\n", "out_time_us=-9223372036854775809\n",
 		"speed=NaNx\n", "speed=Infx\n", "speed=-1x\n", "progress=unknown\n",
 		"progress=end\nframe=2\n", strings.Repeat("x", progressLineLimit+1),
 	} {

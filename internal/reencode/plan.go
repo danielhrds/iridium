@@ -95,8 +95,20 @@ func (plan Plan) TargetDuration() domain.Timestamp    { return plan.targetDurati
 func (plan Plan) Segments() []Segment                 { return slices.Clone(plan.segments) }
 
 func (plan Plan) FFmpegFilterArguments() []string {
+	return plan.filterArguments(0)
+}
+
+func (plan Plan) filterArguments(threads int) []string {
 	arguments := []string{"-filter_buffered_frames", fmt.Sprint(plan.bufferedFrames)}
-	arguments = append(arguments, plan.inputArguments...)
+	for _, argument := range plan.inputArguments {
+		if argument == "-i" && threads > 0 {
+			arguments = append(arguments, "-threads", fmt.Sprint(threads))
+		}
+		arguments = append(arguments, argument)
+	}
+	if threads > 0 {
+		arguments = append(arguments, "-filter_complex_threads", fmt.Sprint(threads))
+	}
 	arguments = append(arguments, "-filter_complex", plan.filterGraph)
 	for _, outputMap := range plan.outputMaps {
 		arguments = append(arguments, "-map", outputMap)
@@ -138,12 +150,11 @@ func buildFilterGraph(request domain.ExportRequest, path string, segments []Segm
 	var inputs []string
 	for index, segment := range segments {
 		start := formatMicroseconds(segment.InputRange.Start.Ticks)
-		duration := formatMicroseconds(segment.InputRange.End.Ticks - segment.InputRange.Start.Ticks)
-		offset := formatMicroseconds(segment.OutputRange.Start.Ticks)
-		inputs = append(inputs, "-ss", start, "-t", duration, "-protocol_whitelist", "file", "-i", path)
-		fmt.Fprintf(&graph, "[%d:%d]trim=start=0:end=%s,settb=AVTB,setpts=PTS+(%s)/TB[vseg%d];", index, request.VideoStream, duration, offset, index)
+		end := formatMicroseconds(segment.InputRange.End.Ticks)
+		inputs = append(inputs, "-t", end, "-protocol_whitelist", "file", "-i", path)
+		fmt.Fprintf(&graph, "[%d:%d]trim=start=%s:end=%s,settb=AVTB,setpts=PTS-(%d)+(%d)[vseg%d];", index, request.VideoStream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index)
 		for audio, stream := range request.AudioStreams {
-			fmt.Fprintf(&graph, "[%d:%d]atrim=start=0:end=%s,asettb=AVTB,asetpts=PTS+(%s)/TB[aseg%d_%d];", index, stream, duration, offset, index, audio)
+			fmt.Fprintf(&graph, "[%d:%d]atrim=start=%s:end=%s,asettb=AVTB,asetpts=PTS-(%d)+(%d)[aseg%d_%d];", index, stream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index, audio)
 		}
 	}
 	for index := range segments {
@@ -156,7 +167,8 @@ func buildFilterGraph(request domain.ExportRequest, path string, segments []Segm
 		for index := range segments {
 			fmt.Fprintf(&graph, "[aseg%d_%d]", index, audio)
 		}
-		fmt.Fprintf(&graph, "ainterleave=nb_inputs=%d:duration=longest[aout%d]", len(segments), audio)
+		end := formatMicroseconds(segments[len(segments)-1].OutputRange.End.Ticks)
+		fmt.Fprintf(&graph, "ainterleave=nb_inputs=%d:duration=longest,aresample=async=1:first_pts=0,apad=whole_dur=%s,atrim=end=%s[aout%d]", len(segments), end, end, audio)
 		maps = append(maps, fmt.Sprintf("[aout%d]", audio))
 	}
 	return graph.String(), maps, inputs

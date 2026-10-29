@@ -12,7 +12,7 @@ import (
 
 const progressLineLimit = 4096
 
-// Optional fields are nil when omitted or reported as N/A. Snapshots are read-only.
+// Optional fields are nil when unavailable or outside their Go representation. Snapshots are read-only.
 type Progress struct {
 	Frame      *int64
 	OutputTime *time.Duration
@@ -96,10 +96,7 @@ func (writer *progressWriter) line(line string) error {
 			writer.current.Bytes = parsed
 		case "out_time_us":
 			writer.current.OutputTime = nil
-			if parsed != nil {
-				if *parsed > math.MaxInt64/int64(time.Microsecond) || *parsed < math.MinInt64/int64(time.Microsecond) {
-					return fmt.Errorf("out_time_us overflows duration")
-				}
+			if parsed != nil && *parsed <= math.MaxInt64/int64(time.Microsecond) && *parsed >= math.MinInt64/int64(time.Microsecond) {
 				duration := time.Duration(*parsed) * time.Microsecond
 				writer.current.OutputTime = &duration
 			}

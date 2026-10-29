@@ -37,6 +37,11 @@ type Stream struct {
 }
 
 type Video struct {
+	PixelFormat       string
+	ColorTransfer     string
+	ColorPrimaries    string
+	ColorSpace        string
+	ColorRange        string
 	NALLengthSize     int
 	Width             int
 	Height            int

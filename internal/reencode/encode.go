@@ -1,0 +1,306 @@
+package reencode
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"video-editor/internal/domain"
+	"video-editor/internal/ffmpeg"
+	"video-editor/internal/mediatools"
+	"video-editor/internal/probe"
+)
+
+type Resources struct{ BufferedFrames, Threads int }
+
+type StreamMapping struct {
+	SourceIndex, OutputIndex       int
+	Kind, SourceCodec, OutputCodec string
+	SampleRate                     int64
+	Channels                       int
+	Layout, Title, Language        string
+}
+
+type ExportPlan struct {
+	plan          Plan
+	profile       Profile
+	resources     Resources
+	tools         mediatools.Paths
+	identity      os.FileInfo
+	streams       []StreamMapping
+	video         probe.Video
+	videoTimeBase domain.Rational
+}
+
+type Update struct {
+	Stage      string
+	OutputTime time.Duration
+	Bytes      int64
+}
+type Result struct {
+	Path                 string
+	Duration             time.Duration
+	ContainerDuration    time.Duration
+	VideoStart, VideoEnd time.Duration
+	AudioSamples         []int64
+}
+
+func (p *ExportPlan) Timeline() Plan           { return p.plan }
+func (p *ExportPlan) Profile() Profile         { return p.profile }
+func (p *ExportPlan) Streams() []StreamMapping { return slices.Clone(p.streams) }
+
+func Prepare(parent context.Context, tools mediatools.Paths, request domain.ExportRequest, profile Profile, resources Resources) (*ExportPlan, error) {
+	if err := profile.Validate(); err != nil {
+		return nil, err
+	}
+	if resources.Threads < 1 || resources.Threads > 256 {
+		return nil, errors.New("software export requires 1–256 threads")
+	}
+	plan, err := BuildPlan(request, resources.BufferedFrames)
+	if err != nil {
+		return nil, err
+	}
+	identity, err := os.Stat(plan.InputPath())
+	if err != nil {
+		return nil, err
+	}
+	if !identity.Mode().IsRegular() {
+		return nil, errors.New("software export requires a regular source file")
+	}
+	ctx, cancel := context.WithTimeout(parent, 90*time.Second)
+	defer cancel()
+	report, err := mediatools.Inspect(ctx, tools)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range []string{profile.VideoEncoder, "rawvideo", "pcm_s32le"} {
+		if !hasCapability(report.Capabilities.Encoders, name) {
+			return nil, fmt.Errorf("required encoder %s is unavailable", name)
+		}
+	}
+	format := "mp4"
+	if plan.Container() == domain.MKV {
+		format = "matroska"
+	}
+	if !hasCapability(report.Capabilities.Muxers, format) {
+		return nil, fmt.Errorf("required muxer %s is unavailable", format)
+	}
+	metadata, err := probe.Read(ctx, report.FFprobe.Path, plan.InputPath())
+	if err != nil {
+		return nil, err
+	}
+	if metadata.Duration == nil {
+		return nil, errors.New("software export requires a known source duration")
+	}
+	for _, clip := range request.Project.Clips {
+		if err := clip.Range.Validate(domain.Timestamp{Ticks: int64(*metadata.Duration), TimeBase: domain.Rational{Numerator: 1, Denominator: int64(time.Second)}}); err != nil {
+			return nil, err
+		}
+	}
+	p := &ExportPlan{plan: plan, profile: profile, resources: resources, tools: mediatools.Paths{FFmpeg: report.FFmpeg.Path, FFprobe: report.FFprobe.Path}, identity: identity}
+	var rates []int64
+	if len(request.AudioStreams) > 0 {
+		if !hasCapability(report.Capabilities.Encoders, profile.AudioEncoder) {
+			return nil, errors.New("AAC encoder is unavailable")
+		}
+		rates, err = mediatools.EncoderSampleRates(ctx, p.tools.FFmpeg, profile.AudioEncoder)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for slot, index := range append([]int{request.VideoStream}, request.AudioStreams...) {
+		var source *probe.Stream
+		for n := range metadata.Streams {
+			if metadata.Streams[n].Index == index {
+				source = &metadata.Streams[n]
+				break
+			}
+		}
+		if source == nil {
+			return nil, fmt.Errorf("selected source stream #%d is missing", index)
+		}
+		mapping := StreamMapping{SourceIndex: index, OutputIndex: slot, Kind: source.Type, SourceCodec: source.Codec, Title: source.Title, Language: source.Language}
+		if slot == 0 {
+			if source.Video == nil || source.Video.AttachedPicture {
+				return nil, errors.New("selected stream is not playable video")
+			}
+			p.video = *source.Video
+			if source.TimeBase == nil {
+				return nil, errors.New("source video is missing its time base")
+			}
+			p.videoTimeBase = *source.TimeBase
+			if source.Video.Width <= 0 || source.Video.Height <= 0 || source.Video.Width%2 != 0 || source.Video.Height%2 != 0 {
+				return nil, errors.New("initial H.264 profiles require even source dimensions; resizing is not implemented yet")
+			}
+			if !slices.Contains([]string{"yuv420p", "nv12"}, source.Video.PixelFormat) || source.Video.ColorTransfer == "smpte2084" || source.Video.ColorTransfer == "arib-std-b67" {
+				return nil, errors.New("initial software profiles support 8-bit 4:2:0 SDR sources")
+			}
+			mapping.OutputCodec = "h264"
+		} else {
+			if source.Audio == nil || source.Audio.SampleRate == nil || source.Audio.Channels <= 0 {
+				return nil, fmt.Errorf("source audio #%d has incomplete format information", index)
+			}
+			if !slices.Contains(rates, *source.Audio.SampleRate) {
+				return nil, fmt.Errorf("AAC cannot preserve source #%d sample rate %d; resampling requires an explicit setting", index, *source.Audio.SampleRate)
+			}
+			if source.Audio.Channels > 2 && source.Audio.ChannelLayout == "" {
+				return nil, fmt.Errorf("source audio #%d needs an identified channel layout", index)
+			}
+			mapping.OutputCodec = "aac"
+			mapping.SampleRate = *source.Audio.SampleRate
+			mapping.Channels = source.Audio.Channels
+			mapping.Layout = source.Audio.ChannelLayout
+		}
+		p.streams = append(p.streams, mapping)
+	}
+	if err := p.checkSource(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func hasCapability(values []mediatools.Capability, name string) bool {
+	for _, value := range values {
+		if value.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *ExportPlan) checkSource() error {
+	current, err := os.Stat(p.plan.InputPath())
+	if err != nil || !os.SameFile(p.identity, current) || current.Size() != p.identity.Size() || !current.ModTime().Equal(p.identity.ModTime()) {
+		return errors.New("source changed since preparing software export")
+	}
+	return nil
+}
+
+func Export(parent context.Context, p *ExportPlan, destination string, notify func(Update)) (result Result, err error) {
+	if p == nil {
+		return result, errors.New("prepare software export first")
+	}
+	if err := p.checkSource(); err != nil {
+		return result, err
+	}
+	destination, err = filepath.Abs(destination)
+	if err != nil {
+		return result, err
+	}
+	if !strings.EqualFold(filepath.Ext(destination), "."+string(p.plan.Container())) {
+		return result, errors.New("destination extension must match the selected container")
+	}
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		return result, errors.New("destination already exists or cannot be inspected")
+	}
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	defer cancel()
+	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, workspace.Close()) }()
+	reference, err := p.run(ctx, workspace, "Reading selected source timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: append(p.plan.filterArguments(p.resources.Threads), "-enc_time_base:v", "filter", "-c:v", "rawvideo", "-threads:v", fmt.Sprint(p.resources.Threads), "-pix_fmt", p.profile.PixelFormat, "-c:a", "pcm_s32le", "-f", "framehash"), OutputName: "source-timeline.sha256"}, notify)
+	if err != nil {
+		return result, err
+	}
+	arguments := append(p.plan.filterArguments(p.resources.Threads), p.profile.arguments(p.resources.Threads)...)
+	arguments = append(arguments, "-map_metadata", "-1", "-map_chapters", "-1", "-avoid_negative_ts", "disabled")
+	for _, property := range [][2]string{{"-color_range", p.video.ColorRange}, {"-colorspace", p.video.ColorSpace}, {"-color_primaries", p.video.ColorPrimaries}, {"-color_trc", p.video.ColorTransfer}} {
+		if property[1] != "" && property[1] != "unknown" {
+			arguments = append(arguments, property[0], property[1])
+		}
+	}
+	if p.video.ColorRange == "tv" || p.video.ColorRange == "pc" {
+		fullRange := 0
+		if p.video.ColorRange == "pc" {
+			fullRange = 1
+		}
+		arguments = append(arguments, "-bsf:v", fmt.Sprintf("h264_metadata=video_full_range_flag=%d", fullRange))
+	}
+	for _, stream := range p.streams {
+		if stream.Kind == "audio" {
+			arguments = append(arguments, fmt.Sprintf("-ar:%d", stream.OutputIndex), fmt.Sprint(stream.SampleRate), fmt.Sprintf("-ac:%d", stream.OutputIndex), fmt.Sprint(stream.Channels))
+		}
+		if stream.Title != "" {
+			arguments = append(arguments, fmt.Sprintf("-metadata:s:%d", stream.OutputIndex), "title="+stream.Title)
+		}
+		if stream.Language != "" {
+			arguments = append(arguments, fmt.Sprintf("-metadata:s:%d", stream.OutputIndex), "language="+stream.Language)
+		}
+	}
+	format := "mp4"
+	if p.plan.Container() == domain.MKV {
+		format = "matroska"
+	}
+	arguments = append(arguments, "-f", format)
+	output, err := p.run(ctx, workspace, "Encoding H.264 / AAC", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded." + string(p.plan.Container())}, notify)
+	if err != nil {
+		return result, err
+	}
+	decoded, err := p.run(ctx, workspace, "Checking encoded timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: []string{"-v", "error", "-xerror", "-err_detect", "explode", "-copyts", "-threads", fmt.Sprint(p.resources.Threads), "-protocol_whitelist", "file", "-i", output.OutputPath, "-map", "0:v", "-map", "0:a?", "-fps_mode:v", "passthrough", "-enc_time_base:v", "filter", "-c:v", "rawvideo", "-threads:v", fmt.Sprint(p.resources.Threads), "-c:a", "pcm_s32le", "-f", "framehash"}, OutputName: "encoded-timeline.sha256"}, notify)
+	if err != nil {
+		return result, fmt.Errorf("software output decoding: %w", err)
+	}
+	metadata, err := probe.Read(ctx, p.tools.FFprobe, output.OutputPath)
+	if err != nil {
+		return result, err
+	}
+	result, err = p.verify(ctx, reference.OutputPath, decoded.OutputPath, metadata)
+	if err != nil {
+		return Result{}, err
+	}
+	if err = p.checkSource(); err != nil {
+		return Result{}, err
+	}
+	if err = ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if err = os.Link(output.OutputPath, destination); err != nil {
+		return Result{}, fmt.Errorf("cannot publish software export without overwriting: %w", err)
+	}
+	result.Path = destination
+	return result, nil
+}
+
+func (p *ExportPlan) run(ctx context.Context, workspace *ffmpeg.Workspace, stage string, request ffmpeg.Request, notify func(Update)) (ffmpeg.Result, error) {
+	if notify == nil {
+		return workspace.Run(ctx, request)
+	}
+	select {
+	case <-workspace.Updates():
+	default:
+	}
+	notify(Update{Stage: stage})
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case value, ok := <-workspace.Updates():
+				if !ok {
+					return
+				}
+				update := Update{Stage: stage}
+				if value.OutputTime != nil {
+					update.OutputTime = *value.OutputTime
+				}
+				if value.Bytes != nil {
+					update.Bytes = *value.Bytes
+				}
+				notify(update)
+			case <-stop:
+				return
+			}
+		}
+	}()
+	result, err := workspace.Run(ctx, request)
+	close(stop)
+	<-done
+	return result, err
+}
