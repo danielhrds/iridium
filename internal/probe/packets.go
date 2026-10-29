@@ -19,6 +19,7 @@ type Packet struct {
 	PTS      *int64           `json:"pts"`
 	DTS      *int64           `json:"dts"`
 	Duration *int64           `json:"duration"`
+	Size     *int64           `json:"size,string"`
 	Flags    string           `json:"flags"`
 	Data     string           `json:"data"`
 	Hash     string           `json:"data_hash"`
@@ -132,7 +133,7 @@ func packetQuery(parent context.Context, executable, path string, options []stri
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	entries := "packet=stream_index,pts,dts,duration,flags"
+	entries := "packet=stream_index,pts,dts,duration,size,flags"
 	data := false
 	for _, option := range options {
 		if option == "-show_data" {

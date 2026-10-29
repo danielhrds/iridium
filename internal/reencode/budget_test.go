@@ -141,3 +141,42 @@ func TestSizeBudgetFeasibilityAndIntegerLimits(t *testing.T) {
 		t.Fatalf("PCM budget overflowed instead of rejecting an infeasible target: %v", err)
 	}
 }
+
+func TestRetryVideoBitrateBudget(t *testing.T) {
+	for _, test := range []struct {
+		name                                string
+		maximum, available, actual, payload int64
+		previous, expected                  int
+	}{
+		{"video overshoot", 1_000_000, 800_000, 1_100_000, 900_000, 800, 702},
+		{"audio and overhead grew", 1_000_000, 800_000, 1_200_000, 600_000, 800, 520},
+		{"retain initial reserve", 1_000_000, 200_000, 1_100_000, 500_000, 400, 160},
+		{"large products", 5_000_000_000_000_000_000, 4_000_000_000_000_000_000, 9_000_000_000_000_000_000, 8_000_000_000_000_000_000, 1_000_000, 493_750},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			budget := BitrateBudget{MaxBytes: test.maximum, VideoBytes: test.available}
+			kbps, err := budget.retryVideoKbps(test.previous, test.actual, test.payload)
+			if err != nil || kbps != test.expected || kbps >= test.previous {
+				t.Fatalf("got %d kbit/s, %v; expected %d below %d", kbps, err, test.expected, test.previous)
+			}
+		})
+	}
+	budget := BitrateBudget{MaxBytes: 1_000_000, VideoBytes: 800_000}
+	for _, test := range []struct {
+		name            string
+		previous        int
+		actual, payload int64
+	}{
+		{"already within limit", 800, 1_000_000, 900_000},
+		{"missing payload", 800, 1_100_000, 0},
+		{"impossible payload", 800, 1_100_000, 1_200_000},
+		{"fixed bytes exhaust limit", 800, 1_100_000, 100_000},
+		{"no lower supported bitrate", 1, 1_100_000, 900_000},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := budget.retryVideoKbps(test.previous, test.actual, test.payload); err == nil {
+				t.Fatal("unusable retry budget was accepted")
+			}
+		})
+	}
+}

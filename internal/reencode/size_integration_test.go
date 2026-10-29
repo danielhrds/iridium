@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -191,5 +192,126 @@ func TestSizeControlledPassFailureCleanup(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSizeControlledRetry(t *testing.T) {
+	ctx, tools, workspace := integrationWorkspace(t)
+	source := encodedFixture(t, ctx, workspace, tools.FFmpeg)
+	original := hashFile(t, source)
+	parameters := filepath.Join(workspace.Directory(), "video-padding.bsf")
+	if err := os.WriteFile(parameters, []byte("h264_metadata=sei_user_data=00112233445566778899aabbccddeeff+"+strings.Repeat("p", 200_000)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, outcome := range []string{"success", "oversize-again", "cancel", "corrupt", "collision"} {
+		t.Run(outcome, func(t *testing.T) {
+			request := planRequest(source)
+			request.Settings.Container = domain.MP4
+			request.Settings.FrameRate = new(domain.Rational{Numerator: 60, Denominator: 1})
+			request.Settings.MaxBytes = new(int64(200_000))
+			plan, err := Prepare(ctx, tools, request, BuiltinProfiles()[1], Resources{BufferedFrames: 128, Threads: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile := plan.Profile()
+			dir := t.TempDir()
+			output := filepath.Join(dir, "retry espaço.mp4")
+			child, cancel := context.WithCancel(ctx)
+			defer cancel()
+			checks, retrySeen := 0, false
+			lastStage := ""
+			result, err := Export(child, plan, output, func(update Update) {
+				if update.Stage == lastStage {
+					return
+				}
+				lastStage = update.Stage
+				if strings.HasPrefix(update.Stage, "Retry 2/2: ") {
+					retrySeen = true
+					if outcome == "cancel" {
+						cancel()
+					}
+				}
+				if !strings.HasSuffix(update.Stage, "Checking encoded timeline") {
+					return
+				}
+				checks++
+				files, _ := filepath.Glob(filepath.Join(dir, "video-editor-*", "encoded.mp4"))
+				if len(files) != 1 {
+					t.Errorf("expected one pending candidate, got %v", files)
+					return
+				}
+				if checks == 1 || outcome == "oversize-again" {
+					padded, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{"-copyts", "-i", files[0], "-map", "0", "-c", "copy", "-/bsf:v", parameters, "-avoid_negative_ts", "disabled", "-f", "mp4"}, OutputName: fmt.Sprintf("%s-%d.mp4", outcome, checks)})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					data, err := os.ReadFile(padded.OutputPath)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					if err := os.WriteFile(files[0], data, 0600); err != nil {
+						t.Error(err)
+					}
+				} else if outcome == "corrupt" {
+					if err := os.WriteFile(files[0], []byte("invalid media"), 0600); err != nil {
+						t.Error(err)
+					}
+				} else if outcome == "collision" {
+					if err := os.WriteFile(output, []byte("keep existing data"), 0600); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			if !retrySeen || checks > 2 || outcome != "cancel" && checks != 2 {
+				t.Fatalf("retry was skipped or exceeded its bound: checks=%d, retry=%t, error=%v", checks, retrySeen, err)
+			}
+			if outcome == "success" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				info, err := os.Stat(output)
+				if err != nil || result.Bytes != info.Size() || result.Bytes > 200_000 || result.Attempts != 2 || !slices.Equal(result.AudioSamples, []int64{88200, 96000}) {
+					t.Fatalf("retry changed size or stream duration: %+v, %v", result, err)
+				}
+				metadata, err := probe.Read(ctx, tools.FFprobe, output)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(videoPacketTimes(t, ctx, tools.FFprobe, metadata)) != 120 {
+					t.Fatal("retry changed the 60 FPS frame count")
+				}
+			} else {
+				if err == nil || result.Path != "" {
+					t.Fatal("failed retry published a successful result")
+				}
+				diagnostic := map[string]string{"oversize-again": "after 2 encoding attempts", "corrupt": "output decoding", "collision": "cannot publish"}[outcome]
+				if outcome == "cancel" {
+					if !errors.Is(err, context.Canceled) {
+						t.Fatalf("retry cancellation was lost: %v", err)
+					}
+				} else if !strings.Contains(err.Error(), diagnostic) {
+					t.Fatalf("expected %q, got %v", diagnostic, err)
+				}
+				if outcome == "collision" {
+					data, err := os.ReadFile(output)
+					if err != nil || string(data) != "keep existing data" {
+						t.Fatal("retry replaced an existing destination")
+					}
+				} else if _, err := os.Stat(output); !os.IsNotExist(err) {
+					t.Fatal("failed retry left a destination file")
+				}
+			}
+			if plan.Profile() != profile || plan.Timeline().MaxBytes() != 200_000 {
+				t.Fatal("retry mutated the prepared export settings")
+			}
+			if files, _ := filepath.Glob(filepath.Join(dir, "video-editor-*")); len(files) != 0 {
+				t.Fatalf("retry retained temporary workspaces: %v", files)
+			}
+		})
+	}
+	if hashFile(t, source) != original {
+		t.Fatal("retry modified the source file")
 	}
 }

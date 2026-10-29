@@ -44,6 +44,8 @@ type Update struct {
 }
 type Result struct {
 	Path                 string
+	Bytes                int64
+	Attempts             int
 	Duration             time.Duration
 	ContainerDuration    time.Duration
 	VideoStart, VideoEnd time.Duration
@@ -215,31 +217,98 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
-	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
+	referenceWorkspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
 	if err != nil {
 		return result, err
 	}
-	defer func() { err = errors.Join(err, workspace.Close()) }()
-	reference, err := p.run(ctx, workspace, "Reading selected source timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: append(p.plan.filterArguments(p.resources.Threads), "-enc_time_base:v", "filter", "-c:v", "rawvideo", "-threads:v", fmt.Sprint(p.resources.Threads), "-pix_fmt", p.profile.PixelFormat, "-c:a", "pcm_s32le", "-f", "framehash"), OutputName: "source-timeline.sha256"}, notify)
+	closeWorkspace := func(workspace *ffmpeg.Workspace) { err = errors.Join(err, workspace.Close()) }
+	defer closeWorkspace(referenceWorkspace)
+	reference, err := p.run(ctx, referenceWorkspace, "Reading selected source timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: append(p.plan.filterArguments(p.resources.Threads), "-enc_time_base:v", "filter", "-c:v", "rawvideo", "-threads:v", fmt.Sprint(p.resources.Threads), "-pix_fmt", p.profile.PixelFormat, "-c:a", "pcm_s32le", "-f", "framehash"), OutputName: "source-timeline.sha256"}, notify)
 	if err != nil {
 		return result, err
 	}
-	profile, pass := p.profile, 0
+	profile := p.profile
+	var budget BitrateBudget
 	if p.plan.maxBytes > 0 {
 		end, err := referenceVideoEnd(ctx, reference.OutputPath, len(p.streams))
 		if err != nil {
 			return result, err
 		}
-		budget, err := p.sizeBudgetForVideoDuration(p.plan.maxBytes, end)
+		budget, err = p.sizeBudgetForVideoDuration(p.plan.maxBytes, end)
 		if err != nil {
 			return result, err
 		}
 		profile.VideoKbps = budget.VideoKbps
+	}
+	for attempt := 1; attempt <= maxEncodingAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		if err := p.checkSource(); err != nil {
+			return Result{}, err
+		}
+		workspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
+		if err != nil {
+			return Result{}, err
+		}
+		defer closeWorkspace(workspace)
+		attemptNotify := notify
+		if attempt > 1 && notify != nil {
+			attemptNotify = func(update Update) {
+				update.Stage = fmt.Sprintf("Retry %d/%d: %s", attempt, maxEncodingAttempts, update.Stage)
+				notify(update)
+			}
+		}
+		output, result, err := p.encodeAttempt(ctx, workspace, profile, reference.OutputPath, attemptNotify)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := p.checkSource(); err != nil {
+			return Result{}, err
+		}
+		info, err := os.Stat(output)
+		if err != nil {
+			return Result{}, err
+		}
+		if p.plan.maxBytes > 0 && info.Size() > p.plan.maxBytes {
+			sizeError := fmt.Errorf("encoded output is %d bytes, above the %d-byte maximum", info.Size(), p.plan.maxBytes)
+			if attempt == maxEncodingAttempts {
+				return Result{}, fmt.Errorf("%w after %d encoding attempts; increase the limit, shorten the edit or change audio settings", sizeError, attempt)
+			}
+			videoBytes, err := videoPayloadBytes(ctx, p.tools.FFprobe, output)
+			if err != nil {
+				return Result{}, err
+			}
+			kbps, err := budget.retryVideoKbps(profile.VideoKbps, info.Size(), videoBytes)
+			if err != nil {
+				return Result{}, fmt.Errorf("%w; cannot retry: %w", sizeError, err)
+			}
+			if err := workspace.Close(); err != nil {
+				return Result{}, err
+			}
+			profile.VideoKbps = kbps
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		if err := os.Link(output, destination); err != nil {
+			return Result{}, fmt.Errorf("cannot publish software export without overwriting: %w", err)
+		}
+		result.Path, result.Bytes, result.Attempts = destination, info.Size(), attempt
+		return result, nil
+	}
+	return Result{}, errors.New("software export exhausted its encoding attempts")
+}
+
+func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Workspace, profile Profile, referencePath string, notify func(Update)) (path string, result Result, err error) {
+	pass := 0
+	if p.plan.maxBytes > 0 {
 		videoPlan := p.plan.videoOnly(p.streams[0].SourceIndex, profile.Resolution)
 		arguments := append(videoPlan.filterArguments(p.resources.Threads), profile.videoArguments(p.resources.Threads, 1, p.frameRateHint())...)
 		arguments = append(arguments, "-an", "-f", "null")
 		if _, err := p.run(ctx, workspace, "Encoding "+profile.VideoName()+" (pass 1/2)", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "analysis.null"}, notify); err != nil {
-			return result, err
+			return "", result, err
 		}
 		pass = 2
 	}
@@ -253,40 +322,21 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 	}
 	output, err := p.run(ctx, workspace, stage, ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded." + string(p.plan.Container())}, notify)
 	if err != nil {
-		return result, err
+		return "", result, err
 	}
 	decoded, err := p.run(ctx, workspace, "Checking encoded timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: []string{"-v", "error", "-xerror", "-err_detect", "explode", "-copyts", "-threads", fmt.Sprint(p.resources.Threads), "-protocol_whitelist", "file", "-i", output.OutputPath, "-map", "0:v", "-map", "0:a?", "-fps_mode:v", "passthrough", "-enc_time_base:v", "filter", "-c:v", "rawvideo", "-threads:v", fmt.Sprint(p.resources.Threads), "-c:a", "pcm_s32le", "-f", "framehash"}, OutputName: "encoded-timeline.sha256"}, notify)
 	if err != nil {
-		return result, fmt.Errorf("software output decoding: %w", err)
+		return "", result, fmt.Errorf("software output decoding: %w", err)
 	}
 	metadata, err := probe.Read(ctx, p.tools.FFprobe, output.OutputPath)
 	if err != nil {
-		return result, err
+		return "", result, err
 	}
-	result, err = p.verify(ctx, reference.OutputPath, decoded.OutputPath, metadata)
+	result, err = p.verify(ctx, referencePath, decoded.OutputPath, metadata)
 	if err != nil {
-		return Result{}, err
+		return "", Result{}, err
 	}
-	if err = p.checkSource(); err != nil {
-		return Result{}, err
-	}
-	if err = ctx.Err(); err != nil {
-		return Result{}, err
-	}
-	if p.plan.maxBytes > 0 {
-		info, err := os.Stat(output.OutputPath)
-		if err != nil {
-			return Result{}, err
-		}
-		if info.Size() > p.plan.maxBytes {
-			return Result{}, fmt.Errorf("encoded output is %d bytes, above the %d-byte maximum; increase the limit or reduce audio bitrate", info.Size(), p.plan.maxBytes)
-		}
-	}
-	if err = os.Link(output.OutputPath, destination); err != nil {
-		return Result{}, fmt.Errorf("cannot publish software export without overwriting: %w", err)
-	}
-	result.Path = destination
-	return result, nil
+	return output.OutputPath, result, nil
 }
 
 func (p *ExportPlan) outputArguments(profile Profile, pass int) []string {

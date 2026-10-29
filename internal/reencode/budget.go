@@ -45,9 +45,7 @@ func (p *ExportPlan) sizeBudgetForVideoDuration(maxBytes int64, videoDuration do
 	if err != nil {
 		return BitrateBudget{}, err
 	}
-	reserve := new(big.Rat).SetFrac(big.NewInt(maxBytes), big.NewInt(100))
-	reserve.Mul(reserve, big.NewRat(containerReservePercent, 1))
-	budget.OverheadBytes = containerHeaderReserveBytes + ceilBudgetValue(reserve).Int64()
+	budget.OverheadBytes = containerHeaderReserveBytes + containerPercentageReserve(maxBytes).Int64()
 	if budget.OverheadBytes >= maxBytes {
 		return BitrateBudget{}, fmt.Errorf("maximum size of %d bytes cannot cover the %d-byte container reserve; increase the size limit", maxBytes, budget.OverheadBytes)
 	}
@@ -107,6 +105,34 @@ func (p *ExportPlan) audioBudgetBytes(seconds *big.Rat, stream StreamMapping) (*
 	default:
 		return nil, errors.New("size budgeting supports AAC or PCM 16-bit audio")
 	}
+}
+
+func (budget BitrateBudget) retryVideoKbps(previousKbps int, actualBytes, videoBytes int64) (int, error) {
+	if actualBytes <= budget.MaxBytes || videoBytes <= 0 || videoBytes > actualBytes {
+		return 0, errors.New("cannot calculate a retry budget from incomplete output sizes")
+	}
+	reserve := containerPercentageReserve(budget.MaxBytes)
+	reserve.Add(reserve, big.NewInt(actualBytes-videoBytes))
+	initialReserve := big.NewInt(budget.MaxBytes - budget.VideoBytes)
+	if reserve.Cmp(initialReserve) < 0 {
+		reserve.Set(initialReserve)
+	}
+	available := new(big.Int).Sub(big.NewInt(budget.MaxBytes), reserve)
+	if available.Sign() <= 0 {
+		return 0, errors.New("audio and measured container overhead leave no video budget for a retry; increase the limit or change audio settings")
+	}
+	kbps := available.Mul(available, big.NewInt(int64(previousKbps)))
+	kbps.Quo(kbps, big.NewInt(videoBytes))
+	if kbps.Cmp(big.NewInt(minVideoKbps)) < 0 {
+		return 0, errors.New("retry would require less than the minimum video bitrate; increase the limit, shorten the edit or change audio settings")
+	}
+	return int(kbps.Int64()), nil
+}
+
+func containerPercentageReserve(maxBytes int64) *big.Int {
+	reserve := new(big.Rat).SetFrac(big.NewInt(maxBytes), big.NewInt(100))
+	reserve.Mul(reserve, big.NewRat(containerReservePercent, 1))
+	return ceilBudgetValue(reserve)
 }
 
 func ceilBudgetValue(value *big.Rat) *big.Int {
