@@ -90,3 +90,25 @@ func TestInvalidExport(t *testing.T) {
 		})
 	}
 }
+
+func TestParseMegabytes(t *testing.T) {
+	for _, test := range []struct {
+		input string
+		bytes int64
+	}{
+		{"20", 20_000_000}, {"50", 50_000_000}, {"200", 200_000_000}, {"500", 500_000_000},
+		{" 12.3456789 ", 12_345_678}, {"1.000001", 1_000_001}, {".0000019", 1},
+		{"020", 20_000_000}, {"00008.000001", 8_000_001},
+		{"9223372036854.775807", 9_223_372_036_854_775_807},
+	} {
+		bytes, err := ParseMegabytes(test.input)
+		if err != nil || bytes != test.bytes {
+			t.Fatalf("%q: got %d bytes, %v; expected %d", test.input, bytes, err, test.bytes)
+		}
+	}
+	for _, input := range []string{"", ".", "0", "-1", "NaN", "Inf", "1/2", "0x10", "1e10", "1..2", "0.0000009", "9223372036854.775808"} {
+		if _, err := ParseMegabytes(input); err == nil {
+			t.Errorf("invalid MB value %q was accepted", input)
+		}
+	}
+}

@@ -13,6 +13,9 @@ type RateControl string
 const (
 	Quality        RateControl = "quality"
 	AverageBitrate RateControl = "average_bitrate"
+
+	minVideoKbps = 1
+	maxVideoKbps = 1_000_000
 )
 
 type Resolution struct{ Width, Height int }
@@ -63,8 +66,8 @@ func (p Profile) Validate() error {
 			return errors.New("video CRF must be between 0 and 51")
 		}
 	case AverageBitrate:
-		if p.VideoKbps < 1 || p.VideoKbps > 1_000_000 {
-			return errors.New("average video bitrate must be between 1 and 1000000 kbit/s")
+		if p.VideoKbps < minVideoKbps || p.VideoKbps > maxVideoKbps {
+			return fmt.Errorf("average video bitrate must be between %d and %d kbit/s", minVideoKbps, maxVideoKbps)
 		}
 	default:
 		return errors.New("unsupported video rate-control mode")
