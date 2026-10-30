@@ -62,17 +62,16 @@ func (v *Preview) DrawEditor() {
 		imgui.InternalDockBuilderAddNodeV(dock, imgui.DockNodeFlags(imgui.DockNodeFlagsDockSpace))
 		imgui.InternalDockBuilderSetNodePos(dock, viewport.WorkPos())
 		imgui.InternalDockBuilderSetNodeSize(dock, viewport.WorkSize())
-		var top, bottom imgui.ID
-		imgui.InternalDockBuilderSplitNode(dock, imgui.DirDown, .4, &bottom, &top)
-		imgui.InternalDockBuilderDockWindow("Preview", top)
+		workspace := dock
 		if !compact {
-			var timeline, inspector imgui.ID
-			imgui.InternalDockBuilderSplitNode(bottom, imgui.DirRight, .32, &inspector, &timeline)
-			imgui.InternalDockBuilderDockWindow("Timeline", timeline)
+			var inspector imgui.ID
+			imgui.InternalDockBuilderSplitNode(dock, imgui.DirRight, .32, &inspector, &workspace)
 			imgui.InternalDockBuilderDockWindow("Properties", inspector)
-		} else {
-			imgui.InternalDockBuilderDockWindow("Timeline", bottom)
 		}
+		var preview, timeline imgui.ID
+		imgui.InternalDockBuilderSplitNode(workspace, imgui.DirDown, .4, &timeline, &preview)
+		imgui.InternalDockBuilderDockWindow("Preview", preview)
+		imgui.InternalDockBuilderDockWindow("Timeline", timeline)
 		imgui.InternalDockBuilderFinish(dock)
 		l.rebuild = false
 	}

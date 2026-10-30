@@ -113,10 +113,10 @@ func (v *Preview) DrawTimeline() {
 		return left + float32(float64(position-u.viewport.start)/float64(span))*trackWidth
 	}
 	draw := imgui.WindowDrawList()
-	draw.PushClipRect(origin, imgui.Vec2{X: origin.X + width, Y: origin.Y + height})
+	draw.PushClipRectV(origin, imgui.Vec2{X: origin.X + width, Y: origin.Y + height}, true)
 	draw.AddRectFilled(origin, imgui.Vec2{X: origin.X + width, Y: origin.Y + height}, imgui.ColorU32Col(imgui.ColFrameBg))
 	draw.AddTextVec2(imgui.Vec2{X: origin.X, Y: origin.Y + rulerHeight + imgui.FrameHeight()}, imgui.ColorU32Col(imgui.ColText), "V1 Video")
-	draw.PushClipRect(imgui.Vec2{X: left, Y: origin.Y}, imgui.Vec2{X: left + trackWidth, Y: origin.Y + height})
+	draw.PushClipRectV(imgui.Vec2{X: left, Y: origin.Y}, imgui.Vec2{X: left + trackWidth, Y: origin.Y + height}, true)
 	if span > 0 {
 		spacing := imgui.CalcTextSize("00:00:00.000000").X + imgui.FrameHeight()
 		step := timelineTickStep(max(1, time.Duration(float64(span)*float64(spacing/trackWidth))))
@@ -148,7 +148,7 @@ func (v *Preview) DrawTimeline() {
 			color = imgui.ColHeaderActive
 		}
 		draw.AddRectFilled(imgui.Vec2{X: x1 + 1, Y: top}, imgui.Vec2{X: max(x1+1, x2-1), Y: bottom}, imgui.ColorU32Col(color))
-		draw.PushClipRect(imgui.Vec2{X: x1 + 3, Y: top}, imgui.Vec2{X: max(x1+3, x2-3), Y: bottom})
+		draw.PushClipRectV(imgui.Vec2{X: x1 + 3, Y: top}, imgui.Vec2{X: max(x1+3, x2-3), Y: bottom}, true)
 		draw.AddTextVec2(imgui.Vec2{X: x1 + 5, Y: top + 4}, imgui.ColorU32Col(imgui.ColText), fmt.Sprintf("Clip %d", index+1))
 		if x2-x1 > imgui.CalcTextSize("00:00:00.000 - 00:00:00.000").X+10 {
 			draw.AddTextVec2(imgui.Vec2{X: x1 + 5, Y: top + imgui.FrameHeight()}, imgui.ColorU32Col(imgui.ColText), timecode(clip.SourceStart, true)+" - "+timecode(clip.SourceEnd, true))

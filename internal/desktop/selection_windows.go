@@ -255,7 +255,7 @@ func (v *Preview) drawSelectionBar(interactive bool) {
 		in, out = project(u.rangeValue.start()), project(u.rangeValue.end())
 	}
 	draw := imgui.WindowDrawList()
-	draw.PushClipRect(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y})
+	draw.PushClipRectV(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, true)
 	top, bottom := origin.Y+size.Y/3, origin.Y+size.Y*2/3
 	draw.AddRectFilled(imgui.Vec2{X: left, Y: top}, imgui.Vec2{X: left + width, Y: bottom}, imgui.ColorU32Col(imgui.ColFrameBg))
 	if u.rangeValue.ready() {

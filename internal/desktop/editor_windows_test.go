@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -105,7 +106,11 @@ func TestEditorTimeline(t *testing.T) {
 		tolerance := imgui.FrameHeight()
 		right := inspector.Pos().X + inspector.Size().X
 		bottom := timeline.Pos().Y + timeline.Size().Y
-		return preview.Size().X >= size.X-tolerance &&
+		return math.Abs(float64(preview.Pos().Y-inspector.Pos().Y)) <= float64(tolerance) &&
+			math.Abs(float64(preview.Pos().X-timeline.Pos().X)) <= float64(tolerance) &&
+			math.Abs(float64(preview.Size().X-timeline.Size().X)) <= float64(tolerance) &&
+			math.Abs(float64(preview.Pos().X+preview.Size().X-inspector.Pos().X)) <= float64(tolerance) &&
+			math.Abs(float64(inspector.Pos().Y+inspector.Size().Y-bottom)) <= float64(tolerance) &&
 			right >= origin.X+size.X-tolerance && right <= origin.X+size.X+tolerance &&
 			bottom >= origin.Y+size.Y-tolerance && bottom <= origin.Y+size.Y+tolerance
 	}
@@ -113,5 +118,32 @@ func TestEditorTimeline(t *testing.T) {
 	h.wait(func() bool { return imgui.MainViewport().Size() != restoredSize && layoutFits() })
 	smokeWindow(2, 0, 0)
 	h.wait(func() bool { return imgui.MainViewport().Size() == restoredSize && layoutFits() })
-	t.Log("native dock layout, source mapping, ruler seek, stationary drag, viewport culling, compact export access and maximize/restore passed")
+	scrolled := false
+	h.after = func() {
+		imgui.SetNextWindowPos(imgui.Vec2{X: 40, Y: 120})
+		imgui.SetNextWindowSize(imgui.Vec2{X: 400, Y: 200})
+		imgui.BeginV("Selection clipping", nil, imgui.WindowFlagsNoDecoration|imgui.WindowFlagsNoSavedSettings)
+		if imgui.BeginChildStrV("##scrolling selection", imgui.Vec2{Y: 100}, 0, 0) {
+			draw := imgui.WindowDrawList()
+			clipMin, clipMax := draw.ClipRectMin(), draw.ClipRectMax()
+			draw.AddDrawCmd()
+			first := len(draw.Commands()) - 1
+			v.drawSelectionBar(false)
+			if imgui.ScrollY() > 0 {
+				for _, command := range draw.Commands()[first:] {
+					clip := command.ClipRect()
+					if command.ElemCount() > 0 && (clip.X < clipMin.X || clip.Y < clipMin.Y || clip.Z > clipMax.X || clip.W > clipMax.Y) {
+						t.Fatal("scrolled selection draws outside its panel")
+					}
+				}
+				scrolled = true
+			}
+			imgui.Dummy(imgui.Vec2{Y: 300})
+			imgui.SetScrollYFloat(imgui.FrameHeight() / 2)
+		}
+		imgui.EndChild()
+		imgui.End()
+	}
+	h.wait(func() bool { return scrolled })
+	t.Log("native sidebar layout, source mapping, ruler seek, stationary drag, viewport culling, compact export access, maximize/restore and scrolled selection clipping passed")
 }

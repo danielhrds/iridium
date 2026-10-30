@@ -228,7 +228,7 @@ func (v *Preview) Draw() {
 		points[i] = imgui.Vec2{X: origin.X + float32(p.X), Y: origin.Y + float32(p.Y)}
 	}
 	draw := imgui.WindowDrawList()
-	draw.PushClipRect(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y})
+	draw.PushClipRectV(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, true)
 	draw.AddRectFilled(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, 0xff000000)
 	draw.AddImageQuadV(*v.texture, points[0], points[1], points[2], points[3], imgui.Vec2{}, imgui.Vec2{X: 1}, imgui.Vec2{X: 1, Y: 1}, imgui.Vec2{Y: 1}, 0xffffffff)
 	draw.PopClipRect()
