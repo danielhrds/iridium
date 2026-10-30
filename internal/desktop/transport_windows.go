@@ -36,6 +36,7 @@ func (v *Preview) Seek(position time.Duration) uint64 {
 	id := v.player.Seek(position)
 	if id != 0 {
 		v.seekFinish = id
+		v.seekTarget = position
 		v.seekPosition = float32(position.Seconds())
 	}
 	return id
@@ -43,7 +44,7 @@ func (v *Preview) Seek(position time.Duration) uint64 {
 
 func (v *Preview) cursorPosition() time.Duration {
 	if v.scrubbing || v.seekFinish != 0 {
-		return time.Duration(float64(v.seekPosition) * float64(time.Second))
+		return v.seekTarget
 	}
 	return v.state.Position
 }

@@ -179,6 +179,7 @@ extern "C" void smoke_window(int action,int width,int height) {
     if (action==3) PostMessageW(window,WM_CLOSE,0,0);
     if (action==4) SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
     if (action==5) SendMessageW(window,WM_EXITSIZEMOVE,0,0);
+    if (action==6) ShowWindow(window,SW_MAXIMIZE);
 }
 extern "C" uint32_t smoke_pixel(int x,int y) {
     auto device=(ID3D11Device*)host_device();

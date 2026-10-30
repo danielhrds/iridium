@@ -35,6 +35,8 @@ func (v *Preview) Open(path string) {
 	v.seekResume = false
 	v.seekFinish = 0
 	v.seekPosition = 0
+	v.seekTarget = 0
+	v.timeline = timelineControls{}
 	v.selection = selectionControls{}
 	v.segments = segmentControls{}
 	if v.player != nil {

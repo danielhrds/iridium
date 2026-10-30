@@ -54,7 +54,7 @@ func (v *Preview) DrawSegments() {
 		}
 	}
 	imgui.EndDisabled()
-	imgui.SameLine()
+	sameLineIfFits("New selection")
 	if imgui.Button("New selection") && focused {
 		u.list.EndUpdate()
 		u.selected, u.error = -1, ""
@@ -66,7 +66,7 @@ func (v *Preview) DrawSegments() {
 		changed = true
 	}
 	imgui.EndDisabled()
-	imgui.SameLine()
+	sameLineIfFits("Down")
 	imgui.BeginDisabledV(u.selected < 0 || u.selected >= u.list.Len()-1)
 	if imgui.Button("Down") && focused && u.list.Move(u.selected, u.selected+1) {
 		u.selected++
@@ -74,21 +74,21 @@ func (v *Preview) DrawSegments() {
 		changed = true
 	}
 	imgui.EndDisabled()
-	imgui.SameLine()
+	sameLineIfFits("Remove")
 	imgui.BeginDisabledV(u.selected < 0)
 	if imgui.Button("Remove") && focused && u.list.Remove(u.selected) {
 		u.error = ""
 		changed = true
 	}
 	imgui.EndDisabled()
-	imgui.SameLine()
+	sameLineIfFits("Undo")
 	imgui.BeginDisabledV(!u.list.CanUndo())
 	if imgui.Button("Undo") && focused && u.list.Undo() {
 		u.error = ""
 		changed = true
 	}
 	imgui.EndDisabled()
-	imgui.SameLine()
+	sameLineIfFits("Redo")
 	imgui.BeginDisabledV(!u.list.CanRedo())
 	if imgui.Button("Redo") && focused && u.list.Redo() {
 		u.error = ""

@@ -1,0 +1,237 @@
+package desktop
+
+import (
+	"path/filepath"
+
+	"github.com/AllenDang/cimgui-go/imgui"
+)
+
+type editorLayout struct {
+	initialized, rebuild, compact            bool
+	showPreview, showTimeline, showInspector bool
+	requestedTab                             int
+	focusInspector                           bool
+}
+
+func (v *Preview) DrawEditor() {
+	l := &v.layout
+	if !l.initialized {
+		*l = editorLayout{initialized: true, rebuild: true, showPreview: true, showTimeline: true, showInspector: true, requestedTab: -1}
+	}
+	v.syncTimeline()
+	v.drawEditorMenu()
+	viewport := imgui.MainViewport()
+	compact := viewport.WorkSize().X < imgui.FrameHeight()*34
+	if compact != l.compact {
+		l.compact, l.rebuild, l.showInspector = compact, true, !compact
+	}
+	flags := imgui.WindowFlagsNoDecoration | imgui.WindowFlagsNoDocking | imgui.WindowFlagsNoSavedSettings
+	if imgui.InternalBeginViewportSideBar("##editor toolbar", viewport, imgui.DirUp, imgui.FrameHeightWithSpacing()+imgui.CurrentStyle().WindowPadding().Y*2, flags) {
+		if imgui.Button("Open") {
+			v.RequestOpen()
+		}
+		imgui.SameLine()
+		imgui.BeginDisabledV(!v.segments.list.CanUndo() || !v.controlsAvailable())
+		if imgui.Button("Undo") {
+			v.undoSegments(false)
+		}
+		imgui.EndDisabled()
+		imgui.SameLine()
+		imgui.BeginDisabledV(!v.segments.list.CanRedo() || !v.controlsAvailable())
+		if imgui.Button("Redo") {
+			v.undoSegments(true)
+		}
+		imgui.EndDisabled()
+		if compact {
+			imgui.SameLine()
+			if imgui.Button("Properties") {
+				l.showInspector, l.focusInspector = true, true
+			}
+		}
+		imgui.SameLine()
+		width := imgui.CalcTextSize("Export").X + imgui.CurrentStyle().FramePadding().X*2
+		imgui.SetCursorPosX(max(imgui.CursorPosX(), imgui.CursorPosX()+imgui.ContentRegionAvail().X-width))
+		if imgui.ButtonV("Export", imgui.Vec2{X: width}) {
+			l.showInspector, l.focusInspector, l.requestedTab = true, true, 2
+		}
+	}
+	imgui.End()
+	dock := imgui.DockSpaceOverViewport()
+	if l.rebuild {
+		imgui.InternalDockBuilderRemoveNode(dock)
+		imgui.InternalDockBuilderAddNodeV(dock, imgui.DockNodeFlags(imgui.DockNodeFlagsDockSpace))
+		imgui.InternalDockBuilderSetNodePos(dock, viewport.WorkPos())
+		imgui.InternalDockBuilderSetNodeSize(dock, viewport.WorkSize())
+		var top, bottom imgui.ID
+		imgui.InternalDockBuilderSplitNode(dock, imgui.DirDown, .4, &bottom, &top)
+		imgui.InternalDockBuilderDockWindow("Preview", top)
+		if !compact {
+			var timeline, inspector imgui.ID
+			imgui.InternalDockBuilderSplitNode(bottom, imgui.DirRight, .32, &inspector, &timeline)
+			imgui.InternalDockBuilderDockWindow("Timeline", timeline)
+			imgui.InternalDockBuilderDockWindow("Properties", inspector)
+		} else {
+			imgui.InternalDockBuilderDockWindow("Timeline", bottom)
+		}
+		imgui.InternalDockBuilderFinish(dock)
+		l.rebuild = false
+	}
+	if l.showPreview {
+		if imgui.BeginV("Preview", &l.showPreview, imgui.WindowFlagsNoScrollbar|imgui.WindowFlagsNoScrollWithMouse) {
+			reserve := imgui.FrameHeightWithSpacing() + imgui.TextLineHeightWithSpacing()*2
+			if imgui.BeginChildStrV("##video image", imgui.Vec2{Y: max(1, imgui.ContentRegionAvail().Y-reserve)}, 0, imgui.WindowFlagsNoScrollbar|imgui.WindowFlagsNoScrollWithMouse) {
+				v.Draw()
+			}
+			imgui.EndChild()
+			v.drawEditorTransport()
+		}
+		imgui.End()
+	}
+	if l.showTimeline {
+		if imgui.BeginV("Timeline", &l.showTimeline, imgui.WindowFlagsNoScrollWithMouse) {
+			v.DrawTimeline()
+		}
+		imgui.End()
+	}
+	if l.showInspector {
+		windowFlags := imgui.WindowFlagsNoScrollbar
+		if compact {
+			windowFlags |= imgui.WindowFlagsNoDocking
+			imgui.SetNextWindowSizeV(imgui.Vec2{X: min(viewport.WorkSize().X, imgui.FrameHeight()*23), Y: viewport.WorkSize().Y * .85}, imgui.CondAppearing)
+			imgui.SetNextWindowPosV(imgui.Vec2{X: viewport.WorkPos().X + viewport.WorkSize().X/2, Y: viewport.WorkPos().Y + viewport.WorkSize().Y/2}, imgui.CondAppearing, imgui.Vec2{X: .5, Y: .5})
+		}
+		if l.focusInspector {
+			imgui.SetNextWindowFocus()
+			l.focusInspector = false
+		}
+		if imgui.BeginV("Properties", &l.showInspector, windowFlags) {
+			v.drawInspector()
+		}
+		imgui.End()
+	}
+	v.HandleTransportShortcuts()
+}
+
+func (v *Preview) drawEditorMenu() {
+	if !imgui.BeginMainMenuBar() {
+		return
+	}
+	defer imgui.EndMainMenuBar()
+	if imgui.BeginMenu("File") {
+		if imgui.MenuItemBool("Open...") {
+			v.RequestOpen()
+		}
+		imgui.EndMenu()
+	}
+	if imgui.BeginMenu("View") {
+		imgui.Checkbox("Preview", &v.layout.showPreview)
+		imgui.Checkbox("Timeline", &v.layout.showTimeline)
+		imgui.Checkbox("Properties", &v.layout.showInspector)
+		if imgui.MenuItemBool("Restore default layout") {
+			v.layout.showPreview, v.layout.showTimeline = true, true
+			v.layout.showInspector, v.layout.rebuild = !v.layout.compact, true
+		}
+		imgui.EndMenu()
+	}
+	if path := v.Source().Path; path != "" {
+		imgui.SameLine()
+		imgui.TextDisabled(filepath.Base(path))
+	}
+}
+
+func (v *Preview) drawInspector() {
+	if !imgui.BeginTabBar("##inspector tabs") {
+		return
+	}
+	defer imgui.EndTabBar()
+	for index, label := range [...]string{"Selection", "Source", "Export"} {
+		flags := imgui.TabItemFlags(0)
+		if v.layout.requestedTab == index {
+			flags = imgui.TabItemFlagsSetSelected
+		}
+		if imgui.BeginTabItemV(label, nil, flags) {
+			if imgui.BeginChildStrV("##inspector content", imgui.Vec2{}, 0, 0) {
+				switch index {
+				case 0:
+					imgui.TextUnformatted("Original source In / Out")
+					v.drawSelection(true)
+					imgui.Separator()
+					v.DrawSegments()
+				case 1:
+					v.DrawSource()
+				case 2:
+					v.DrawCutAnalysis()
+				}
+			}
+			imgui.EndChild()
+			imgui.EndTabItem()
+		}
+	}
+	v.layout.requestedTab = -1
+}
+
+func (v *Preview) undoSegments(redo bool) {
+	changed := v.segments.list.Undo
+	if redo {
+		changed = v.segments.list.Redo
+	}
+	if changed() {
+		v.segments.selected = min(max(0, v.segments.selected), v.segments.list.Len()-1)
+		v.loadSegment(v.segments.selected)
+		if v.segments.selected >= 0 {
+			v.followSelectionEdge(selectionIn)
+		}
+	}
+}
+
+func (v *Preview) drawEditorTransport() {
+	available := v.controlsAvailable()
+	focused := windowFocused() && v.picker == nil && !v.wantDialog
+	button, playWidth := imgui.FrameHeight()*1.6, imgui.FrameHeight()*3.2
+	width := button*4 + playWidth + imgui.CurrentStyle().ItemSpacing().X*4
+	imgui.SetCursorPosX(imgui.CursorPosX() + max(0, (imgui.ContentRegionAvail().X-width)/2))
+	imgui.BeginDisabledV(!available || !focused)
+	if imgui.ButtonV("|<", imgui.Vec2{X: button}) {
+		v.seekResume = false
+		v.Seek(0)
+	}
+	imgui.SameLine()
+	if imgui.ButtonV("<", imgui.Vec2{X: button}) {
+		v.Step(-1)
+	}
+	imgui.SameLine()
+	label := "Play"
+	if available && !v.player.Paused() {
+		label = "Pause"
+	}
+	if imgui.ButtonV(label+"###playback", imgui.Vec2{X: playWidth}) {
+		v.TogglePlayback()
+	}
+	imgui.SameLine()
+	if imgui.ButtonV(">", imgui.Vec2{X: button}) {
+		v.Step(1)
+	}
+	imgui.SameLine()
+	if imgui.ButtonV(">|", imgui.Vec2{X: button}) {
+		v.seekResume = false
+		v.Seek(v.selection.rangeValue.duration)
+	}
+	imgui.EndDisabled()
+	position, _, onTimeline := v.timeline.index.TimelineTime(v.cursorPosition())
+	hasPosition := available && (v.state.HasPosition || v.seekFinish != 0 || v.scrubbing)
+	imgui.TextUnformatted("Timeline " + timecode(position, hasPosition && onTimeline) + " / " + timecode(v.timeline.index.Duration(), available && v.timeline.index.Duration() > 0))
+	sourceTime := "Source " + timecode(v.cursorPosition(), hasPosition)
+	sameLineIfFits(sourceTime)
+	imgui.TextUnformatted(sourceTime)
+	if available && v.state.ControlError != "" {
+		imgui.TextWrapped(v.state.ControlError)
+	}
+}
+
+func sameLineIfFits(label string) {
+	style := imgui.CurrentStyle()
+	right := imgui.CursorScreenPos().X + imgui.ContentRegionAvail().X
+	if imgui.ItemRectMax().X+style.ItemSpacing().X+imgui.CalcTextSize(label).X+style.FramePadding().X*2 <= right {
+		imgui.SameLine()
+	}
+}

@@ -41,6 +41,7 @@ type Preview struct {
 	closing       bool
 	importError   string
 	seekPosition  float32
+	seekTarget    time.Duration
 	scrubbing     bool
 	seekResume    bool
 	seekFinish    uint64
@@ -49,6 +50,8 @@ type Preview struct {
 	cuts          cutControls
 	trim          trimControls
 	encoding      encodeControls
+	timeline      timelineControls
+	layout        editorLayout
 }
 
 func newPreview(options *VideoOptions) *Preview {

@@ -78,13 +78,21 @@ func (v *Preview) followSelectionEdge(edge selectionEdge) {
 }
 
 func (v *Preview) DrawSelection() {
+	v.drawSelection(false)
+}
+
+func (v *Preview) drawSelection(compact bool) {
 	u := &v.selection
 	previous := u.rangeValue.interval
 	available := v.controlsAvailable() && v.state.HasDuration && u.rangeValue.ready()
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
 	imgui.BeginDisabledV(!available)
 	v.drawSelectionBar(available && focused)
-	if imgui.BeginTableV("selection times", 4, imgui.TableFlagsSizingFixedFit, imgui.Vec2{}, 0) {
+	columns := int32(4)
+	if compact {
+		columns = 2
+	}
+	if imgui.BeginTableV("selection times", columns, imgui.TableFlagsSizingFixedFit, imgui.Vec2{}, 0) {
 		for _, edge := range []selectionEdge{selectionIn, selectionOut} {
 			imgui.PushIDInt(int32(edge))
 			imgui.TableNextRow()
@@ -108,7 +116,12 @@ func (v *Preview) DrawSelection() {
 			if (enter || imgui.IsItemDeactivatedAfterEdit()) && u.dirty[index] && available {
 				v.commitSelection(edge)
 			}
-			imgui.TableNextColumn()
+			if compact {
+				imgui.TableNextRow()
+				imgui.TableNextColumn()
+			} else {
+				imgui.TableNextColumn()
+			}
 			imgui.BeginDisabledV(!v.state.HasPosition)
 			if imgui.Button("Set "+label) && focused {
 				v.setSelectionEdge(edge, v.state.Position)
@@ -132,13 +145,15 @@ func (v *Preview) DrawSelection() {
 		v.player.SetPaused(true)
 	}
 	imgui.TextUnformatted("Selected: " + timecode(u.rangeValue.length(), available))
-	imgui.SameLine()
+	if !compact {
+		imgui.SameLine()
+	}
 	imgui.BeginDisabledV(!v.state.Seekable)
 	if imgui.Button("Play selection") && focused {
 		v.PlaySelection()
 	}
 	imgui.EndDisabled()
-	imgui.SameLine()
+	sameLineIfFits("Reset range")
 	if imgui.Button("Reset range") && focused {
 		if v.player.RangeEnd() > 0 {
 			v.player.SetPaused(true)

@@ -21,6 +21,7 @@ type transportHarness struct {
 	v                    *Preview
 	draws                uint64
 	before, after        func()
+	editor               bool
 	afterDraw            func()
 	input                func()
 	traceInput           func(string)
@@ -93,19 +94,24 @@ func (h *transportHarness) step() {
 	if h.before != nil {
 		h.before()
 	}
-	imgui.SetNextWindowPos(imgui.Vec2{})
-	imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 500})
-	imgui.BeginV("Preview", nil, imgui.WindowFlagsNoDecoration)
-	h.v.DrawTransport()
-	h.sliderMin, h.sliderMax = imgui.ItemRectMin(), imgui.ItemRectMax()
-	h.rangeMin = imgui.CursorScreenPos()
-	h.rangeMax = imgui.Vec2{X: h.rangeMin.X + imgui.ContentRegionAvail().X, Y: h.rangeMin.Y + imgui.FrameHeight()}
-	h.v.DrawSelection()
-	h.v.HandleTransportShortcuts()
-	origin, size := imgui.CursorScreenPos(), imgui.ContentRegionAvail()
-	h.origin, h.size = origin, size
-	h.v.Draw()
-	imgui.End()
+	var origin, size imgui.Vec2
+	if h.editor {
+		h.v.DrawEditor()
+	} else {
+		imgui.SetNextWindowPos(imgui.Vec2{})
+		imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 500})
+		imgui.BeginV("Preview", nil, imgui.WindowFlagsNoDecoration)
+		h.v.DrawTransport()
+		h.sliderMin, h.sliderMax = imgui.ItemRectMin(), imgui.ItemRectMax()
+		h.rangeMin = imgui.CursorScreenPos()
+		h.rangeMax = imgui.Vec2{X: h.rangeMin.X + imgui.ContentRegionAvail().X, Y: h.rangeMin.Y + imgui.FrameHeight()}
+		h.v.DrawSelection()
+		h.v.HandleTransportShortcuts()
+		origin, size = imgui.CursorScreenPos(), imgui.ContentRegionAvail()
+		h.origin, h.size = origin, size
+		h.v.Draw()
+		imgui.End()
+	}
 	if h.after != nil {
 		h.after()
 	}
