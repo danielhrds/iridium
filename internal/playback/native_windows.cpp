@@ -87,18 +87,25 @@ extern "C" int video_client_close(video_client *c) {
     delete c;
     return 0;
 }
+extern "C" uintptr_t video_library_open(const char *path,char *error,int capacity) {
+    wchar_t wide[32768];
+    if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,wide,32768)) {
+        snprintf(error,capacity,"Invalid libmpv DLL path"); return 0;
+    }
+    HMODULE library=LoadLibraryExW(wide,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!library) {
+        snprintf(error,capacity,"Cannot load libmpv-2.dll (Win32 %lu). Check the DLL path and its dependencies.",GetLastError());
+    }
+    return (uintptr_t)library;
+}
+extern "C" int video_library_close(uintptr_t library) {
+    return library && !FreeLibrary((HMODULE)library) ? (int)GetLastError() : 0;
+}
 extern "C" video_client *video_client_open(const char *path,char *error,int capacity) {
     auto c=new(std::nothrow) video_client;
     if (!c) { snprintf(error,capacity,"Cannot allocate libmpv client"); return nullptr; }
-    wchar_t wide[32768];
-    if (!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,path,-1,wide,32768)) {
-        snprintf(error,capacity,"Invalid libmpv DLL path"); delete c; return nullptr;
-    }
-    c->library=LoadLibraryExW(wide,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!c->library) {
-        snprintf(error,capacity,"Cannot load libmpv-2.dll (Win32 %lu). Check the DLL path and its dependencies.",GetLastError());
-        delete c; return nullptr;
-    }
+    c->library=(HMODULE)video_library_open(path,error,capacity);
+    if (!c->library) { delete c; return nullptr; }
 #define LOAD(name) c->name##_fn=(decltype(c->name##_fn))GetProcAddress(c->library,#name); if (!c->name##_fn) {snprintf(error,capacity,"Missing libmpv symbol: %s",#name);video_client_close(c);return nullptr;}
     LOAD(mpv_create); LOAD(mpv_client_api_version); LOAD(mpv_set_option_string);
     LOAD(mpv_initialize); LOAD(mpv_set_wakeup_callback); LOAD(mpv_command_async);

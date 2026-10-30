@@ -15,12 +15,13 @@ $events=@{
 }
 $events | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $run 'events.json')
 for($i=0;$i -lt 3;$i++) {
-    @{time="2026-01-01T00:00:0$i.000Z";cpuSeconds=$i*0.5;workingSet=(100+$i*100)*1MB;privateBytes=64MB;dedicatedGPU=16MB;sharedGPU=4MB;handles=100} | ConvertTo-Json -Compress | Add-Content (Join-Path $run 'resources.jsonl')
+    @{time="2026-01-01T00:00:0$i.000Z";cpuSeconds=$i*0.5;jobCPUSeconds=$i*0.75;workingSet=(100+$i*100)*1MB;privateBytes=64MB;dedicatedGPU=16MB;sharedGPU=4MB;handles=100;childPrivateBytes=32MB;childWorkingSet=16MB;childDedicatedGPU=0;childSharedGPU=0;totalProcesses=3} | ConvertTo-Json -Compress | Add-Content (Join-Path $run 'resources.jsonl')
 }
 & (Join-Path $PSScriptRoot 'analyze-preview-baseline.ps1') -Directory $root | Out-Null
 $summary=Get-Content -Raw (Join-Path $root 'summary.json') | ConvertFrom-Json
 $phase=$summary.phases[0]; $seek=$summary.seeks[0]
 if ([math]::Abs($phase.CPUPercent-25) -gt 0.001 -or [math]::Abs($phase.WorkingSetMeanMiB-200) -gt 0.001 -or $phase.CPUCoveredSeconds -ne 1) { throw 'Incorrect phase-edge CPU/memory integration.' }
+if ($phase.ProcessTreeCPUPercent -ne 37.5 -or $phase.ChildrenCPUPercent -ne 12.5 -or $phase.ChildrenPrivatePeakMiB -ne 32 -or $phase.ChildrenWorkingSetPeakMiB -ne 16) { throw 'Incorrect child-process accounting.' }
 if ($phase.PresentsPerSecond -ne 2 -or $phase.PresentIntervalP95MS -ne 50 -or $phase.VideoDrops -ne 6 -or $phase.VideoResets -ne 2 -or $phase.Contaminated) { throw 'Incorrect pacing/drop/contamination summary.' }
 if ($seek.RestartP50MS -ne 2 -or $seek.RestartP95MS -ne 100 -or $seek.ObservedCompletionP50MS -ne 7) { throw 'Incorrect nearest-rank seek percentiles.' }
 $hostEnd.Inputs=1
@@ -28,4 +29,11 @@ $events | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $run 'events.json')
 & (Join-Path $PSScriptRoot 'analyze-preview-baseline.ps1') -Directory $root | Out-Null
 $summary=Get-Content -Raw (Join-Path $root 'summary.json') | ConvertFrom-Json
 if (-not $summary.phases[0].Contaminated) { throw 'Input contamination was lost.' }
+$hostEnd.Inputs=0
+$hostEnd.Resizes=2
+$events.Phases[0].Name='resize-only'
+$events | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $run 'events.json')
+& (Join-Path $PSScriptRoot 'analyze-preview-baseline.ps1') -Directory $root | Out-Null
+$summary=Get-Content -Raw (Join-Path $root 'summary.json') | ConvertFrom-Json
+if ($summary.phases[0].Contaminated -or $summary.phases[0].Resizes -ne 2) { throw 'Expected resize activity was misclassified.' }
 Write-Output 'Baseline analysis regression passed.'

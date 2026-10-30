@@ -17,11 +17,12 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
     $events=Get-Content -Raw -LiteralPath $eventPath | ConvertFrom-Json
     if ($events.Error -or $events.TraceTruncated) { throw "Invalid event trace: $eventPath" }
     $samples=@(Get-Content -LiteralPath (Join-Path $run.FullName 'resources.jsonl') | ForEach-Object { $_ | ConvertFrom-Json })
+    $hasJobAccounting=$samples[0].PSObject.Properties.Name -contains 'jobCPUSeconds'
     foreach ($phase in $events.Phases) {
         $start=Seconds $phase.Start; $end=Seconds $phase.End
         $selected=@($samples | Where-Object { $at=Seconds $_.time; $at -ge $start -and $at -le $end })
         if (-not $selected.Count) { throw "No samples in $($run.Name)/$($phase.Name)" }
-        $cpu=0.0; $coverage=0.0; $maxGap=0.0; $wsIntegral=0.0
+        $cpu=0.0; $jobCPU=0.0; $coverage=0.0; $maxGap=0.0; $wsIntegral=0.0
         for ($i=1;$i -lt $samples.Count;$i++) {
             $a=$samples[$i-1]; $b=$samples[$i]
             $ta=Seconds $a.time; $tb=Seconds $b.time
@@ -29,6 +30,7 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
             if ($right -le $left -or $tb -le $ta) { continue }
             $gap=$tb-$ta; $span=$right-$left
             $cpu+=($b.cpuSeconds-$a.cpuSeconds)*$span/$gap
+            if ($hasJobAccounting) { $jobCPU+=($b.jobCPUSeconds-$a.jobCPUSeconds)*$span/$gap }
             $wl=$a.workingSet+($b.workingSet-$a.workingSet)*($left-$ta)/$gap
             $wr=$a.workingSet+($b.workingSet-$a.workingSet)*($right-$ta)/$gap
             $wsIntegral+=($wl+$wr)/2*$span
@@ -50,6 +52,8 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
         $phases+=[pscustomobject][ordered]@{
             Run=$run.Name;Phase=$phase.Name;Seconds=$phase.Seconds
             CPUPercent=$cpu/$coverage/$manifest.logicalProcessors*100
+            ProcessTreeCPUPercent=$(if($hasJobAccounting){$jobCPU/$coverage/$manifest.logicalProcessors*100}else{$null})
+            ChildrenCPUPercent=$(if($hasJobAccounting){($jobCPU-$cpu)/$coverage/$manifest.logicalProcessors*100}else{$null})
             CPUCoveredSeconds=$coverage;MaxSampleGapSeconds=$maxGap
             WorkingSetMeanMiB=$wsIntegral/$coverage/1MB
             PrivateFinalMiB=$last.privateBytes/1MB
@@ -57,6 +61,11 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
             DedicatedFinalMiB=$last.dedicatedGPU/1MB
             DedicatedPeakMiB=($selected.dedicatedGPU | Measure-Object -Maximum).Maximum/1MB
             SharedFinalMiB=$last.sharedGPU/1MB;HandlesFinal=$last.handles;HeapMiB=$phase.HeapBytes/1MB
+            ChildrenPrivatePeakMiB=$(if($hasJobAccounting){($selected.childPrivateBytes | Measure-Object -Maximum).Maximum/1MB}else{$null})
+            ChildrenWorkingSetPeakMiB=$(if($hasJobAccounting){($selected.childWorkingSet | Measure-Object -Maximum).Maximum/1MB}else{$null})
+            ChildrenDedicatedPeakMiB=$(if($hasJobAccounting){($selected.childDedicatedGPU | Measure-Object -Maximum).Maximum/1MB}else{$null})
+            ChildrenSharedPeakMiB=$(if($hasJobAccounting){($selected.childSharedGPU | Measure-Object -Maximum).Maximum/1MB}else{$null})
+            TotalProcesses=$(if($hasJobAccounting){($selected.totalProcesses | Measure-Object -Maximum).Maximum}else{$null})
             PresentsPerSecond=($phase.HostEnd.Presents-$phase.HostStart.Presents)/$phase.Seconds
             RendersPerSecond=($phase.VideoEnd.Renders-$phase.VideoStart.Renders)/$phase.Seconds
             PresentIntervalP50MS=(Percentile $intervals 0.5);PresentIntervalP95MS=(Percentile $intervals 0.95)
@@ -67,7 +76,7 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
             DecoderResets=$phase.VideoEnd.DecoderResets-$phase.VideoStart.DecoderResets
             Decoder=$phase.State.Decoder
             InputEvents=$inputs;FocusLosses=$focus;Resizes=$resizes
-            Contaminated=($inputs -gt 0 -or $focus -gt 0 -or $resizes -gt 0)
+            Contaminated=($inputs -gt 0 -or $focus -gt 0 -or ($resizes -gt 0 -and $phase.Name -ne 'resize-only'))
         }
     }
     $seeks+=[pscustomobject][ordered]@{

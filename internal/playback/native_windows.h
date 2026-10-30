@@ -4,6 +4,8 @@
 extern "C" {
 #endif
 typedef struct video_client video_client;
+uintptr_t video_library_open(const char *path, char *error, int capacity);
+int video_library_close(uintptr_t library);
 typedef struct video_renderer video_renderer;
 enum { VIDEO_EVENT_BATCH_LIMIT = 64 };
 typedef struct video_state {

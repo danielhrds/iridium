@@ -45,6 +45,7 @@ type State struct {
 type Options struct {
 	MediaPath, LibraryPath string
 	Notify                 func()
+	SharedLibrary          *Library
 }
 
 // Player owns one immutable media request. Client calls run only on its worker.
@@ -59,11 +60,16 @@ type Player struct {
 	clientMu            sync.Mutex
 	client              *C.video_client
 	transport           transport
+	ownsLibrary         bool
 }
 
 func New(options Options) *Player {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &Player{options: options, context: ctx, cancel: cancel, done: make(chan struct{})}
+	if p.options.SharedLibrary == nil {
+		p.options.SharedLibrary = NewLibrary(options.LibraryPath)
+		p.ownsLibrary = true
+	}
 	p.state.Store(State{Loading: true, Idle: true})
 	go p.worker()
 	return p
@@ -217,14 +223,23 @@ func (p *Player) worker() {
 	}()
 	s := State{Loading: true, Idle: true}
 	fail := func(err error) { s.Loading = false; s.Error = err.Error(); p.publish(s) }
-	path, err := libraryPath(p.options.LibraryPath)
-	if err == nil {
-		err = verifyLibrary(p.context, path)
+	if p.ownsLibrary {
+		defer func() {
+			if err := p.options.SharedLibrary.Close(); err != nil {
+				fail(err)
+			}
+		}()
 	}
+	path, err := p.options.SharedLibrary.acquire(p.context)
 	if err != nil {
 		fail(err)
 		return
 	}
+	defer func() {
+		if err := p.options.SharedLibrary.release(); err != nil {
+			fail(err)
+		}
+	}()
 	name := C.CString(path)
 	var message [256]C.char
 	client := C.video_client_open(name, &message[0], C.int(len(message)))

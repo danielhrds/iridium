@@ -19,6 +19,7 @@ type VideoOptions struct{ MediaPath, LibraryPath, FFprobePath, FFmpegPath string
 
 type Preview struct {
 	player        *playback.Player
+	library       *playback.Library
 	renderer      *playback.Renderer
 	texture       *imgui.TextureRef
 	state         playback.State
@@ -54,6 +55,7 @@ func newPreview(options *VideoOptions) *Preview {
 	v := &Preview{}
 	if options != nil {
 		v.options = *options
+		v.library = playback.NewLibrary(options.LibraryPath)
 		v.source = source.New(options.FFprobePath, func() { C.host_wake() })
 		if options.MediaPath != "" {
 			v.Open(options.MediaPath)
@@ -231,6 +233,11 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	defer func() {
+		if v.library != nil {
+			err = errors.Join(err, v.library.Close())
+		}
+	}()
 	if v.encoding.worker != nil {
 		v.encoding.worker.Close()
 	}

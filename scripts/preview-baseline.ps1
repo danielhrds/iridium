@@ -10,10 +10,14 @@ param(
     [string]$ReuseFixturesFrom,
     [ValidateRange(1,4)][int]$Repeats=2,
     [switch]$Quick,
+    [switch]$P0,
+    [switch]$SkipExport,
+    [ValidateRange(0,128)][int]$ReopenCycles=0,
     [ValidateSet('obs','1440p','all')][string]$Cases='all'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'sample-benchmark.ps1')
 $root=Split-Path -Parent $PSScriptRoot
 $inputPath=(Resolve-Path -LiteralPath $MediaPath).Path
 $ffmpegPath=(Resolve-Path -LiteralPath $FFmpeg).Path
@@ -36,7 +40,14 @@ function Invoke-FFmpeg([string[]]$Arguments) {
 $originalHash=Hash $inputPath
 & (Join-Path $PSScriptRoot 'dev.ps1') baseline-build -GoExecutable $GoExecutable -ToolchainDirectory $ToolchainDirectory *> (Join-Path $out 'build.log')
 if ($LASTEXITCODE -ne 0) { throw 'Baseline build failed; see build.log.' }
-$binary=Join-Path $root '.cache/preview-baseline.exe'
+$binary=Join-Path $out 'preview-baseline.exe'
+Copy-Item -LiteralPath (Join-Path $root '.cache/preview-baseline.exe') -Destination $binary
+& git -C $root diff --binary HEAD | Set-Content -LiteralPath (Join-Path $out 'source.patch') -Encoding UTF8
+foreach ($path in (& git -C $root ls-files --others --exclude-standard -- internal/desktop internal/playback scripts)) {
+    $destination=Join-Path (Join-Path $out 'untracked-source') $path
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root $path) -Destination $destination
+}
 if ($ReuseFixturesFrom) {
     $retained=Get-Content -Raw -LiteralPath (Join-Path $ReuseFixturesFrom 'manifest.json') | ConvertFrom-Json
     if ($retained.original.sha256 -ne $originalHash) { throw 'Retained fixtures have a different original source.' }
@@ -58,7 +69,7 @@ foreach ($source in $sources) {
 }
 $logical=[Environment]::ProcessorCount
 $manifest=[ordered]@{
-    schema=1;quick=[bool]$Quick;repeats=$Repeats;logicalProcessors=$logical
+    schema=2;quick=[bool]$Quick;p0=[bool]$P0;skipExport=[bool]$SkipExport;reopenCycles=$ReopenCycles;repeats=$Repeats;logicalProcessors=$logical
     original=[ordered]@{path=$inputPath;sha256=$originalHash}
     diagnostic=[ordered]@{path=$binary;sha256=(Hash $binary);tags=@('native_smoke','preview_baseline');optimized=$true}
     release=if(Test-Path -LiteralPath (Join-Path $root 'bin/video-editor.exe')){[ordered]@{path='bin/video-editor.exe';sha256=(Hash (Join-Path $root 'bin/video-editor.exe'))}}else{$null}
@@ -72,11 +83,14 @@ $manifest=[ordered]@{
     sourceFiles=@((& git -C $root ls-files -co --exclude-standard) | Sort-Object -Unique | ForEach-Object { [ordered]@{path=$_;sha256=(Hash (Join-Path $root $_))} })
 }
 $manifest | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding UTF8
-$names=@('VIDEO_EDITOR_BASELINE_OUTPUT','VIDEO_EDITOR_BASELINE_QUICK','VIDEO_EDITOR_MPV_DLL','VIDEO_EDITOR_FFMPEG_PATH','VIDEO_EDITOR_FFPROBE_PATH','VIDEO_EDITOR_SMOKE_VIDEO','TEMP','TMP')
+$names=@('VIDEO_EDITOR_BASELINE_OUTPUT','VIDEO_EDITOR_BASELINE_QUICK','VIDEO_EDITOR_BASELINE_P0','VIDEO_EDITOR_BASELINE_SKIP_EXPORT','VIDEO_EDITOR_BASELINE_REOPEN_CYCLES','VIDEO_EDITOR_MPV_DLL','VIDEO_EDITOR_FFMPEG_PATH','VIDEO_EDITOR_FFPROBE_PATH','VIDEO_EDITOR_SMOKE_VIDEO','TEMP','TMP')
 $previous=@{}
 foreach ($name in $names) { $previous[$name]=[Environment]::GetEnvironmentVariable($name,'Process') }
 try {
     $env:VIDEO_EDITOR_BASELINE_QUICK=if($Quick){'1'}else{'0'}
+    $env:VIDEO_EDITOR_BASELINE_P0=if($P0){'1'}else{'0'}
+    $env:VIDEO_EDITOR_BASELINE_SKIP_EXPORT=if($SkipExport){'1'}else{'0'}
+    $env:VIDEO_EDITOR_BASELINE_REOPEN_CYCLES=if($ReopenCycles){[string]$ReopenCycles}else{''}
     $env:VIDEO_EDITOR_MPV_DLL=$dll
     $env:VIDEO_EDITOR_FFMPEG_PATH=$ffmpegPath
     $env:VIDEO_EDITOR_FFPROBE_PATH=$ffprobePath
@@ -88,27 +102,28 @@ try {
             $env:VIDEO_EDITOR_SMOKE_VIDEO=$source.path
             $env:VIDEO_EDITOR_BASELINE_OUTPUT=Join-Path $run 'events.json'
             Write-Output "Starting $($source.name) repetition $repeat (silent desktop window)."
-            $job=Start-Process -FilePath $binary -ArgumentList @('-test.run=^TestPreviewBaseline$','-test.v','-test.timeout=180s') -WorkingDirectory (Join-Path $root 'internal/desktop') -RedirectStandardOutput (Join-Path $run 'stdout.log') -RedirectStandardError (Join-Path $run 'stderr.log') -WindowStyle Normal -PassThru
+            $job=Start-Process -FilePath $binary -ArgumentList @('-test.run=^TestPreviewBaseline$','-test.v','-test.timeout=6m') -WorkingDirectory (Join-Path $root 'internal/desktop') -RedirectStandardOutput (Join-Path $run 'stdout.log') -RedirectStandardError (Join-Path $run 'stderr.log') -WindowStyle Hidden -PassThru
+            $group=$null
             try {
+                $group=[EditorBenchmarkJob]::new($job.Handle)
                 while (-not $job.HasExited) {
-                    $rows=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Where-Object { $_.Name.StartsWith("pid_$($job.Id)_") })
-                    $dedicated=0L; $shared=0L
-                    foreach ($row in $rows) { $dedicated+=$row.DedicatedUsage; $shared+=$row.SharedUsage }
-                    $job.Refresh()
-                    if (-not $job.HasExited) {
-                        try {
-                            [ordered]@{time=[DateTime]::UtcNow.ToString('o');pid=$job.Id;cpuSeconds=$job.TotalProcessorTime.TotalSeconds;privateBytes=$job.PrivateMemorySize64;workingSet=$job.WorkingSet64;handles=$job.HandleCount;dedicatedGPU=$dedicated;sharedGPU=$shared;gpuInstances=@($rows | ForEach-Object Name)} | ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $run 'resources.jsonl') -Encoding UTF8
-                        } catch {
-                            $job.Refresh()
-                            if (-not $job.HasExited) { throw }
-                        }
+                    $sample=Read-BenchmarkResources $job $group
+                    if ($null -ne $sample) {
+                        $sample | ConvertTo-Json -Depth 5 -Compress | Add-Content -LiteralPath (Join-Path $run 'resources.jsonl') -Encoding UTF8
                     }
                     Start-Sleep -Milliseconds 500
                 }
                 $job.WaitForExit()
                 $job.ExitCode | Set-Content -LiteralPath (Join-Path $run 'exit-code.txt')
                 if ($job.ExitCode -ne 0) { throw "Baseline failed: $run (exit $($job.ExitCode))." }
-            } finally { if (-not $job.HasExited) { $job.Kill(); $job.WaitForExit() }; $job.Dispose() }
+            } finally {
+                if (-not $job.HasExited) {
+                    if ($null -ne $group) { $group.Terminate() } else { $job.Kill() }
+                    $job.WaitForExit()
+                }
+                if ($null -ne $group) { $group.Dispose() }
+                $job.Dispose()
+            }
             Write-Output "Completed $run"
         }
     }
