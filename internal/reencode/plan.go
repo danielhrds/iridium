@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,13 +39,17 @@ type Plan struct {
 }
 
 func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
-	return buildPlan(request, bufferedFrames, Resolution{})
-}
-
-func buildPlan(request domain.ExportRequest, bufferedFrames int, resolution Resolution) (Plan, error) {
-	if err := resolution.Validate(); err != nil {
+	plan, err := buildPlan(request, bufferedFrames)
+	if err != nil {
 		return Plan{}, err
 	}
+	if err := plan.configureFilters(request, Resolution{}, ffmpegTimeBase()); err != nil {
+		return Plan{}, err
+	}
+	return plan, nil
+}
+
+func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	if bufferedFrames <= 0 || bufferedFrames > math.MaxInt32 {
 		return Plan{}, errors.New("FFmpeg frame-buffer budget must be between 1 and 2147483647 frames")
 	}
@@ -82,20 +87,63 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int, resolution Reso
 	if err != nil {
 		return Plan{}, err
 	}
-	graph, maps, inputs := buildFilterGraph(request.VideoStream, request.AudioStreams, path, segments, cadence, resolution)
 	duration, err := request.Project.Duration()
 	if err != nil {
 		return Plan{}, err
 	}
 	plan := Plan{
-		inputPath: path, filterGraph: graph, outputMaps: maps, container: request.Settings.Container,
+		inputPath: path, container: request.Settings.Container,
 		requestedDuration: duration, targetDuration: target,
-		segments: segments, inputArguments: inputs, bufferedFrames: bufferedFrames, cadence: cadence,
+		segments: segments, bufferedFrames: bufferedFrames, cadence: cadence,
 	}
 	if request.Settings.MaxBytes != nil {
 		plan.maxBytes = *request.Settings.MaxBytes
 	}
 	return plan, nil
+}
+
+func (plan *Plan) configureFilters(request domain.ExportRequest, resolution Resolution, videoBase domain.Rational) error {
+	cuts := make([][2]int64, len(plan.segments))
+	for i, segment := range plan.segments {
+		for edge, boundary := range [...]domain.Timestamp{segment.RequestedRange.Start, segment.RequestedRange.End} {
+			tick, err := videoCutTick(boundary, videoBase)
+			if err != nil {
+				return fmt.Errorf("segment %d video boundary: %w", i+1, err)
+			}
+			cuts[i][edge] = tick
+		}
+		if cuts[i][0] >= cuts[i][1] {
+			return fmt.Errorf("segment %d contains no video timestamp at the source precision", i+1)
+		}
+	}
+	plan.filterGraph, plan.outputMaps, plan.inputArguments = buildFilterGraph(request.VideoStream, request.AudioStreams, plan.inputPath, plan.segments, plan.cadence, resolution, videoBase, cuts)
+	return nil
+}
+
+func videoCutTick(boundary domain.Timestamp, videoBase domain.Rational) (int64, error) {
+	if err := videoBase.Validate(); err != nil {
+		return 0, err
+	}
+	var numerator, denominator, remainder big.Int
+	numerator.Mul(big.NewInt(boundary.Ticks), big.NewInt(boundary.TimeBase.Numerator))
+	denominator.SetInt64(boundary.TimeBase.Denominator)
+	// Positive source timestamps round up at the half-nanosecond boundary
+	// when represented on the editor clock.
+	if boundary.Ticks > 0 && boundary.TimeBase == (domain.Rational{Numerator: 1, Denominator: 1_000_000_000}) {
+		numerator.Lsh(&numerator, 1)
+		numerator.Sub(&numerator, big.NewInt(1))
+		denominator.Lsh(&denominator, 1)
+	}
+	numerator.Mul(&numerator, big.NewInt(videoBase.Denominator))
+	denominator.Mul(&denominator, big.NewInt(videoBase.Numerator))
+	numerator.QuoRem(&numerator, &denominator, &remainder)
+	if remainder.Sign() > 0 {
+		numerator.Add(&numerator, big.NewInt(1))
+	}
+	if !numerator.IsInt64() {
+		return 0, domain.ErrTimeOverflow
+	}
+	return numerator.Int64(), nil
 }
 
 func (plan Plan) InputPath() string                   { return plan.inputPath }
@@ -166,7 +214,7 @@ func planSegments(clips []domain.Clip) ([]Segment, error) {
 	return segments, nil
 }
 
-func buildFilterGraph(videoStream int, audioStreams []int, path string, segments []Segment, cadence *VideoCadence, resolution Resolution) (string, []string, []string) {
+func buildFilterGraph(videoStream int, audioStreams []int, path string, segments []Segment, cadence *VideoCadence, resolution Resolution, videoBase domain.Rational, cuts [][2]int64) (string, []string, []string) {
 	var graph strings.Builder
 	var inputs []string
 	input := 0
@@ -174,7 +222,8 @@ func buildFilterGraph(videoStream int, audioStreams []int, path string, segments
 		start := formatMicroseconds(segment.InputRange.Start.Ticks)
 		end := formatMicroseconds(segment.InputRange.End.Ticks)
 		inputs = append(inputs, "-ss", start, "-noaccurate_seek", "-t", end, "-an", "-protocol_whitelist", "file", "-i", path)
-		fmt.Fprintf(&graph, "[%d:%d]settb=AVTB,trim=start=%s:end=%s,setpts=PTS-(%d)+(%d)[vseg%d];", input, videoStream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index)
+		fmt.Fprintf(&graph, "[%d:%d]settb=%d/%d,trim=start_pts=%d:end_pts=%d,settb=AVTB,setpts=PTS-(%d)+(%d)[vseg%d];",
+			input, videoStream, videoBase.Numerator, videoBase.Denominator, cuts[index][0], cuts[index][1], segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index)
 		input++
 		if len(audioStreams) == 0 {
 			continue

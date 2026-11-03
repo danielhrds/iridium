@@ -27,13 +27,13 @@ func boundaryTimecode(value time.Duration) string {
 }
 
 func parseTimecode(text string) (time.Duration, error) {
-	invalid := errors.New("Use HH:MM:SS.mmm.")
+	invalid := errors.New("Use HH:MM:SS with 3 to 9 decimal digits.")
 	parts := strings.Split(strings.TrimSpace(text), ":")
 	if len(parts) != 3 || len(parts[0]) < 2 || len(parts[1]) != 2 {
 		return 0, invalid
 	}
 	seconds := strings.Split(parts[2], ".")
-	if len(seconds) != 2 || len(seconds[0]) != 2 || len(seconds[1]) != 3 {
+	if len(seconds) != 2 || len(seconds[0]) != 2 || len(seconds[1]) < 3 || len(seconds[1]) > 9 {
 		return 0, invalid
 	}
 	var values [4]uint64
@@ -52,9 +52,17 @@ func parseTimecode(text string) (time.Duration, error) {
 	if values[0] > uint64(math.MaxInt64/int64(time.Hour)) || values[1] >= 60 || values[2] >= 60 {
 		return 0, invalid
 	}
-	milliseconds := values[0]*3600000 + values[1]*60000 + values[2]*1000 + values[3]
-	if milliseconds > uint64(math.MaxInt64/int64(time.Millisecond)) {
+	whole := values[0]*3600 + values[1]*60 + values[2]
+	if whole > uint64(math.MaxInt64/int64(time.Second)) {
 		return 0, invalid
 	}
-	return time.Duration(milliseconds) * time.Millisecond, nil
+	nanoseconds := whole * uint64(time.Second)
+	fraction := values[3]
+	for digits := len(seconds[1]); digits < 9; digits++ {
+		fraction *= 10
+	}
+	if fraction > uint64(math.MaxInt64)-nanoseconds {
+		return 0, invalid
+	}
+	return time.Duration(nanoseconds + fraction), nil
 }

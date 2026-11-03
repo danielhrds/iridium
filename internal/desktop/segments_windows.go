@@ -29,7 +29,7 @@ func (v *Preview) loadSegment(index int) {
 		return
 	}
 	u.selected, u.error = index, ""
-	v.selection.text = [2]string{timecode(start, true), timecode(end, true)}
+	v.selection.text = [2]string{boundaryTimecode(start), boundaryTimecode(end)}
 	v.selection.dirty, v.selection.errors = [2]bool{}, [2]string{}
 	if v.player.RangeEnd() > 0 {
 		v.player.SetPaused(true)

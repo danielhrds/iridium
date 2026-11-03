@@ -63,7 +63,7 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	if resources.Threads < 1 || resources.Threads > 256 {
 		return nil, errors.New("software export requires 1–256 threads")
 	}
-	plan, err := buildPlan(request, resources.BufferedFrames, profile.Resolution)
+	plan, err := buildPlan(request, resources.BufferedFrames)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +164,9 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 			mapping.Layout = source.Audio.ChannelLayout
 		}
 		p.streams = append(p.streams, mapping)
+	}
+	if err := p.plan.configureFilters(request, profile.Resolution, p.videoTimeBase); err != nil {
+		return nil, err
 	}
 	if err := p.checkSource(); err != nil {
 		return nil, err

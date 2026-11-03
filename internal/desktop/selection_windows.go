@@ -59,7 +59,7 @@ func (v *Preview) setSelectionEdge(edge selectionEdge, position time.Duration) {
 		return
 	}
 	u.errors[edge-1], u.dirty[edge-1] = "", false
-	u.text[edge-1] = timecode(position, true)
+	u.text[edge-1] = boundaryTimecode(position)
 	if previous != u.rangeValue.interval {
 		v.followSelectionEdge(edge)
 	}
@@ -105,9 +105,12 @@ func (v *Preview) drawSelection(compact bool) {
 			imgui.TableNextColumn()
 			index := edge - 1
 			if !u.editing[index] && !u.dirty[index] {
-				u.text[index] = timecode(position, available)
+				u.text[index] = timecode(position, false)
+				if available {
+					u.text[index] = boundaryTimecode(position)
+				}
 			}
-			imgui.SetNextItemWidth(imgui.CalcTextSize("000:00:00.000").X + imgui.FrameHeight())
+			imgui.SetNextItemWidth(imgui.CalcTextSize("000:00:00.000000000").X + imgui.FrameHeight())
 			enter := imgui.InputTextWithHint("##time", "HH:MM:SS.mmm", &u.text[index], imgui.InputTextFlagsEnterReturnsTrue|imgui.InputTextFlagsAutoSelectAll, nil)
 			if imgui.IsItemEdited() {
 				u.dirty[index] = true
@@ -122,9 +125,16 @@ func (v *Preview) drawSelection(compact bool) {
 			} else {
 				imgui.TableNextColumn()
 			}
-			imgui.BeginDisabledV(!v.state.HasPosition)
+			imgui.BeginDisabledV(!v.state.HasPosition || v.state.Seeking || v.scrubbing || v.seekFinish != 0 || available && v.player.Moving())
 			if imgui.Button("Set "+label) && focused {
 				v.setSelectionEdge(edge, v.state.Position)
+			}
+			if imgui.IsItemHovered() {
+				if edge == selectionIn {
+					imgui.SetTooltip("Pause and step to the first frame to keep, then Set In.")
+				} else {
+					imgui.SetTooltip("Pause and step to the first frame to exclude, then Set Out.")
+				}
 			}
 			imgui.EndDisabled()
 			imgui.TableNextColumn()

@@ -35,6 +35,9 @@ func TestBoundaryTimecodesPreserveSubMillisecondPrecision(t *testing.T) {
 		if got := boundaryTimecode(test.value); got != test.want {
 			t.Fatalf("got %s want %s", got, test.want)
 		}
+		if got, err := parseTimecode(test.want); err != nil || got != test.value {
+			t.Fatalf("precise timecode did not round-trip: %s / %v", got, err)
+		}
 	}
 }
 
@@ -46,7 +49,7 @@ func TestParseTimecode(t *testing.T) {
 			t.Fatalf("parse %q: got %s, error=%v", text, got, err)
 		}
 	}
-	for _, text := range []string{"", "-00:00:01.000", "+1:00:00.000", "1:00:00.000", "00:60:00.000", "00:00:60.000", "00:00:01", "00:00:01.00", "00:00:01.0000", "00:00:NaN.000", "99999999999999999999999999:00:00.000", "2562048:00:00.000", "00:00:01.00x"} {
+	for _, text := range []string{"", "-00:00:01.000", "+1:00:00.000", "1:00:00.000", "00:60:00.000", "00:00:60.000", "00:00:01", "00:00:01.00", "00:00:01.0000000000", "00:00:NaN.000", "99999999999999999999999999:00:00.000", "2562048:00:00.000", "00:00:01.00x"} {
 		if _, err := parseTimecode(text); err == nil {
 			t.Fatalf("accepted invalid timecode %q", text)
 		}
