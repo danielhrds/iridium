@@ -106,7 +106,11 @@ func (w *transportWorker) update(p *Player, client *C.video_client, native *C.vi
 		var err error
 		switch move.kind {
 		case moveSeek, moveRange:
-			err = requestCommand(client, move.id, "seek", strconv.FormatFloat(move.position.Seconds(), 'f', 9, 64), "absolute+exact")
+			mode := "absolute+exact"
+			if move.approximate {
+				mode = "absolute+keyframes"
+			}
+			err = requestCommand(client, move.id, "seek", strconv.FormatFloat(move.position.Seconds(), 'f', 9, 64), mode)
 		case moveForward:
 			err = requestCommand(client, move.id, "frame-step", "1", "mute")
 		case moveBackward:

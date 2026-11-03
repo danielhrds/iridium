@@ -21,7 +21,7 @@ video_client *video_client_open(const char *path, char *error, int capacity);
 int video_option(video_client *client, const char *name, const char *value);
 int video_initialize(video_client *client);
 int video_command(video_client *client, uint64_t request, const char *a, const char *b, const char *c);
-int video_poll(video_client *client, video_state *state);
+int video_poll(video_client *client, video_state *state, int forward_step);
 void video_error(video_client *client, int code, char *error, int capacity);
 void video_signal(video_client *client);
 int video_wait(video_client *client, unsigned milliseconds);

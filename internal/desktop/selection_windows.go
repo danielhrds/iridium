@@ -193,6 +193,7 @@ func (v *Preview) PlaySelection() uint64 {
 		return 0
 	}
 	v.scrubbing, v.seekResume, v.seekFinish = false, false, 0
+	v.clearSequencePlayback()
 	return v.player.PlayRange(v.selection.rangeValue.start(), v.selection.rangeValue.end())
 }
 

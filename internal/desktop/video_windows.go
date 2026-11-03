@@ -48,6 +48,8 @@ type Preview struct {
 	scrubbing     bool
 	seekResume    bool
 	seekFinish    uint64
+	sequence      sequencePlayback
+	sequenceStep  sequenceStep
 	selection     selectionControls
 	segments      segmentControls
 	cuts          cutControls
@@ -119,6 +121,8 @@ func (v *Preview) update(skip bool) {
 		}
 	}
 	v.updateTransport()
+	v.updateSequencePlayback()
+	v.updateSequenceStep()
 	if v.state.Error != "" {
 		v.fail(errors.New(v.state.Error))
 	}
@@ -170,8 +174,8 @@ func (v *Preview) update(skip bool) {
 		v.ready = false
 		dirty = true
 	}
-	discard := skip || v.texture == nil
-	rendered, err := v.renderer.Render(uintptr(C.host_video_texture()), dirty || v.suspended, discard)
+	discard := skip || v.texture == nil || v.sequenceStep.move != 0
+	rendered, err := v.renderer.Render(uintptr(C.host_video_texture()), dirty || v.suspended && !discard, discard)
 	v.suspended = discard
 	if err != nil {
 		v.fail(err)

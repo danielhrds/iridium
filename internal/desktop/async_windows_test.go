@@ -25,7 +25,7 @@ func TestConcurrentSeekBurstKeepsFinalTarget(t *testing.T) {
 	for worker := range 4 {
 		requests.Go(func() {
 			for n := range 500 {
-				v.player.Seek(duration / 50 * time.Duration((n+worker)%50))
+				v.player.SeekApproximate(duration / 50 * time.Duration((n+worker)%50))
 			}
 		})
 	}
@@ -54,7 +54,7 @@ func TestConcurrentSeekBurstKeepsFinalTarget(t *testing.T) {
 			t.Fatal("late completion overwrote the final target")
 		}
 	}
-	t.Logf("2,000 concurrent seek requests coalesced; UI draws=%d; final=%s; decoder=%s", h.draws-draws, v.state.Position, v.state.Decoder)
+	t.Logf("2,000 approximate seeks followed by a precise seek; UI draws=%d; final=%s; decoder=%s", h.draws-draws, v.state.Position, v.state.Decoder)
 }
 
 func TestRapidSourceRequestsKeepLatestGeneration(t *testing.T) {

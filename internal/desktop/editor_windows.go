@@ -95,6 +95,9 @@ func (v *Preview) DrawEditor() {
 		imgui.End()
 	}
 	if !timelineDrawn {
+		if v.timeline.dragging {
+			v.finishTimelineScrub(v.seekTarget, -1)
+		}
 		v.thumbnails.hide()
 		v.timeline.focused = false
 		v.timeline.cancelEditGesture()
@@ -200,31 +203,31 @@ func (v *Preview) drawEditorTransport() {
 	imgui.BeginDisabledV(!available || !focused)
 	if imgui.ButtonV("|<", imgui.Vec2{X: button}) {
 		v.seekResume = false
-		v.Seek(0)
+		v.seekTimeline(0)
 	}
 	imgui.SameLine()
 	if imgui.ButtonV("<", imgui.Vec2{X: button}) {
-		v.Step(-1)
+		v.stepEditor(-1)
 	}
 	imgui.SameLine()
 	label := "Play"
-	if available && !v.player.Paused() {
+	if available && (v.sequence.move != 0 || !v.player.Paused()) {
 		label = "Pause"
 	}
 	if imgui.ButtonV(label+"###playback", imgui.Vec2{X: playWidth}) {
-		v.TogglePlayback()
+		v.toggleEditorPlayback()
 	}
 	imgui.SameLine()
 	if imgui.ButtonV(">", imgui.Vec2{X: button}) {
-		v.Step(1)
+		v.stepEditor(1)
 	}
 	imgui.SameLine()
 	if imgui.ButtonV(">|", imgui.Vec2{X: button}) {
 		v.seekResume = false
-		v.Seek(v.selection.rangeValue.duration)
+		v.seekTimeline(v.timeline.index.Duration())
 	}
 	imgui.EndDisabled()
-	position, _, onTimeline := v.timeline.index.TimelineTime(v.cursorPosition())
+	position, onTimeline := v.editorTimelinePosition()
 	hasPosition := available && (v.state.HasPosition || v.seekFinish != 0 || v.scrubbing)
 	imgui.TextUnformatted("Timeline " + timecode(position, hasPosition && onTimeline) + " / " + timecode(v.timeline.index.Duration(), available && v.timeline.index.Duration() > 0))
 	sourceTime := "Source " + timecode(v.cursorPosition(), hasPosition)

@@ -24,10 +24,11 @@ const (
 )
 
 type moveRequest struct {
-	id       uint64
-	kind     moveKind
-	position time.Duration
-	end      time.Duration
+	id          uint64
+	kind        moveKind
+	position    time.Duration
+	end         time.Duration
+	approximate bool
 }
 
 type pauseRequest struct {
@@ -85,6 +86,10 @@ func (t *transport) paused(actual bool) bool {
 }
 
 func (t *transport) seek(position time.Duration) uint64 {
+	return t.seekWithPrecision(position, false)
+}
+
+func (t *transport) seekWithPrecision(position time.Duration, approximate bool) uint64 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed || position < 0 {
@@ -92,7 +97,7 @@ func (t *transport) seek(position time.Duration) uint64 {
 	}
 	t.sequence++
 	t.rangeID, t.rangeEnd = 0, 0
-	t.move = moveRequest{id: t.sequence * 2, kind: moveSeek, position: position}
+	t.move = moveRequest{id: t.sequence * 2, kind: moveSeek, position: position, approximate: approximate}
 	t.moving = true
 	return t.move.id
 }

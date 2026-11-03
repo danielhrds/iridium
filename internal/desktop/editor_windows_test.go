@@ -64,10 +64,14 @@ func TestEditorTimeline(t *testing.T) {
 	io := imgui.CurrentIO()
 	left, right := v.timeline.rulerMin, v.timeline.rulerMax
 	point := imgui.Vec2{X: left.X + (right.X-left.X)*.8, Y: (left.Y + right.Y) / 2}
-	io.AddMousePosEvent(point.X, point.Y)
+	io.AddMousePosEvent(left.X+(right.X-left.X)*.7, point.Y)
 	h.step()
 	io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), true)
 	h.step()
+	if !v.timeline.dragging || v.seekFinish != 0 {
+		t.Fatal("pressing the ruler scheduled a seek before the drag or release")
+	}
+	io.AddMousePosEvent(point.X, point.Y)
 	for range 3 {
 		h.step()
 	}
@@ -82,11 +86,18 @@ func TestEditorTimeline(t *testing.T) {
 	if v.seekFinish != request {
 		t.Fatal("stationary ruler drag repeated its seek")
 	}
+	h.wait(func() bool { return v.state.CompletedMove >= request && !v.state.Seeking })
+	if absTime(v.state.Position-target) <= 50*time.Millisecond {
+		t.Fatalf("held ruler unexpectedly landed near the precise target: %s / %s", v.state.Position, target)
+	}
+	before := v.frames
+	started := time.Now()
 	io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), false)
 	h.step()
 	h.wait(func() bool {
-		return !v.scrubbing && !v.player.Moving() && !v.state.Seeking && v.state.CompletedMove >= request
+		return !v.scrubbing && !v.player.Moving() && !v.state.Seeking && v.state.CompletedMove > request && v.frames > before
 	})
+	t.Logf("exact ruler release to composed frame: %s", time.Since(started))
 	if absTime(v.state.Position-target) > 50*time.Millisecond {
 		t.Fatalf("edited ruler reached wrong source time: %s / %s", v.state.Position, target)
 	}

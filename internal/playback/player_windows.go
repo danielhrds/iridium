@@ -87,6 +87,14 @@ func (p *Player) SetPaused(paused bool) {
 	}
 }
 func (p *Player) Seek(position time.Duration) uint64 {
+	return p.seek(position, false)
+}
+
+func (p *Player) SeekApproximate(position time.Duration) uint64 {
+	return p.seek(position, true)
+}
+
+func (p *Player) seek(position time.Duration, approximate bool) uint64 {
 	s := p.Snapshot()
 	if !s.Loaded || !s.Seekable || position < 0 {
 		return 0
@@ -94,7 +102,7 @@ func (p *Player) Seek(position time.Duration) uint64 {
 	if s.HasDuration && position > s.Duration {
 		position = s.Duration
 	}
-	id := p.transport.seek(position)
+	id := p.transport.seekWithPrecision(position, approximate)
 	if id != 0 {
 		p.signal()
 	}
@@ -312,7 +320,11 @@ func (p *Player) worker() {
 				fail(err)
 			}
 		}
-		polled := C.video_poll(client, &native)
+		forwardStep := C.int(0)
+		if controls.move.kind == moveForward {
+			forwardStep = 1
+		}
+		polled := C.video_poll(client, &native, forwardStep)
 		if polled > 0 {
 			s.Idle = native.idle != 0
 			s.Video = native.video != 0

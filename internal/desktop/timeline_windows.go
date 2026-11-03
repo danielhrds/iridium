@@ -38,8 +38,37 @@ func (v *Preview) syncTimeline() {
 }
 
 func (v *Preview) seekTimeline(position time.Duration) {
-	if source, _, ok := v.timeline.index.SourceTime(position); ok {
+	source, clip, ok := v.timeline.index.SourceTime(position)
+	if !ok || !v.controlsAvailable() {
+		return
+	}
+	v.seekTimelineSource(source, clip, v.sequence.move != 0 || !v.player.Paused())
+}
+
+func (v *Preview) finishTimelineScrub(source time.Duration, clip int) {
+	v.timeline.dragging, v.scrubbing = false, false
+	v.seekTimelineSource(source, clip, v.seekResume)
+}
+
+func (v *Preview) seekTimelineSource(source time.Duration, clip int, resume bool) {
+	if !v.controlsAvailable() {
+		v.seekResume = false
+		return
+	}
+	if v.segments.list.WholeSource() {
 		v.Seek(source)
+		return
+	}
+	v.seekResume = false
+	atEnd := clip >= 0 && source == v.timeline.index.At(clip).SourceEnd
+	if resume && clip >= 0 && !atEnd && v.startSequenceClip(clip, source) {
+		return
+	}
+	if resume {
+		v.player.SetPaused(true)
+	}
+	if v.Seek(source) != 0 && atEnd {
+		v.sequence = sequencePlayback{revision: v.segments.list.Revision(), ended: true}
 	}
 }
 
@@ -87,6 +116,9 @@ func (v *Preview) DrawTimeline() {
 	mouse := imgui.MousePos()
 	u.rulerMin, u.rulerMax = imgui.Vec2{X: left, Y: origin.Y}, imgui.Vec2{X: left + trackWidth, Y: origin.Y + rulerHeight}
 	if hovered {
+		if available && mouse.X >= left && mouse.Y < markTop {
+			imgui.SetTooltip("Drag for a quick preview. Release to seek precisely.")
+		}
 		imgui.SetItemKeyOwner(imgui.KeyMouseWheelY)
 		imgui.SetItemKeyOwner(imgui.KeyMouseWheelX)
 		io := imgui.CurrentIO()
@@ -124,10 +156,9 @@ func (v *Preview) DrawTimeline() {
 	if available && focused && activated && mouse.X >= left {
 		switch {
 		case mouse.Y < markTop:
-			if v.seekFinish == 0 && !v.seekResume {
-				v.seekResume = !v.player.Paused()
-			}
 			v.seekTarget = v.cursorPosition()
+			v.seekResume = v.seekResume || v.sequence.move != 0 || !v.player.Paused()
+			v.clearSequencePlayback()
 			v.scrubbing, u.dragging = true, true
 			v.player.SetPaused(true)
 		case mouse.Y < trackTop:
@@ -151,13 +182,17 @@ func (v *Preview) DrawTimeline() {
 		imgui.SetMouseCursor(imgui.MouseCursorResizeEW)
 	}
 	if u.dragging {
+		source, clip, mapped := u.index.SourceTime(position)
 		if available && focused && active && imgui.IsMouseDown(imgui.MouseButtonLeft) {
-			if source, _, ok := u.index.SourceTime(position); ok && source != v.seekTarget {
-				v.seekTimeline(position)
+			if mapped && source != v.seekTarget && imgui.IsMouseDragging(imgui.MouseButtonLeft) {
+				if id := v.player.SeekApproximate(source); id != 0 {
+					v.trackSeek(id, source)
+				}
 			}
+		} else if available && focused && mapped && imgui.IsMouseReleased(imgui.MouseButtonLeft) {
+			v.finishTimelineScrub(source, clip)
 		} else {
-			u.dragging, v.scrubbing = false, false
-			v.updateTransport()
+			v.finishTimelineScrub(v.seekTarget, -1)
 		}
 	}
 	draw := imgui.WindowDrawList()
@@ -235,7 +270,7 @@ func (v *Preview) DrawTimeline() {
 		x := project(at)
 		draw.AddLineArgs(imgui.Vec2{X: x, Y: trackTop}, imgui.Vec2{X: x, Y: origin.Y + height}, imgui.ColorU32Col(imgui.ColText), 2)
 	}
-	position, _, onTimeline := u.index.TimelineTime(v.cursorPosition())
+	position, onTimeline := v.editorTimelinePosition()
 	if onTimeline {
 		x := project(position)
 		draw.AddLine(imgui.Vec2{X: x, Y: origin.Y}, imgui.Vec2{X: x, Y: origin.Y + height}, imgui.ColorU32Col(imgui.ColPlotHistogram))

@@ -35,6 +35,7 @@ func (v *Preview) Open(path string) {
 	v.scrubbing = false
 	v.seekResume = false
 	v.seekFinish = 0
+	v.clearSequencePlayback()
 	v.seekPosition = 0
 	v.seekTarget = 0
 	v.timeline = timelineControls{}

@@ -14,6 +14,7 @@ func (v *Preview) TogglePlayback() {
 	if !v.controlsAvailable() {
 		return
 	}
+	v.clearSequencePlayback()
 	v.seekResume = false
 	v.seekFinish = 0
 	paused := v.player.Paused()
@@ -35,14 +36,22 @@ func (v *Preview) Seek(position time.Duration) uint64 {
 	}
 	id := v.player.Seek(position)
 	if id != 0 {
-		v.seekFinish = id
-		v.seekTarget = position
-		v.seekPosition = float32(position.Seconds())
+		v.clearSequencePlayback()
+		v.trackSeek(id, position)
 	}
 	return id
 }
 
+func (v *Preview) trackSeek(id uint64, position time.Duration) {
+	v.seekFinish = id
+	v.seekTarget = position
+	v.seekPosition = float32(position.Seconds())
+}
+
 func (v *Preview) cursorPosition() time.Duration {
+	if v.sequenceStep.move != 0 {
+		return v.sequenceStep.origin
+	}
 	if v.scrubbing || v.seekFinish != 0 {
 		return v.seekTarget
 	}
@@ -53,6 +62,7 @@ func (v *Preview) Step(direction int) uint64 {
 	if !v.controlsAvailable() {
 		return 0
 	}
+	v.clearSequencePlayback()
 	v.seekResume = false
 	v.seekFinish = 0
 	return v.player.Step(direction)
@@ -144,13 +154,24 @@ func (v *Preview) HandleTransportShortcuts() {
 	if !v.transportShortcutsAvailable() {
 		return
 	}
-	if imgui.IsKeyPressedBoolV(imgui.KeySpace, false) {
-		v.TogglePlayback()
-	}
+	play := imgui.IsKeyPressedBoolV(imgui.KeySpace, false)
+	direction := 0
 	if imgui.IsKeyPressedBoolV(imgui.KeyComma, true) {
-		v.Step(-1)
+		direction = -1
+	} else if imgui.IsKeyPressedBoolV(imgui.KeyPeriod, true) {
+		direction = 1
 	}
-	if imgui.IsKeyPressedBoolV(imgui.KeyPeriod, true) {
-		v.Step(1)
+	if play {
+		if v.layout.initialized {
+			v.toggleEditorPlayback()
+		} else {
+			v.TogglePlayback()
+		}
+	} else if direction != 0 {
+		if v.layout.initialized {
+			v.stepEditor(direction)
+		} else {
+			v.Step(direction)
+		}
 	}
 }

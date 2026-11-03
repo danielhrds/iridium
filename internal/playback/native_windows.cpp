@@ -160,7 +160,7 @@ extern "C" int video_command(video_client *c,uint64_t request,const char *a,cons
 }
 extern "C" void video_signal(video_client *c) {SetEvent(c->signal);}
 extern "C" int video_wait(video_client *c,unsigned milliseconds) {return (int)WaitForSingleObject(c->signal,milliseconds);}
-extern "C" int video_poll(video_client *c,video_state *s) {
+extern "C" int video_poll(video_client *c,video_state *s,int forward_step) {
     s->loaded=s->ended=0;
     int changed=0;
     bool sync_position=false;
@@ -226,8 +226,8 @@ extern "C" int video_poll(video_client *c,video_state *s) {
     // Let the worker handle stop/cancellation before draining more events.
     if (changed==VIDEO_EVENT_BATCH_LIMIT) SetEvent(c->signal);
     if (!changed) return 0;
-    if (sync_position) {
-        // Property notifications may lag the command/restart event in this batch.
+    if (sync_position || forward_step) {
+        // A forward step can pause again before mpv publishes its new position.
         s->position_valid=c->mpv_get_property_fn(c->handle,"time-pos",MPV_FORMAT_DOUBLE,&s->position)>=0;
         // Flags stay notification-owned: a transient query can mask coalesced pause updates.
     }
@@ -306,7 +306,7 @@ extern "C" int video_test_event_batches(int *maximum, int *wakeups) {
     test_position=0; test_events_remaining=total; test_overflow=false;
     int result=0;
     while (test_events_remaining>0) {
-        int count=video_poll(&client,&state);
+        int count=video_poll(&client,&state,0);
         if (count>*maximum) *maximum=count;
         if (count<=0 || count>expected_limit) { result=-2; break; }
         if (count==expected_limit) {
@@ -316,7 +316,7 @@ extern "C" int video_test_event_batches(int *maximum, int *wakeups) {
     }
     if (!result && (state.position!=total || WaitForSingleObject(client.signal,0)!=WAIT_TIMEOUT)) result=-4;
     test_events_remaining=1; test_overflow=true;
-    video_poll(&client,&state);
+    video_poll(&client,&state,0);
     if (!result && state.error!=MPV_ERROR_EVENT_QUEUE_FULL) result=-5;
     CloseHandle(client.signal);
     return result;
