@@ -63,6 +63,23 @@ func ticksWithin(a, b, tolerance int64) bool {
 	return uint64(b)-uint64(a) <= uint64(tolerance)
 }
 
+// MP4 derives interior sample durations from adjacent decode timestamps.
+func (r *packetReferences) matchesMP4DecodeDuration(part, stream, index int, transform packetTransform, actual probe.Packet) (bool, error) {
+	if int64(index)+1 >= r.spans[part][stream].count {
+		return false, nil
+	}
+	next, err := r.packet(part, stream, index+1)
+	if err != nil {
+		return false, err
+	}
+	nextDTS, err := transform.project(next.dts)
+	if err != nil {
+		return false, err
+	}
+	dts := *actual.DTS
+	return nextDTS > dts && uint64(nextDTS)-uint64(dts) == uint64(*actual.Duration), nil
+}
+
 func (p *JoinPlan) packetTransform(parts []joinedPart, part, stream int, outputBase domain.Rational) (packetTransform, error) {
 	source := p.parts[part].streams[stream]
 	intermediate := *parts[part].metadata.Streams[stream].TimeBase
@@ -100,6 +117,12 @@ func (p *JoinPlan) verifyPacket(references *packetReferences, parts []joinedPart
 	}
 	if ticksWithin(*actual.Duration, duration, durationTolerance) {
 		return 0, nil
+	}
+	if mp4 {
+		matches, err := references.matchesMP4DecodeDuration(part, stream, index, transform, actual)
+		if matches || err != nil {
+			return 0, err
+		}
 	}
 	if !mp4 || reference.pts != references.spans[part][stream].maxPTS {
 		return 0, errors.New("packet duration timing changed")

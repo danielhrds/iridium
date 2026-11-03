@@ -44,6 +44,7 @@ type packetReferences struct {
 type packetCursor struct {
 	reader *bufio.Reader
 	next   int64
+	last   packetRecord
 }
 
 func buildPacketReferences(ctx context.Context, executable, directory string, plans []*TrimPlan) (references *packetReferences, err error) {
@@ -169,6 +170,9 @@ func (r *packetReferences) packet(part, stream, index int) (packetRecord, error)
 	var data [packetRecordSize]byte
 	position := span.offset + int64(index)
 	cursor := &r.cursors[stream]
+	if cursor.next > 0 && position == cursor.next-1 {
+		return cursor.last, nil
+	}
 	if position != cursor.next {
 		if _, err := r.files[stream].Seek(position*packetRecordSize, io.SeekStart); err != nil {
 			return packetRecord{}, err
@@ -183,6 +187,7 @@ func (r *packetReferences) packet(part, stream, index int) (packetRecord, error)
 	packet.skip = int64(binary.LittleEndian.Uint64(data[24:32]))
 	packet.discard = int64(binary.LittleEndian.Uint64(data[32:40]))
 	copy(packet.hash[:], data[40:])
+	cursor.last = packet
 	return packet, nil
 }
 

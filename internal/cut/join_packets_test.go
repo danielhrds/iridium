@@ -17,7 +17,7 @@ func TestJoinedPacketReport(t *testing.T) {
 	header := "#format: frame checksums\n#version: 2\n#hash: SHA256\n#tb 0: 1/15360\n"
 	row := "0, -256, 0, 256, 100, " + digest + "\n"
 	var packets []probe.Packet
-	if err := readJoinedPacketHashes(context.Background(), strings.NewReader(header+row), streams, func(p probe.Packet) error { packets = append(packets, p); return nil }); err != nil {
+	if err := readFramehashPackets(context.Background(), strings.NewReader(header+row), streams, func(p probe.Packet) error { packets = append(packets, p); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if len(packets) != 1 || *packets[0].DTS != -256 || *packets[0].PTS != 0 || *packets[0].Duration != 256 || packets[0].Hash != "SHA256:"+digest {
@@ -38,18 +38,18 @@ func TestJoinedPacketReport(t *testing.T) {
 		"excessive line":    header + strings.Repeat("x", 4097),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := readJoinedPacketHashes(context.Background(), strings.NewReader(text), streams, func(probe.Packet) error { return nil }); err == nil {
+			if err := readFramehashPackets(context.Background(), strings.NewReader(text), streams, func(probe.Packet) error { return nil }); err == nil {
 				t.Fatal("invalid packet report accepted")
 			}
 		})
 	}
 	want := errors.New("stop verification")
-	if err := readJoinedPacketHashes(context.Background(), strings.NewReader(header+row), streams, func(probe.Packet) error { return want }); !errors.Is(err, want) {
+	if err := readFramehashPackets(context.Background(), strings.NewReader(header+row), streams, func(probe.Packet) error { return want }); !errors.Is(err, want) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := readJoinedPacketHashes(ctx, strings.NewReader(header+row), streams, func(probe.Packet) error { return nil }); !errors.Is(err, context.Canceled) {
+	if err := readFramehashPackets(ctx, strings.NewReader(header+row), streams, func(probe.Packet) error { return nil }); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

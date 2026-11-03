@@ -36,6 +36,80 @@ func newCutRegressionWorkspace(t *testing.T) (context.Context, mediatools.Paths,
 	return ctx, tools, w
 }
 
+func TestMatroskaCopyToMP4WithQuantizedCadence(t *testing.T) {
+	ctx, tools, workspace := newCutRegressionWorkspace(t)
+	source, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{
+		"-f", "lavfi", "-i", "testsrc2=size=96x64:rate=60", "-t", "4",
+		"-c:v", "libaom-av1", "-cpu-used", "8", "-threads", "2", "-lag-in-frames", "0", "-g", "60", "-f", "matroska",
+	}, OutputName: "quantized-cadence.mkv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := Request{Path: source.OutputPath, VideoStream: 0, WholeSource: true, Settings: domain.ExportSettings{Mode: domain.StreamCopy, Container: domain.MP4}}
+	plan, err := PrepareTrim(ctx, tools, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ExportTrim(ctx, tools, plan, filepath.Join(t.TempDir(), "whole.mp4"), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Streams) != 1 || result.Streams[0].Codec != "av1" || absDuration(result.Duration-4*time.Second) > time.Millisecond {
+		t.Fatalf("unexpected whole-source result: %+v", result)
+	}
+
+	withAudio, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{
+		"-i", source.OutputPath, "-f", "lavfi", "-i", "sine=sample_rate=48000,atrim=end_sample=196608",
+		"-c:v", "copy", "-c:a", "aac", "-avoid_negative_ts", "disabled", "-f", "matroska",
+	}, OutputName: "quantized-cadence-with-audio.mkv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audioRequest := request
+	audioRequest.Path = withAudio.OutputPath
+	audioRequest.AudioStreams = []int{1}
+	audioPlan, err := PrepareTrim(ctx, tools, audioRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = ExportTrim(ctx, tools, audioPlan, filepath.Join(t.TempDir(), "whole-with-audio.mp4"), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Streams) != 2 || result.Streams[1].Codec != "aac" || result.Streams[0].Start <= result.Streams[1].Start {
+		t.Fatalf("expected AAC with a preserved delayed video start: %+v", result)
+	}
+
+	request.WholeSource = false
+	request.Ranges = append(testRequest(2*time.Second, 3*time.Second).Ranges, testRequest(0, time.Second).Ranges...)
+	join, err := PrepareJoin(ctx, tools, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = ExportJoin(ctx, tools, join, filepath.Join(t.TempDir(), "joined.mp4"), true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Ranges) != 2 || result.Ranges[0].SourceStart != 2*time.Second || absDuration(result.Duration-2*time.Second) > 2*time.Millisecond {
+		t.Fatalf("unexpected reordered join: %+v", result)
+	}
+
+	videoStart := audioPlan.Bounds()[0].Start
+	audioRequest.WholeSource = false
+	audioRequest.Ranges = append(testRequest(videoStart+2*time.Second, videoStart+3*time.Second).Ranges, testRequest(videoStart, videoStart+time.Second).Ranges...)
+	audioJoin, err := PrepareJoin(ctx, tools, audioRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err = ExportJoin(ctx, tools, audioJoin, filepath.Join(t.TempDir(), "joined-with-audio.mp4"), true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Ranges) != 2 || result.Ranges[0].SourceStart != videoStart+2*time.Second || len(result.Streams) != 2 {
+		t.Fatalf("unexpected reordered join with AAC: %+v", result)
+	}
+}
+
 func TestReencodePreservesSourceTimeline(t *testing.T) {
 	ctx, tools, workspace := newCutRegressionWorkspace(t)
 	video := "color=black:s=96x64:r=30,drawbox=color=white:t=fill:enable='between(mod(n,30),3,4)+between(mod(n,30),27,28)'"

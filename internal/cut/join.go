@@ -139,6 +139,7 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 		return result, err
 	}
 	defer func() { err = errors.Join(err, references.Close()) }()
+	scanner := copiedPacketScanner{workspace: workspace, ffmpeg: encoder.Path, ffprobe: probeTool.Path}
 	var manifest strings.Builder
 	manifest.WriteString("ffconcat version 1.0\n")
 	parts := make([]joinedPart, 0, len(plan.parts))
@@ -152,8 +153,7 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 		// muxing can replace with codec-derived durations.
 		// Keep source-relative packet times; concat shifts the complete span,
 		// including audio preceding the first video frame, via its inpoint.
-		args := part.arguments()
-		args[len(args)-1] = "mp4"
+		args := part.arguments(domain.MP4)
 		copied, err := workspace.Run(ctx, ffmpeg.Request{Executable: encoder.Path, Arguments: args, OutputName: name})
 		if err != nil {
 			return TrimResult{}, err
@@ -165,7 +165,7 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 		if n > 0 && !compatibleJoinStreams(parts[0].metadata.Streams, metadata.Streams, true) {
 			return TrimResult{}, fmt.Errorf("source span #%d has incompatible streams, time bases or codec headers; export ranges separately", n+1)
 		}
-		verified, err := part.verifyMetadata(ctx, probeTool.Path, copied.OutputPath, metadata, references, n)
+		verified, err := part.verifyMetadata(ctx, scanner, copied.OutputPath, metadata, references, n)
 		if err != nil {
 			return TrimResult{}, fmt.Errorf("range #%d: %w", n+1, err)
 		}
@@ -214,17 +214,7 @@ func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, 
 	if status != nil {
 		status("Checking joined packets and playback...")
 	}
-	packetArgs := []string{"-v", "error", "-copyts", "-protocol_whitelist", "file"}
-	if container == domain.MP4 {
-		// Inspect stored MP4 sample timing without codec-parser duration inference.
-		packetArgs = append(packetArgs, "-fflags", "+noparse+nofillin")
-	}
-	packetArgs = append(packetArgs, "-i", joined.OutputPath, "-map", "0:v:0", "-c", "copy", "-avoid_negative_ts", "disabled", "-f", "framehash", "-hash", "sha256")
-	packets, err := workspace.Run(ctx, ffmpeg.Request{Executable: encoder.Path, Arguments: packetArgs, OutputName: "joined-packets.sha256"})
-	if err != nil {
-		return TrimResult{}, fmt.Errorf("joined packet inspection failed: %w", err)
-	}
-	result, err = plan.verify(ctx, probeTool.Path, joined.OutputPath, packets.OutputPath, parts, references)
+	result, err = plan.verify(ctx, scanner, joined.OutputPath, parts, references)
 	if err != nil {
 		return TrimResult{}, err
 	}
@@ -266,8 +256,8 @@ func compatibleJoinStreams(a, b []probe.Stream, requireSameTimeBase bool) bool {
 	return true
 }
 
-func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport string, parts []joinedPart, references *packetReferences) (TrimResult, error) {
-	metadata, err := probe.Read(ctx, executable, path)
+func (p *JoinPlan) verify(ctx context.Context, scanner copiedPacketScanner, path string, parts []joinedPart, references *packetReferences) (TrimResult, error) {
+	metadata, err := probe.Read(ctx, scanner.ffprobe, path)
 	if err != nil {
 		return TrimResult{}, err
 	}
@@ -356,11 +346,7 @@ func (p *JoinPlan) verify(ctx context.Context, executable, path, packetReport st
 		}
 		return nil
 	}
-	err = scanJoinedPacketHashes(ctx, packetReport, metadata.Streams[:1], visit)
-	if err == nil && len(metadata.Streams) > 1 {
-		// Preserve audio edit-list/partial-packet durations, including AAC padding.
-		err = probe.ScanAudioPacketHashes(ctx, executable, path, visit)
-	}
+	err = scanner.scan(ctx, path, metadata, visit)
 	if err != nil {
 		return TrimResult{}, err
 	}
