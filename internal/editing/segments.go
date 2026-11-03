@@ -11,7 +11,8 @@ import (
 const historyLimit = 100
 
 // Segments stores ordered, non-overlapping source ranges in nanoseconds.
-// The zero value is an empty sequence. Only successful edits enter its history.
+// A nil sequence represents the unedited source. An explicitly empty sequence
+// is a timeline from which all clips were deleted.
 type Segments struct {
 	items        []domain.TimeRange
 	past, future [][]domain.TimeRange
@@ -23,6 +24,8 @@ type Segments struct {
 }
 
 func (s *Segments) Len() int                   { return len(s.items) }
+func (s *Segments) WholeSource() bool          { return s.items == nil }
+func (s *Segments) Empty() bool                { return len(s.items) == 0 && !s.WholeSource() }
 func (s *Segments) Duration() time.Duration    { return s.total }
 func (s *Segments) CanUndo() bool              { return len(s.past) > 0 }
 func (s *Segments) CanRedo() bool              { return len(s.future) > 0 }
@@ -112,6 +115,9 @@ func (s *Segments) Remove(index int) bool {
 	}
 	s.record()
 	s.items = slices.Delete(s.items, index, index+1)
+	if len(s.items) == 0 {
+		s.items = nil
+	}
 	s.recount()
 	return true
 }

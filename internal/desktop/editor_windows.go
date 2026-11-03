@@ -96,6 +96,8 @@ func (v *Preview) DrawEditor() {
 	}
 	if !timelineDrawn {
 		v.thumbnails.hide()
+		v.timeline.focused = false
+		v.timeline.cancelEditGesture()
 	}
 	if l.showInspector {
 		windowFlags := imgui.WindowFlagsNoScrollbar
@@ -114,6 +116,7 @@ func (v *Preview) DrawEditor() {
 		imgui.End()
 	}
 	v.HandleTransportShortcuts()
+	v.handleTimelineShortcuts()
 }
 
 func (v *Preview) drawEditorMenu() {

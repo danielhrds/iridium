@@ -109,7 +109,10 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 		return domain.ExportRequest{}, errors.New("load valid media before preparing export")
 	}
 	ranges := v.segments.list.Ranges()
-	if len(ranges) == 0 {
+	if v.segments.list.Empty() {
+		return domain.ExportRequest{}, errors.New("the timeline is empty; keep a range before exporting")
+	}
+	if v.segments.list.WholeSource() {
 		ranges = []domain.TimeRange{{Start: selectionTimestamp(0), End: selectionTimestamp(*s.Metadata.Duration)}}
 	} else if !all {
 		if v.segments.selected < 0 || v.segments.selected >= len(ranges) {
@@ -182,7 +185,7 @@ func (v *Preview) prepareEncode(all bool) {
 		e.preparedSettings = e.settingsRevision
 		e.selected = v.segments.selected
 		e.all = all
-		e.wholeVideo = v.segments.list.Len() == 0
+		e.wholeVideo = v.segments.list.WholeSource()
 		e.format = r.Settings.Container
 	}
 }

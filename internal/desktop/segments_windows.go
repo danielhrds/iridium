@@ -103,7 +103,7 @@ func (v *Preview) DrawSegments() {
 			v.followSelectionEdge(selectionIn)
 		}
 	}
-	if u.list.Len() == 0 {
+	if u.list.WholeSource() {
 		imgui.TextUnformatted("Whole video · Output: " + timecode(v.selection.rangeValue.duration, available))
 	} else {
 		imgui.TextUnformatted(fmt.Sprintf("Kept ranges: %d · Output: %s", u.list.Len(), timecode(u.list.Duration(), available)))
@@ -125,7 +125,11 @@ func (v *Preview) DrawSegments() {
 		imgui.PopTextWrapPos()
 	}
 	if u.list.Len() == 0 {
-		imgui.TextWrapped("Operations use the whole video. Add a selection to keep only part of it.")
+		if u.list.WholeSource() {
+			imgui.TextWrapped("Operations use the whole video. Add a selection to keep only part of it.")
+		} else {
+			imgui.TextWrapped("Timeline is empty. Add a selection or undo the deletion.")
+		}
 		return
 	}
 	if u.selected < 0 {

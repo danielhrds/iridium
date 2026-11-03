@@ -271,7 +271,7 @@ func (v *Preview) DrawEncodeControls() {
 		imgui.TextUnformatted(validation.Error())
 	}
 	imgui.Separator()
-	wholeVideo := v.segments.list.Len() == 0
+	wholeVideo := v.segments.list.WholeSource()
 	label := "Prepare selected range"
 	if wholeVideo {
 		label = "Prepare whole video"

@@ -77,6 +77,52 @@ func TestTimelineWholeSourceAndPrecision(t *testing.T) {
 	}
 }
 
+func TestTimelineEditsPreserveSourceOrderAndUndo(t *testing.T) {
+	const second = time.Second
+	var segments Segments
+	var timeline Timeline
+	timeline.Sync(&segments, 30*second)
+	if _, ok := timeline.Split(5 * second); !ok || segments.Len() != 2 {
+		t.Fatal("split did not materialize the two source ranges")
+	}
+	if _, ok := timeline.Split(5 * second); ok {
+		t.Fatal("split at a seam created an empty clip")
+	}
+	if !segments.Undo() || !segments.WholeSource() || segments.CanUndo() {
+		t.Fatal("split required more than one undo")
+	}
+	for _, bounds := range [][2]time.Duration{{20, 25}, {0, 5}, {10, 12}} {
+		if err := segments.Add(bounds[0]*second, bounds[1]*second, 30*second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !timeline.DeleteRange(3*second, 11*second) || segments.Len() != 2 || segments.Duration() != 4*second {
+		t.Fatal("deletion did not close the gap across reordered ranges")
+	}
+	for i, want := range [][2]time.Duration{{20, 23}, {11, 12}} {
+		start, end := segments.At(i)
+		if start != want[0]*second || end != want[1]*second {
+			t.Fatalf("kept clip %d is %s to %s", i, start, end)
+		}
+	}
+	if !segments.Undo() || segments.Len() != 3 || !segments.Redo() {
+		t.Fatal("interval deletion was not one reversible edit")
+	}
+	if timeline.Trim(1, 10*second, 21*second) {
+		t.Fatal("trim overlapped a source range elsewhere in the edited sequence")
+	}
+	if !timeline.Trim(1, 10*second, 12*second) || segments.Duration() != 5*second {
+		t.Fatal("trim did not extend to the available source")
+	}
+	if !timeline.DeleteRange(0, 5*second) || !segments.Empty() {
+		t.Fatal("deleting all clips did not leave an explicitly empty timeline")
+	}
+	timeline.Sync(&segments, 30*second)
+	if timeline.Len() != 0 || timeline.Duration() != 0 || !segments.Undo() || !segments.Redo() || !segments.Empty() {
+		t.Fatal("empty timeline did not survive projection and history")
+	}
+}
+
 func BenchmarkTimelineVisible(b *testing.B) {
 	const count = 100000
 	segments := Segments{items: make([]domain.TimeRange, count)}

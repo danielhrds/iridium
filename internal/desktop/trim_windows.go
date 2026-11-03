@@ -64,7 +64,7 @@ func (v *Preview) prepareCopy(all bool) {
 		return
 	}
 	r, available := v.cutRequest()
-	wholeVideo := v.segments.list.Len() == 0
+	wholeVideo := v.segments.list.WholeSource()
 	if wholeVideo {
 		all = false
 	}
@@ -156,7 +156,7 @@ func (v *Preview) DrawTrimControls() {
 	}
 	source := v.Source()
 	metadataReady := !source.Loading && source.Error == "" && len(source.Metadata.Streams) > 0
-	wholeVideo := v.segments.list.Len() == 0
+	wholeVideo := v.segments.list.WholeSource()
 	selected := v.segments.selected >= 0 && v.segments.selected < v.segments.list.Len()
 	available := v.controlsAvailable() && (selected || wholeVideo) && metadataReady && !s.Busy && focused
 	label := "Prepare selected range"

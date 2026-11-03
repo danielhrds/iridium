@@ -10,18 +10,31 @@ import (
 )
 
 type timelineControls struct {
-	index    editing.Timeline
-	viewport timelineViewport
-	dragging bool
-	first    int
-	last     int
-	rulerMin imgui.Vec2
-	rulerMax imgui.Vec2
-	slots    []thumbnailSlot
+	index         editing.Timeline
+	viewport      timelineViewport
+	dragging      bool
+	focused       bool
+	wholeSelected bool
+	escapeHandled bool
+	revision      uint64
+	mark          timelineMark
+	markDrag      timelineMarkDrag
+	trimDrag      timelineTrimDrag
+	first         int
+	last          int
+	rulerMin      imgui.Vec2
+	rulerMax      imgui.Vec2
+	slots         []thumbnailSlot
 }
 
 func (v *Preview) syncTimeline() {
-	v.timeline.index.Sync(&v.segments.list, v.selection.rangeValue.duration)
+	u := &v.timeline
+	u.index.Sync(&v.segments.list, v.selection.rangeValue.duration)
+	if revision := v.segments.list.Revision(); u.revision != revision || u.mark.end > u.index.Duration() {
+		u.revision = revision
+		u.mark, u.markDrag, u.trimDrag = timelineMark{}, timelineMarkDrag{}, timelineTrimDrag{}
+		u.wholeSelected = false
+	}
 }
 
 func (v *Preview) seekTimeline(position time.Duration) {
@@ -33,6 +46,7 @@ func (v *Preview) seekTimeline(position time.Duration) {
 func (v *Preview) DrawTimeline() {
 	v.syncTimeline()
 	u := &v.timeline
+	u.escapeHandled = false
 	duration := u.index.Duration()
 	span := u.viewport.span(duration)
 	available := v.controlsAvailable() && v.state.Seekable && duration > 0 && u.index.Err() == nil
@@ -60,10 +74,15 @@ func (v *Preview) DrawTimeline() {
 	left := origin.X + labelWidth
 	trackWidth := max(1, width-labelWidth)
 	rulerHeight := imgui.FrameHeight() * 1.5
+	markHeight := imgui.FrameHeight()
 	trackHeight := imgui.FrameHeight() * 4
-	height := rulerHeight + trackHeight
+	markTop := origin.Y + rulerHeight
+	trackTop := markTop + markHeight
+	height := rulerHeight + markHeight + trackHeight
 	imgui.InvisibleButton("##timeline surface", imgui.Vec2{X: width, Y: height})
 	hovered, active := imgui.IsItemHovered(), imgui.IsItemActive()
+	activated := imgui.IsItemActivated()
+	u.focused = imgui.IsWindowFocused()
 	visible := imgui.IsItemVisible()
 	mouse := imgui.MousePos()
 	u.rulerMin, u.rulerMax = imgui.Vec2{X: left, Y: origin.Y}, imgui.Vec2{X: left + trackWidth, Y: origin.Y + rulerHeight}
@@ -81,25 +100,58 @@ func (v *Preview) DrawTimeline() {
 			span = u.viewport.span(duration)
 		}
 	}
-	if available && focused && imgui.IsItemActivated() && mouse.X >= left {
-		if mouse.Y < origin.Y+rulerHeight {
+	project := func(position time.Duration) float32 {
+		if span <= 0 {
+			return left
+		}
+		return left + float32(float64(position-u.viewport.start)/float64(span))*trackWidth
+	}
+	position := u.viewport.position(float64((mouse.X-left)/trackWidth), duration)
+	edge, clipIndex := selectionNone, -1
+	if (hovered || activated) && available && focused && mouse.X >= left {
+		radius := imgui.FrameHeight() / 3
+		if mouse.Y >= trackTop {
+			if _, index, ok := u.index.SourceTime(position); ok {
+				clipIndex = index
+				clip := u.index.At(index)
+				x1, x2 := project(clip.Start), project(clip.End)
+				edge = timelineEdgeAt(mouse.X, x1, x2, min(radius, (x2-x1)/3))
+			}
+		} else if mouse.Y >= markTop && u.mark.active() {
+			edge = timelineEdgeAt(mouse.X, project(u.mark.start), project(u.mark.end), radius)
+		}
+	}
+	if available && focused && activated && mouse.X >= left {
+		switch {
+		case mouse.Y < markTop:
 			if v.seekFinish == 0 && !v.seekResume {
 				v.seekResume = !v.player.Paused()
 			}
 			v.seekTarget = v.cursorPosition()
 			v.scrubbing, u.dragging = true, true
 			v.player.SetPaused(true)
-		} else {
-			position := u.viewport.position(float64((mouse.X-left)/trackWidth), duration)
-			if _, index, ok := u.index.SourceTime(position); ok && v.segments.list.Len() > 0 {
-				v.loadSegment(index)
+		case mouse.Y < trackTop:
+			u.beginMark(position, edge)
+		case clipIndex >= 0:
+			if edge != selectionNone {
+				u.beginTrim(position, clipIndex, edge)
+			} else if v.segments.list.WholeSource() {
+				u.wholeSelected = true
+			} else {
+				v.loadSegment(clipIndex)
 				v.followSelectionEdge(selectionIn)
 			}
 		}
 	}
+	if v.updateTimelineGesture(position, active, available && focused) {
+		duration = u.index.Duration()
+		span = u.viewport.span(duration)
+	}
+	if edge != selectionNone || u.markDrag.active && u.markDrag.edge != selectionNone || u.trimDrag.edge != selectionNone {
+		imgui.SetMouseCursor(imgui.MouseCursorResizeEW)
+	}
 	if u.dragging {
 		if available && focused && active && imgui.IsMouseDown(imgui.MouseButtonLeft) {
-			position := u.viewport.position(float64((mouse.X-left)/trackWidth), duration)
 			if source, _, ok := u.index.SourceTime(position); ok && source != v.seekTarget {
 				v.seekTimeline(position)
 			}
@@ -108,16 +160,11 @@ func (v *Preview) DrawTimeline() {
 			v.updateTransport()
 		}
 	}
-	project := func(position time.Duration) float32 {
-		if span <= 0 {
-			return left
-		}
-		return left + float32(float64(position-u.viewport.start)/float64(span))*trackWidth
-	}
 	draw := imgui.WindowDrawList()
 	draw.PushClipRectV(origin, imgui.Vec2{X: origin.X + width, Y: origin.Y + height}, true)
 	draw.AddRectFilled(origin, imgui.Vec2{X: origin.X + width, Y: origin.Y + height}, imgui.ColorU32Col(imgui.ColFrameBg))
-	draw.AddTextVec2(imgui.Vec2{X: origin.X, Y: origin.Y + rulerHeight + imgui.FrameHeight()}, imgui.ColorU32Col(imgui.ColText), "V1 Video")
+	draw.AddTextVec2(imgui.Vec2{X: origin.X, Y: markTop + 2}, imgui.ColorU32Col(imgui.ColText), "In / Out")
+	draw.AddTextVec2(imgui.Vec2{X: origin.X, Y: trackTop + imgui.FrameHeight()}, imgui.ColorU32Col(imgui.ColText), "V1 Video")
 	draw.PushClipRectV(imgui.Vec2{X: left, Y: origin.Y}, imgui.Vec2{X: left + trackWidth, Y: origin.Y + height}, true)
 	if span > 0 {
 		spacing := imgui.CalcTextSize("00:00:00.000000").X + imgui.FrameHeight()
@@ -140,6 +187,14 @@ func (v *Preview) DrawTimeline() {
 			tick += step
 		}
 	}
+	draw.AddRectFilled(imgui.Vec2{X: left, Y: markTop}, imgui.Vec2{X: left + trackWidth, Y: trackTop}, imgui.ColorU32Col(imgui.ColFrameBgHovered))
+	if u.mark.active() {
+		in, out := project(u.mark.start), project(u.mark.end)
+		draw.AddRectFilled(imgui.Vec2{X: in, Y: markTop}, imgui.Vec2{X: out, Y: trackTop}, imgui.ColorU32Col(imgui.ColHeaderActive))
+		for _, x := range [...]float32{in, out} {
+			draw.AddLineArgs(imgui.Vec2{X: x, Y: markTop}, imgui.Vec2{X: x, Y: trackTop}, imgui.ColorU32Col(imgui.ColText), 2)
+		}
+	}
 	u.first, u.last = u.index.Visible(u.viewport.start, u.viewport.start+span)
 	u.slots = u.slots[:0]
 	if available && visible {
@@ -151,9 +206,9 @@ func (v *Preview) DrawTimeline() {
 	for index := u.first; index < u.last; index++ {
 		clip := u.index.At(index)
 		x1, x2 := max(left, project(clip.Start)), min(left+trackWidth, project(clip.End))
-		top, bottom := origin.Y+rulerHeight+4, origin.Y+height-4
+		top, bottom := trackTop+4, origin.Y+height-4
 		color := imgui.ColHeader
-		if index == v.segments.selected || v.segments.list.Len() == 0 {
+		if v.segments.list.WholeSource() && u.wholeSelected || !v.segments.list.WholeSource() && index == v.segments.selected {
 			color = imgui.ColHeaderActive
 		}
 		draw.AddRectFilled(imgui.Vec2{X: x1 + 1, Y: top}, imgui.Vec2{X: max(x1+1, x2-1), Y: bottom}, imgui.ColorU32Col(color))
@@ -169,6 +224,16 @@ func (v *Preview) DrawTimeline() {
 		}
 		draw.AddTextVec2(imgui.Vec2{X: x1 + 5, Y: top + 4}, imgui.ColorU32Col(imgui.ColText), label)
 		draw.PopClipRect()
+	}
+	if drag := u.trimDrag; drag.edge != selectionNone {
+		at := drag.clip.Start
+		if drag.edge == selectionIn {
+			at += drag.target - drag.clip.SourceStart
+		} else {
+			at = drag.clip.End + (drag.target - drag.clip.SourceEnd)
+		}
+		x := project(at)
+		draw.AddLineArgs(imgui.Vec2{X: x, Y: trackTop}, imgui.Vec2{X: x, Y: origin.Y + height}, imgui.ColorU32Col(imgui.ColText), 2)
 	}
 	position, _, onTimeline := u.index.TimelineTime(v.cursorPosition())
 	if onTimeline {
@@ -188,12 +253,27 @@ func (v *Preview) DrawTimeline() {
 		u.viewport.start = time.Duration(float64(duration-span) * float64(pan))
 	}
 	imgui.EndDisabled()
-	imgui.TextUnformatted(timecode(u.viewport.start, duration > 0) + " - " + timecode(u.viewport.start+span, duration > 0))
+	if u.mark.active() {
+		imgui.TextUnformatted("In " + boundaryTimecode(u.mark.start) + "  Out " + boundaryTimecode(u.mark.end))
+	} else {
+		imgui.TextUnformatted(timecode(u.viewport.start, duration > 0) + " - " + timecode(u.viewport.start+span, duration > 0))
+	}
 	if hovered {
-		imgui.SetTooltip("Drag the ruler to seek. Click a clip to select it. Wheel: scroll. Ctrl+wheel: zoom.")
+		switch {
+		case u.trimDrag.edge != selectionNone:
+			imgui.SetTooltip("Source " + boundaryTimecode(u.trimDrag.target))
+		case mouse.Y < markTop:
+			imgui.SetTooltip("Drag the ruler to seek. Wheel: scroll. Ctrl+wheel: zoom.")
+		case mouse.Y < trackTop:
+			imgui.SetTooltip("Drag to mark In/Out. Delete removes the interval. Escape clears it.")
+		default:
+			imgui.SetTooltip("Click a clip to select it. Drag an edge to trim. S splits at the playhead.")
+		}
 	}
 	if u.index.Err() != nil {
 		imgui.TextWrapped(u.index.Err().Error())
+	} else if v.segments.list.Empty() {
+		imgui.TextDisabled("Timeline is empty. Add a selection or undo the deletion.")
 	} else if available && !onTimeline {
 		imgui.TextDisabled("The source preview is outside the kept clips.")
 	}

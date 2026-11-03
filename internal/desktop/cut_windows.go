@@ -39,7 +39,7 @@ func (v *Preview) cutRequest() (cut.Request, bool) {
 	if s.Metadata.Duration != nil {
 		duration = *s.Metadata.Duration
 	}
-	r := cut.Request{Path: s.Path, VideoStream: -1, Ranges: v.segments.list.Ranges(), WholeSource: v.segments.list.Len() == 0, Settings: domain.ExportSettings{Mode: domain.StreamCopy, Container: v.cuts.format}}
+	r := cut.Request{Path: s.Path, VideoStream: -1, Ranges: v.segments.list.Ranges(), WholeSource: v.segments.list.WholeSource(), Settings: domain.ExportSettings{Mode: domain.StreamCopy, Container: v.cuts.format}}
 	if r.Settings.Container == "" {
 		r.Settings.Container = domain.MP4
 	}
@@ -120,15 +120,18 @@ func (v *Preview) drawStreamCopyAnalysis(focused bool) {
 	source := v.Source()
 	available := !source.Loading && source.Error == "" && source.Metadata.Duration != nil && *source.Metadata.Duration > 0 && len(source.Metadata.Streams) > 0 && v.controlsAvailable()
 	label := "Analyze kept ranges"
-	if v.segments.list.Len() == 0 {
+	if v.segments.list.WholeSource() {
 		label = "Analyze whole video"
 	}
-	imgui.BeginDisabledV(!available)
+	imgui.BeginDisabledV(!available || v.segments.list.Empty())
 	if imgui.Button(label) && focused {
 		v.analyzeCuts()
 	}
 	imgui.EndDisabled()
 	v.DrawTrimControls()
+	if v.segments.list.Empty() {
+		imgui.TextDisabled("The timeline is empty. Keep a range before exporting.")
+	}
 	if imgui.CollapsingHeaderTreeNodeFlags("Stream-copy limits") {
 		imgui.TextUnformatted("Copies video and audio without re-encoding.")
 		imgui.TextUnformatted("Cuts require verified keyframes. Whole audio packets may extend cut edges or add brief spacing at joins.")

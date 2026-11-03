@@ -126,10 +126,14 @@ func (v *Preview) DrawTransport() {
 	}
 }
 
-func (v *Preview) transportShortcutsAvailable() bool {
+func (v *Preview) editorShortcutsAvailable() bool {
 	io := imgui.CurrentIO()
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
-	return v.controlsAvailable() && focused && !io.WantTextInput() && !io.KeyCtrl() && !io.KeyAlt() && !io.KeyShift() && !io.KeySuper() && !imgui.IsAnyItemActive() && !imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup)
+	return v.controlsAvailable() && focused && !io.WantTextInput() && !io.KeyAlt() && !io.KeyShift() && !io.KeySuper() && !imgui.IsAnyItemActive() && !imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup)
+}
+
+func (v *Preview) transportShortcutsAvailable() bool {
+	return v.editorShortcutsAvailable() && !imgui.CurrentIO().KeyCtrl()
 }
 
 func (v *Preview) repeatingTransportKey() bool {

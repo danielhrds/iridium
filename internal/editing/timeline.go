@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sort"
 	"time"
+
+	"video-editor/internal/domain"
 )
 
 type TimelineClip struct {
@@ -34,7 +36,7 @@ func (t *Timeline) Sync(segments *Segments, sourceDuration time.Duration) {
 	if t.err != nil || sourceDuration <= 0 {
 		return
 	}
-	if segments.Len() == 0 {
+	if segments.WholeSource() {
 		t.clips = append(t.clips, TimelineClip{End: sourceDuration, SourceEnd: sourceDuration})
 		t.sourceOrder = append(t.sourceOrder, 0)
 		t.duration = sourceDuration
@@ -50,6 +52,94 @@ func (t *Timeline) Sync(segments *Segments, sourceDuration time.Duration) {
 	slices.SortFunc(t.sourceOrder, func(a, b int) int {
 		return cmp.Compare(t.clips[a].SourceStart, t.clips[b].SourceStart)
 	})
+}
+
+func (t *Timeline) refresh() bool {
+	if t.segments == nil {
+		return false
+	}
+	t.Sync(t.segments, t.sourceDuration)
+	return t.err == nil
+}
+
+func (t *Timeline) replace(first, last int, ranges []domain.TimeRange) {
+	s := t.segments
+	s.record()
+	if s.WholeSource() {
+		s.items = append(make([]domain.TimeRange, 0, len(ranges)), ranges...)
+	} else {
+		s.items = slices.Replace(s.items, first, last, ranges...)
+	}
+	s.recount()
+}
+
+func (t *Timeline) Split(position time.Duration) (right int, changed bool) {
+	if !t.refresh() {
+		return 0, false
+	}
+	source, index, ok := t.SourceTime(position)
+	if !ok {
+		return 0, false
+	}
+	clip := t.At(index)
+	if position <= clip.Start || position >= clip.End {
+		return 0, false
+	}
+	t.replace(index, index+1, []domain.TimeRange{
+		{Start: timestamp(clip.SourceStart), End: timestamp(source)},
+		{Start: timestamp(source), End: timestamp(clip.SourceEnd)},
+	})
+	return index + 1, true
+}
+
+// DeleteRange removes an interval in edited time and preserves the source
+// fragments on either side in their existing playback order.
+func (t *Timeline) DeleteRange(start, end time.Duration) bool {
+	if !t.refresh() || start < 0 || start >= end || end > t.duration {
+		return false
+	}
+	first, last := t.Visible(start, end)
+	left, right := t.At(first), t.At(last-1)
+	var kept [2]domain.TimeRange
+	n := 0
+	if start > left.Start {
+		kept[n] = domain.TimeRange{Start: timestamp(left.SourceStart), End: timestamp(left.SourceStart + (start - left.Start))}
+		n++
+	}
+	if end < right.End {
+		kept[n] = domain.TimeRange{Start: timestamp(right.SourceStart + (end - right.Start)), End: timestamp(right.SourceEnd)}
+		n++
+	}
+	t.replace(first, last, kept[:n])
+	return true
+}
+
+func (t *Timeline) TrimLimits(index int) (start, end time.Duration) {
+	clip := t.At(index)
+	order := sort.Search(len(t.sourceOrder), func(i int) bool {
+		return t.At(t.sourceOrder[i]).SourceStart >= clip.SourceStart
+	})
+	end = t.sourceDuration
+	if order > 0 {
+		start = t.At(t.sourceOrder[order-1]).SourceEnd
+	}
+	if order+1 < len(t.sourceOrder) {
+		end = t.At(t.sourceOrder[order+1]).SourceStart
+	}
+	return start, end
+}
+
+func (t *Timeline) Trim(index int, start, end time.Duration) bool {
+	if !t.refresh() || index < 0 || index >= t.Len() {
+		return false
+	}
+	clip := t.At(index)
+	lo, hi := t.TrimLimits(index)
+	if start < lo || end > hi || start >= end || start == clip.SourceStart && end == clip.SourceEnd {
+		return false
+	}
+	t.replace(index, index+1, []domain.TimeRange{{Start: timestamp(start), End: timestamp(end)}})
+	return true
 }
 
 func (t *Timeline) Len() int                  { return len(t.clips) }
