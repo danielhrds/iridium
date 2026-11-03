@@ -48,7 +48,11 @@ func newPreviewHarness(t *testing.T, video string) *transportHarness {
 		t.Fatal(err)
 	}
 	smokeFocus(true)
-	h := &transportHarness{t: t, v: newPreview(&VideoOptions{MediaPath: video, LibraryPath: dll, FFprobePath: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")})}
+	h := &transportHarness{t: t, v: newPreview(&VideoOptions{
+		MediaPath: video, LibraryPath: dll,
+		FFprobePath: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH"),
+		FFmpegPath:  os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"),
+	})}
 	t.Cleanup(func() {
 		smokeFocus(true)
 		if err := h.v.close(); err != nil {

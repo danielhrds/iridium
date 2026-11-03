@@ -86,11 +86,16 @@ func (v *Preview) DrawEditor() {
 		}
 		imgui.End()
 	}
+	timelineDrawn := false
 	if l.showTimeline {
 		if imgui.BeginV("Timeline", &l.showTimeline, imgui.WindowFlagsNoScrollWithMouse) {
 			v.DrawTimeline()
+			timelineDrawn = true
 		}
 		imgui.End()
+	}
+	if !timelineDrawn {
+		v.thumbnails.hide()
 	}
 	if l.showInspector {
 		windowFlags := imgui.WindowFlagsNoScrollbar

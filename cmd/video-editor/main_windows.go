@@ -12,12 +12,13 @@ func main() {
 	library := flag.String("mpv", "", "libmpv DLL path (default: beside the executable)")
 	ffprobe := flag.String("ffprobe", "", "ffprobe executable path (default: beside the executable or in PATH)")
 	ffmpeg := flag.String("ffmpeg", "", "ffmpeg executable path (default: beside the executable or in PATH)")
+	thumbnailCache := flag.Int("thumbnail-cache", desktop.DefaultThumbnailCacheCapacity, "number of timeline thumbnails retained in memory (32–512)")
 	flag.Parse()
 	if flag.NArg() > 1 {
-		log.Print("usage: video-editor [-mpv DLL] [-ffprobe EXE] [-ffmpeg EXE] [video]")
+		log.Print("usage: video-editor [options] [video]")
 		os.Exit(2)
 	}
-	options := desktop.VideoOptions{LibraryPath: *library, FFprobePath: *ffprobe, FFmpegPath: *ffmpeg}
+	options := desktop.VideoOptions{LibraryPath: *library, FFprobePath: *ffprobe, FFmpegPath: *ffmpeg, ThumbnailCacheCapacity: *thumbnailCache}
 	if flag.NArg() == 1 {
 		options.MediaPath = flag.Arg(0)
 	}

@@ -15,7 +15,10 @@ import (
 	"video-editor/internal/source"
 )
 
-type VideoOptions struct{ MediaPath, LibraryPath, FFprobePath, FFmpegPath string }
+type VideoOptions struct {
+	MediaPath, LibraryPath, FFprobePath, FFmpegPath string
+	ThumbnailCacheCapacity                          int
+}
 
 type Preview struct {
 	player        *playback.Player
@@ -51,6 +54,7 @@ type Preview struct {
 	trim          trimControls
 	encoding      encodeControls
 	timeline      timelineControls
+	thumbnails    thumbnailControls
 	layout        editorLayout
 }
 
@@ -92,6 +96,9 @@ func (v *Preview) releaseVideo() {
 	v.width, v.height = 0, 0
 }
 func (v *Preview) update(skip bool) {
+	if skip {
+		v.thumbnails.hide()
+	}
 	v.takeDrop()
 	v.syncCutAnalysis()
 	v.syncTrim()
@@ -236,6 +243,10 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	v.thumbnails.clear()
+	if v.thumbnails.worker != nil {
+		v.thumbnails.worker.close()
+	}
 	defer func() {
 		if v.library != nil {
 			err = errors.Join(err, v.library.Close())
@@ -288,6 +299,14 @@ func (v *Preview) close() (err error) {
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		v.pickFile()
+		thumbnailsDone := v.thumbnails.worker == nil
+		if !thumbnailsDone {
+			select {
+			case <-v.thumbnails.worker.done:
+				thumbnailsDone = true
+			default:
+			}
+		}
 		playerDone, sourceDone, cutsDone, trimDone, encodeDone := v.player == nil, v.source == nil, v.cuts.worker == nil, v.trim.worker == nil, v.encoding.worker == nil
 		if v.player != nil {
 			select {
@@ -324,11 +343,11 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && v.picker == nil {
+		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && thumbnailsDone && v.picker == nil {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, picker done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, v.picker == nil))
+			return errors.Join(err, fmt.Errorf("media workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, thumbnails done: %t, picker done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, thumbnailsDone, v.picker == nil))
 		}
 		C.host_events(10)
 	}

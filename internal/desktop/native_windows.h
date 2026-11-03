@@ -27,6 +27,8 @@ void picker_free(file_picker *picker);
 int host_texture(int width, int height, const unsigned char *pixels);
 uintptr_t host_texture_id(void);
 void host_texture_release(void);
+uintptr_t host_thumbnail_create(int width, int height, const unsigned char *pixels);
+void host_thumbnail_release(uintptr_t id);
 void *host_device(void);
 void *host_video_texture(void);
 void host_clear_state(void);

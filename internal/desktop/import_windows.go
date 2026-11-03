@@ -27,6 +27,7 @@ func (v *Preview) Open(path string) {
 	v.resetCutAnalysis()
 	v.resetTrim()
 	v.resetEncode()
+	v.thumbnails.clear()
 	v.source.Load(path)
 	v.pendingPath = path
 	v.importError = ""

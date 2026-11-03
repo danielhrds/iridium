@@ -23,6 +23,7 @@ func TestEditorTimeline(t *testing.T) {
 	h := newTransportHarness(t, video)
 	h.editor = true
 	v := h.v
+	v.options.ThumbnailCacheCapacity = maxTimelineThumbnails
 	h.wait(func() bool { return v.controlsAvailable() && v.selection.rangeValue.ready() })
 	v.player.SetPaused(true)
 	h.wait(func() bool { return v.state.Paused })
@@ -38,6 +39,27 @@ func TestEditorTimeline(t *testing.T) {
 	}
 	if v.timeline.index.Len() != 2 || v.timeline.first != 0 || v.timeline.last != 2 {
 		t.Fatal("editor did not render the kept sequence")
+	}
+	thumbnailsReady := func() bool {
+		if len(v.timeline.slots) == 0 {
+			return false
+		}
+		for _, slot := range v.timeline.slots {
+			if v.thumbnails.textures[slot.source].ref == nil {
+				return false
+			}
+		}
+		return true
+	}
+	h.waitFor(15*time.Second, thumbnailsReady)
+	slots := v.timeline.slots
+	if slots[0].source < duration*6/10 || slots[len(slots)-1].source >= duration*3/10 {
+		t.Fatalf("thumbnail samples did not follow the reordered source ranges: %+v", slots)
+	}
+	fitView := v.timeline.viewport
+	fitTextures := make(map[time.Duration]*imgui.TextureRef, len(slots))
+	for _, slot := range slots {
+		fitTextures[slot.source] = v.thumbnails.textures[slot.source].ref
 	}
 	io := imgui.CurrentIO()
 	left, right := v.timeline.rulerMin, v.timeline.rulerMax
@@ -78,6 +100,39 @@ func TestEditorTimeline(t *testing.T) {
 	h.step()
 	if v.timeline.first != 1 || v.timeline.last != 2 {
 		t.Fatal("scroll did not reach the last clip")
+	}
+	h.waitFor(15*time.Second, thumbnailsReady)
+	zoomView := v.timeline.viewport
+	zoomTextures := make(map[time.Duration]*imgui.TextureRef, len(v.timeline.slots))
+	for _, slot := range v.timeline.slots {
+		zoomTextures[slot.source] = v.thumbnails.textures[slot.source].ref
+	}
+	for _, view := range []struct {
+		viewport timelineViewport
+		textures map[time.Duration]*imgui.TextureRef
+	}{{fitView, fitTextures}, {zoomView, zoomTextures}} {
+		v.timeline.viewport = view.viewport
+		h.step()
+		if !thumbnailsReady() || v.thumbnails.worker.cancel != nil {
+			t.Fatal("returning to a loaded viewport scheduled thumbnail decoding")
+		}
+		for at, original := range view.textures {
+			if v.thumbnails.textures[at].ref != original {
+				t.Fatalf("returning to the viewport recreated the texture at %s", at)
+			}
+		}
+	}
+	editedDuration := v.timeline.index.Duration()
+	v.timeline.viewport.setZoom(64, 0, editedDuration)
+	for i := range 8 {
+		v.timeline.viewport.start = editedDuration * time.Duration(i) / 8
+		h.waitFor(15*time.Second, thumbnailsReady)
+		if len(v.thumbnails.textures) > maxTimelineThumbnails {
+			t.Fatal("thumbnail cache exceeded its configured capacity")
+		}
+	}
+	if len(v.thumbnails.textures) != maxTimelineThumbnails {
+		t.Fatal("the viewport sweep did not exercise cache eviction")
 	}
 	v.layout.showInspector, v.layout.requestedTab = true, 2
 	h.step()

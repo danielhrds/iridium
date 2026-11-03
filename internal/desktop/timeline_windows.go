@@ -17,6 +17,7 @@ type timelineControls struct {
 	last     int
 	rulerMin imgui.Vec2
 	rulerMax imgui.Vec2
+	slots    []thumbnailSlot
 }
 
 func (v *Preview) syncTimeline() {
@@ -59,10 +60,11 @@ func (v *Preview) DrawTimeline() {
 	left := origin.X + labelWidth
 	trackWidth := max(1, width-labelWidth)
 	rulerHeight := imgui.FrameHeight() * 1.5
-	trackHeight := imgui.FrameHeight() * 3
+	trackHeight := imgui.FrameHeight() * 4
 	height := rulerHeight + trackHeight
 	imgui.InvisibleButton("##timeline surface", imgui.Vec2{X: width, Y: height})
 	hovered, active := imgui.IsItemHovered(), imgui.IsItemActive()
+	visible := imgui.IsItemVisible()
 	mouse := imgui.MousePos()
 	u.rulerMin, u.rulerMax = imgui.Vec2{X: left, Y: origin.Y}, imgui.Vec2{X: left + trackWidth, Y: origin.Y + rulerHeight}
 	if hovered {
@@ -139,6 +141,13 @@ func (v *Preview) DrawTimeline() {
 		}
 	}
 	u.first, u.last = u.index.Visible(u.viewport.start, u.viewport.start+span)
+	u.slots = u.slots[:0]
+	if available && visible {
+		tileWidth := imgui.FrameHeight() * 4.5
+		u.slots = timelineThumbnailSlots(u.slots, &u.index, u.viewport.start, span, max(1, int(trackWidth/tileWidth)))
+	}
+	v.updateTimelineThumbnails(u.slots)
+	slots := u.slots
 	for index := u.first; index < u.last; index++ {
 		clip := u.index.At(index)
 		x1, x2 := max(left, project(clip.Start)), min(left+trackWidth, project(clip.End))
@@ -149,10 +158,16 @@ func (v *Preview) DrawTimeline() {
 		}
 		draw.AddRectFilled(imgui.Vec2{X: x1 + 1, Y: top}, imgui.Vec2{X: max(x1+1, x2-1), Y: bottom}, imgui.ColorU32Col(color))
 		draw.PushClipRectV(imgui.Vec2{X: x1 + 3, Y: top}, imgui.Vec2{X: max(x1+3, x2-3), Y: bottom}, true)
-		draw.AddTextVec2(imgui.Vec2{X: x1 + 5, Y: top + 4}, imgui.ColorU32Col(imgui.ColText), fmt.Sprintf("Clip %d", index+1))
-		if x2-x1 > imgui.CalcTextSize("00:00:00.000 - 00:00:00.000").X+10 {
-			draw.AddTextVec2(imgui.Vec2{X: x1 + 5, Y: top + imgui.FrameHeight()}, imgui.ColorU32Col(imgui.ColText), timecode(clip.SourceStart, true)+" - "+timecode(clip.SourceEnd, true))
+		for len(slots) > 0 && slots[0].clip == index {
+			slot := slots[0]
+			v.thumbnails.draw(draw, slot, project(slot.start)+3, project(slot.end)-3, top+imgui.FrameHeight(), bottom-3)
+			slots = slots[1:]
 		}
+		label := fmt.Sprintf("Clip %d", index+1)
+		if x2-x1 > imgui.CalcTextSize(label+"  00:00:00.000 - 00:00:00.000").X+10 {
+			label += "  " + timecode(clip.SourceStart, true) + " - " + timecode(clip.SourceEnd, true)
+		}
+		draw.AddTextVec2(imgui.Vec2{X: x1 + 5, Y: top + 4}, imgui.ColorU32Col(imgui.ColText), label)
 		draw.PopClipRect()
 	}
 	position, _, onTimeline := u.index.TimelineTime(v.cursorPosition())

@@ -12,6 +12,19 @@ import (
 	"time"
 )
 
+func mediaEnvironment() []string {
+	// FFREPORT can name an arbitrary file; managed jobs keep diagnostics in memory.
+	environment := os.Environ()
+	filtered := environment[:0]
+	for _, variable := range environment {
+		name, _, _ := strings.Cut(variable, "=")
+		if !strings.EqualFold(name, "FFREPORT") {
+			filtered = append(filtered, variable)
+		}
+	}
+	return filtered
+}
+
 var (
 	ErrBusy     = errors.New("FFmpeg workspace is in use")
 	ErrClosed   = errors.New("FFmpeg workspace is closed")
@@ -188,15 +201,7 @@ func (workspace *Workspace) execute(parent context.Context, request Request, out
 	command := exec.CommandContext(ctx, request.Executable, arguments...)
 	command.Dir = workspace.directory
 	command.WaitDelay = time.Second
-	// FFREPORT can name an arbitrary file; managed jobs keep diagnostics in memory.
-	environment := os.Environ()
-	command.Env = make([]string, 0, len(environment))
-	for _, variable := range environment {
-		name, _, _ := strings.Cut(variable, "=")
-		if !strings.EqualFold(name, "FFREPORT") {
-			command.Env = append(command.Env, variable)
-		}
-	}
+	command.Env = mediaEnvironment()
 	progress := progressWriter{publish: workspace.publish, cancel: cancel}
 	log := newLogTail()
 	command.Stdout, command.Stderr = &progress, log

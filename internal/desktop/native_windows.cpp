@@ -288,6 +288,24 @@ extern "C" int host_texture(int width, int height, const unsigned char *pixels) 
     return 1;
 }
 extern "C" uintptr_t host_texture_id() { return (uintptr_t)view; }
+extern "C" uintptr_t host_thumbnail_create(int width, int height, const unsigned char *pixels) {
+    D3D11_TEXTURE2D_DESC description = {};
+    description.Width = width; description.Height = height;
+    description.MipLevels = description.ArraySize = description.SampleDesc.Count = 1;
+    description.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    description.Usage = D3D11_USAGE_IMMUTABLE;
+    description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA initial = {pixels, static_cast<UINT>(width * 4), 0};
+    ID3D11Texture2D *image = nullptr;
+    ID3D11ShaderResourceView *image_view = nullptr;
+    if (FAILED(device->CreateTexture2D(&description, &initial, &image))) return 0;
+    HRESULT result = device->CreateShaderResourceView(image, nullptr, &image_view);
+    image->Release();
+    return SUCCEEDED(result) ? reinterpret_cast<uintptr_t>(image_view) : 0;
+}
+extern "C" void host_thumbnail_release(uintptr_t id) {
+    reinterpret_cast<ID3D11ShaderResourceView *>(id)->Release();
+}
 extern "C" unsigned host_close() {
     wake_window.store(nullptr);
     if (window) KillTimer(window, 1);
