@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/videogeometry"
 )
 
 func TestSoftwareProfiles(t *testing.T) {
@@ -45,6 +46,7 @@ func TestEssentialProfileValidation(t *testing.T) {
 		{"odd dimensions", func(p *Profile) { p.Resolution = Resolution{Width: 1279, Height: 720} }},
 		{"missing height", func(p *Profile) { p.Resolution = Resolution{Width: 1920} }},
 		{"oversized output", func(p *Profile) { p.Resolution = Resolution{Width: 8194, Height: 720} }},
+		{"unknown framing", func(p *Profile) { p.ScaleMode = videogeometry.Stretch + 1 }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			profile := base

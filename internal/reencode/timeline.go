@@ -195,8 +195,15 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 			return result, errors.New("software output changed selected stream layout or codec")
 		}
 		if index == 0 {
+			if p.plan.videoFilters != "" && stream.Video != nil && stream.Video.RotationCCW != nil && *stream.Video.RotationCCW != 0 {
+				return result, errors.New("transformed output retained source rotation metadata")
+			}
 			if stream.Video == nil || stream.Video.PixelFormat != p.profile.PixelFormat {
 				return result, errors.New("software output changed pixel format")
+			}
+			resolution, aspect := p.profile.Resolution, stream.Video.SampleAspectRatio
+			if !resolution.Source() && (stream.Video.Width != resolution.Width || stream.Video.Height != resolution.Height || aspect == nil || aspect.Numerator != aspect.Denominator) {
+				return result, errors.New("software output changed output dimensions or square pixel aspect")
 			}
 			if p.plan.cadence != nil {
 				for _, rate := range []*domain.Rational{stream.Video.NominalFrameRate, stream.Video.AverageFrameRate} {

@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"context"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestInteractiveCropOverlay(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			h := newPreviewHarness(t, path)
 			v := h.v
-			h.wait(func() bool { return v.controlsAvailable() && !v.state.Paused })
+			h.wait(func() bool { return v.controlsAvailable() && v.crop.sourceKnown && !v.state.Paused })
 			v.player.SetPaused(true)
 			h.wait(func() bool { return v.state.Paused })
 			v.crop.enabled = true
@@ -53,7 +54,7 @@ func TestInteractiveCropOverlay(t *testing.T) {
 			}
 			projection := func() videogeometry.Projection {
 				viewport := videogeometry.Rect{Left: float64(h.origin.X), Top: float64(h.origin.Y), Right: float64(h.origin.X + h.size.X), Bottom: float64(h.origin.Y + h.size.Y)}
-				source := videogeometry.Source{Width: v.width, Height: v.height, PixelAspect: v.state.Aspect * float64(v.height) / float64(v.width), RotationCW: v.state.Rotation}
+				source := v.previewSource()
 				projection, ok := videogeometry.Project(source, videogeometry.Transform{}, viewport, viewport)
 				if !ok {
 					t.Fatal("native preview has no projection")
@@ -97,14 +98,20 @@ func TestInteractiveCropOverlay(t *testing.T) {
 				t.Fatal("movement did not clamp to source bounds")
 			}
 			v.crop.area = start
+			v.crop.applied = true
 			press(point(videogeometry.Point{X: 140, Y: 80}))
 			mouse.position = point(videogeometry.Point{X: 160, Y: 100})
 			h.step()
+			revision := v.encoding.settingsRevision
 			selectionKey(h, imgui.KeyEscape)
 			release()
 			if v.crop.area != start {
 				t.Fatal("Escape did not restore the starting selection")
 			}
+			if v.encoding.settingsRevision == revision {
+				t.Fatal("Escape retained the prepared export's cropped geometry")
+			}
+			v.crop.applied = false
 			press(point(videogeometry.Point{X: 140, Y: 80}))
 			smokeFocus(false)
 			h.step()
@@ -146,8 +153,13 @@ func TestInteractiveCropOverlay(t *testing.T) {
 			mouse.position = point(videogeometry.Point{X: 150, Y: 90})
 			h.step()
 			release()
-			if v.state.Paused || v.crop.area != (cropRect{50, 35, 250, 140}) {
-				t.Fatal("crop gesture interrupted playback")
+			xPixel := projection().ScreenVector(videogeometry.Point{X: 1})
+			yPixel := projection().ScreenVector(videogeometry.Point{Y: 1})
+			xTolerance := int(math.Ceil(1 / math.Max(math.Abs(xPixel.X), math.Abs(xPixel.Y))))
+			yTolerance := int(math.Ceil(1 / math.Max(math.Abs(yPixel.X), math.Abs(yPixel.Y))))
+			area := v.crop.area
+			if v.state.Paused || area.Right-area.Left != 200 || area.Bottom-area.Top != 105 || math.Abs(float64(area.Left-50)) > float64(xTolerance) || math.Abs(float64(area.Top-35)) > float64(yTolerance) {
+				t.Fatalf("crop gesture interrupted playback: paused=%t, area=%+v, source=%+v", v.state.Paused, v.crop.area, v.previewSource())
 			}
 			v.Open(path)
 			if v.crop.enabled || v.crop.area != (cropRect{}) || v.crop.drag.edge != 0 {

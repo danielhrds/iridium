@@ -12,6 +12,7 @@ import (
 	"video-editor/internal/domain"
 	"video-editor/internal/editing"
 	"video-editor/internal/reencode"
+	"video-editor/internal/videogeometry"
 )
 
 func TestProjectFileRoundTripAndReplacement(t *testing.T) {
@@ -25,6 +26,8 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 		Container: domain.MKV, Mode: domain.Reencode, Profile: reencode.BuiltinProfiles()[1],
 		Preset: 1, FPS: 60, SizePresetMB: 50,
 	}}
+	d.Video = domain.VideoTransform{Crop: domain.VideoCrop{Left: 17, Top: 13, Right: 139, Bottom: 87}, ApplyCrop: true, QuarterTurns: 1, FlipH: true, FlipV: true}
+	d.Export.Profile.ScaleMode = videogeometry.Fill
 	audio := filepath.Join(dir, "áudio original.wav")
 	if err := os.WriteFile(audio, []byte("original audio"), 0600); err != nil {
 		t.Fatal(err)

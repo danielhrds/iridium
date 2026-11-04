@@ -3,9 +3,11 @@ package reencode
 import (
 	"errors"
 	"fmt"
+	"image"
 	"slices"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/videogeometry"
 )
 
 type RateControl string
@@ -43,6 +45,19 @@ type Profile struct {
 	RateControl  RateControl
 	VideoKbps    int
 	Resolution   Resolution
+	ScaleMode    videogeometry.ScaleMode
+}
+
+func (p Profile) FrameLayout(source videogeometry.Source, transform videogeometry.Transform) (videogeometry.FrameLayout, error) {
+	if err := p.Resolution.Validate(); err != nil {
+		return videogeometry.FrameLayout{}, err
+	}
+	transform.Mode = p.ScaleMode
+	frame, ok := videogeometry.LayoutFrame(source, transform, image.Pt(p.Resolution.Width, p.Resolution.Height), 2)
+	if !ok {
+		return frame, errors.New("image cannot fit the output resolution with 4:2:0 pixel alignment; adjust the crop or output dimensions")
+	}
+	return frame, nil
 }
 
 func BuiltinProfiles() []Profile {
@@ -86,6 +101,9 @@ func (p Profile) validate(checkRateControl bool) error {
 	}
 	if err := p.Resolution.Validate(); err != nil {
 		return err
+	}
+	if p.ScaleMode > videogeometry.Stretch {
+		return errors.New("unsupported output scaling mode")
 	}
 	if p.VideoEncoder == "libx265" && !p.Resolution.Source() && min(p.Resolution.Width, p.Resolution.Height) < 16 {
 		return errors.New("HEVC requires output dimensions of at least 16 pixels")

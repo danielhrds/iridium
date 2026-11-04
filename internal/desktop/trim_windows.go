@@ -60,6 +60,10 @@ func (v *Preview) prepareAllRanges() {
 }
 
 func (v *Preview) prepareCopy(all bool) {
+	if v.imageEditsActive() {
+		v.trim.error = "Image edits require Precise / Re-encode."
+		return
+	}
 	if v.copyBlockedByAudioEdits(all) {
 		v.trim.error = "Audio edits and mixing require Hybrid or Precise / Re-encode."
 		return
@@ -167,13 +171,13 @@ func (v *Preview) DrawTrimControls() {
 	if wholeVideo {
 		label = "Prepare whole video"
 	}
-	imgui.BeginDisabledV(!available || v.copyBlockedByAudioEdits(false))
+	imgui.BeginDisabledV(!available || v.copyBlockedByAudioEdits(false) || v.imageEditsActive())
 	if imgui.Button(label) && focused {
 		v.prepareTrim()
 	}
 	imgui.EndDisabled()
 	if !wholeVideo {
-		imgui.BeginDisabledV(!v.controlsAvailable() || v.segments.list.Len() < 2 || !metadataReady || s.Busy || !focused || v.copyBlockedByAudioEdits(true))
+		imgui.BeginDisabledV(!v.controlsAvailable() || v.segments.list.Len() < 2 || !metadataReady || s.Busy || !focused || v.copyBlockedByAudioEdits(true) || v.imageEditsActive())
 		if imgui.Button("Prepare all kept ranges") && focused {
 			v.prepareAllRanges()
 		}
@@ -181,6 +185,9 @@ func (v *Preview) DrawTrimControls() {
 	}
 	if v.copyBlockedByAudioEdits(true) {
 		imgui.TextWrapped("Audio edits and mixing require Hybrid or Precise / Re-encode.")
+	}
+	if v.imageEditsActive() {
+		imgui.TextWrapped("Image edits require Precise / Re-encode.")
 	}
 	if v.trim.worker != nil {
 		s = v.trim.worker.Snapshot()

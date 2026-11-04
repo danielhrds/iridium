@@ -26,6 +26,22 @@ type Transform struct {
 	Mode         ScaleMode
 }
 
+type Orientation struct {
+	QuarterTurns int
+	FlipH        bool
+}
+
+func (t Transform) Orientation(rotationCW int) Orientation {
+	turns := (rotationCW/90%4 + t.QuarterTurns%4) % 4
+	if t.FlipV {
+		turns += 2
+	}
+	if turns < 0 {
+		turns += 4
+	}
+	return Orientation{QuarterTurns: turns % 4, FlipH: t.FlipH != t.FlipV}
+}
+
 type Projection struct {
 	Domain, Content, Visible Rect
 	origin, xAxis, yAxis     Point
@@ -44,7 +60,8 @@ func Project(source Source, transform Transform, viewport, clip Rect) (Projectio
 	if !domain.valid() || domain.Left < 0 || domain.Top < 0 || domain.Right > float64(source.Width) || domain.Bottom > float64(source.Height) {
 		return Projection{}, false
 	}
-	turns := (source.RotationCW/90%4 + transform.QuarterTurns%4 + 8) % 4
+	orientation := transform.Orientation(source.RotationCW)
+	turns := orientation.QuarterTurns
 	aspect := domain.Width() * source.PixelAspect / domain.Height()
 	if turns%2 != 0 {
 		aspect = 1 / aspect
@@ -60,11 +77,8 @@ func Project(source Source, transform Transform, viewport, clip Rect) (Projectio
 		return Projection{}, false
 	}
 	a, b, c, d, x, y := 1.0, 0.0, 0.0, 1.0, 0.0, 0.0
-	if transform.FlipH {
+	if orientation.FlipH {
 		a, x = -1, 1
-	}
-	if transform.FlipV {
-		d, y = -1, 1
 	}
 	for range turns {
 		a, b, c, d, x, y = -b, a, -d, c, 1-y, x

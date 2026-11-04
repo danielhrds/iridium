@@ -145,13 +145,13 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 				return nil, errors.New("source video is missing its time base")
 			}
 			p.videoTimeBase = *source.TimeBase
-			if request.Settings.Mode != domain.Hybrid && (source.Video.Width <= 0 || source.Video.Height <= 0 || profile.Resolution.Source() && (source.Video.Width%2 != 0 || source.Video.Height%2 != 0)) {
+			if request.Settings.Mode != domain.Hybrid && (source.Video.Width <= 0 || source.Video.Height <= 0 || !request.Settings.Video.Active() && profile.Resolution.Source() && (source.Video.Width%2 != 0 || source.Video.Height%2 != 0)) {
 				return nil, errors.New("source-sized 4:2:0 output requires even source dimensions; select an output resolution to resize")
 			}
 			if request.Settings.Mode != domain.Hybrid && (!slices.Contains([]string{"yuv420p", "nv12"}, source.Video.PixelFormat) || source.Video.ColorTransfer == "smpte2084" || source.Video.ColorTransfer == "arib-std-b67") {
 				return nil, errors.New("initial software profiles support 8-bit 4:2:0 SDR sources")
 			}
-			if request.Settings.Mode != domain.Hybrid && profile.VideoEncoder == "libx265" && profile.Resolution.Source() && min(source.Video.Width, source.Video.Height) < 16 {
+			if request.Settings.Mode != domain.Hybrid && !request.Settings.Video.Active() && profile.VideoEncoder == "libx265" && profile.Resolution.Source() && min(source.Video.Width, source.Video.Height) < 16 {
 				return nil, errors.New("HEVC requires dimensions of at least 16 pixels")
 			}
 			mapping.OutputCodec = profile.videoCodec()
@@ -174,7 +174,10 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 			return nil, err
 		}
 	}
-	if err := p.plan.configureFilters(request, profile.Resolution, p.videoTimeBase, p.frameRateHint(), p.video.ColorRange == "pc"); err != nil {
+	if err := p.prepareVideoTransform(request.Settings.Video); err != nil {
+		return nil, err
+	}
+	if err := p.plan.configureFilters(request, p.videoTimeBase, p.frameRateHint(), p.video.ColorRange == "pc"); err != nil {
 		return nil, err
 	}
 	if err := p.checkSource(); err != nil {

@@ -124,6 +124,7 @@ func (v *Preview) update(skip bool) {
 	v.state = v.player.Snapshot()
 	if v.state.Loaded {
 		source := v.Source()
+		v.syncVideoSource(source)
 		v.timeline.syncAudioTracks(source)
 		if !source.Loading && source.Error == "" && source.Metadata.Duration != nil {
 			v.selection.rangeValue.updateDuration(*source.Metadata.Duration)
@@ -199,6 +200,7 @@ func (v *Preview) update(skip bool) {
 			v.ready = true
 			v.submitted = true
 			v.frames++
+			v.syncCrop()
 		}
 	}
 }
@@ -250,16 +252,12 @@ func (v *Preview) Draw() {
 		return
 	}
 	origin, size := imgui.CursorScreenPos(), imgui.ContentRegionAvail()
-	aspect := v.state.Aspect
-	if aspect <= 0 {
-		aspect = float64(v.width) / float64(v.height)
-	}
 	draw := imgui.WindowDrawList()
 	clipMin, clipMax := draw.ClipRectMin(), draw.ClipRectMax()
 	viewport := videogeometry.Rect{Left: float64(origin.X), Top: float64(origin.Y), Right: float64(origin.X + size.X), Bottom: float64(origin.Y + size.Y)}
 	clip := videogeometry.Rect{Left: float64(clipMin.X), Top: float64(clipMin.Y), Right: float64(clipMax.X), Bottom: float64(clipMax.Y)}
-	source := videogeometry.Source{Width: v.width, Height: v.height, PixelAspect: aspect * float64(v.height) / float64(v.width), RotationCW: v.state.Rotation}
-	projection, ok := videogeometry.Project(source, videogeometry.Transform{}, viewport, clip)
+	source := v.previewSource()
+	projection, ok := v.previewProjection(viewport, clip)
 	if !ok {
 		return
 	}
@@ -270,7 +268,9 @@ func (v *Preview) Draw() {
 	draw.PushClipRectV(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, true)
 	draw.AddRectFilled(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, 0xff000000)
 	if !v.inAudioTail() {
+		draw.PushClipRectV(imgui.Vec2{X: float32(projection.Visible.Left), Y: float32(projection.Visible.Top)}, imgui.Vec2{X: float32(projection.Visible.Right), Y: float32(projection.Visible.Bottom)}, true)
 		draw.AddImageQuadV(*v.texture, points[0], points[1], points[2], points[3], imgui.Vec2{}, imgui.Vec2{X: 1}, imgui.Vec2{X: 1, Y: 1}, imgui.Vec2{Y: 1}, 0xffffffff)
+		draw.PopClipRect()
 	}
 	if v.crop.enabled && !v.inAudioTail() {
 		v.drawCropOverlay(draw, projection, size)

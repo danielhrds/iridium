@@ -181,10 +181,14 @@ func (p *projectLoad) inspect(ctx context.Context, ffprobe string) error {
 		return errors.New("project video has no usable duration")
 	}
 	var video bool
+	var videoInfo *probe.Video
 	audio := make(map[int]bool)
 	var audioStreams []int
 	for _, stream := range p.metadata.Streams {
 		video = video || stream.Video != nil && !stream.Video.AttachedPicture
+		if videoInfo == nil && stream.Video != nil && !stream.Video.AttachedPicture {
+			videoInfo = stream.Video
+		}
 		if stream.Audio != nil {
 			audio[stream.Index] = true
 			audioStreams = append(audioStreams, stream.Index)
@@ -192,6 +196,14 @@ func (p *projectLoad) inspect(ctx context.Context, ffprobe string) error {
 	}
 	if !video {
 		return errors.New("project source has no video stream")
+	}
+	if err := p.document.Video.ValidateSource(videoInfo.Width, videoInfo.Height); err != nil {
+		return err
+	}
+	if p.document.Video.Active() || !p.document.Export.Profile.Resolution.Source() {
+		if _, err := videoInfo.Geometry(); err != nil {
+			return err
+		}
 	}
 	for _, index := range p.document.Export.ExcludedAudio {
 		if !audio[index] {
@@ -242,6 +254,7 @@ func (v *Preview) saveProject(path string) {
 	s, e := v.Source(), &v.encoding
 	document := project.Document{
 		Source: s.Path, Ranges: v.segments.list.Ranges(), Selection: v.selection.rangeValue.interval,
+		Video:         v.videoTransform(),
 		Selected:      min(v.segments.selected, v.segments.list.Len()-1),
 		Audio:         v.segments.list.AudioMutes(),
 		Gains:         v.segments.list.AudioGains(),
@@ -317,6 +330,18 @@ func (v *Preview) updateProject() {
 
 func (v *Preview) restoreProject(p *projectLoad) {
 	v.replaceSource(p.document.Source, &p.metadata)
+	video := p.document.Video
+	v.crop.applied, v.crop.turns, v.crop.flipH, v.crop.flipV = video.ApplyCrop, video.QuarterTurns, video.FlipH, video.FlipV
+	for _, stream := range p.metadata.Streams {
+		if stream.Video != nil && !stream.Video.AttachedPicture {
+			v.crop.width, v.crop.height = stream.Video.Width, stream.Video.Height
+			v.crop.area = fullCrop(v.crop.width, v.crop.height)
+			if video.Crop != (domain.VideoCrop{}) {
+				v.crop.area = cropRect{video.Crop.Left, video.Crop.Top, video.Crop.Right, video.Crop.Bottom}
+			}
+			break
+		}
+	}
 	v.project.startPaused = true
 	v.segments.list, v.segments.selected = p.segments, p.document.Selected
 	v.selection.rangeValue = p.selection

@@ -182,7 +182,7 @@ func (v *Preview) drawInspector() {
 		return
 	}
 	defer imgui.EndTabBar()
-	for index, label := range [...]string{"Selection", "Source", "Export"} {
+	for index, label := range [...]string{"Selection", "Source", "Export", "Video"} {
 		flags := imgui.TabItemFlags(0)
 		if v.layout.requestedTab == index {
 			flags = imgui.TabItemFlagsSetSelected
@@ -199,6 +199,8 @@ func (v *Preview) drawInspector() {
 					v.DrawSource()
 				case 2:
 					v.DrawCutAnalysis()
+				case 3:
+					v.drawVideoTransforms()
 				}
 			}
 			imgui.EndChild()

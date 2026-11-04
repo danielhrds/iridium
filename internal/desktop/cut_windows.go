@@ -40,6 +40,7 @@ func (v *Preview) cutRequest() (cut.Request, bool) {
 		duration = *s.Metadata.Duration
 	}
 	r := cut.Request{Path: s.Path, VideoStream: -1, Ranges: v.segments.list.Ranges(), WholeSource: v.segments.list.WholeSource(), Settings: domain.ExportSettings{Mode: domain.StreamCopy, Container: v.cuts.format}}
+	r.Settings.Video = v.videoTransform()
 	if r.Settings.Container == "" {
 		r.Settings.Container = domain.MP4
 	}
@@ -86,7 +87,7 @@ func (v *Preview) syncCutAnalysis() {
 
 func (v *Preview) analyzeCuts() {
 	r, available := v.cutRequest()
-	if !available || v.closing || v.copyBlockedByAudioEdits(true) {
+	if !available || v.closing || v.copyBlockedByAudioEdits(true) || v.imageEditsActive() {
 		return
 	}
 	if v.cuts.worker == nil {
@@ -147,7 +148,7 @@ func (v *Preview) drawStreamCopyAnalysis(focused bool) {
 	if v.segments.list.WholeSource() {
 		label = "Analyze whole video"
 	}
-	imgui.BeginDisabledV(!available || v.segments.list.Empty() || v.copyBlockedByAudioEdits(true))
+	imgui.BeginDisabledV(!available || v.segments.list.Empty() || v.copyBlockedByAudioEdits(true) || v.imageEditsActive())
 	if imgui.Button(label) && focused {
 		v.analyzeCuts()
 	}

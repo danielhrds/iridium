@@ -132,6 +132,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 		r.Settings.Mode = domain.Hybrid
 	}
 	r.Settings.Audio = e.audioOutput
+	r.Settings.Video = v.videoTransform()
 	if r.Settings.Container == "" {
 		r.Settings.Container = domain.MP4
 	}

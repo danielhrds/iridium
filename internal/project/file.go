@@ -16,11 +16,12 @@ import (
 	"video-editor/internal/editing"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/reencode"
+	"video-editor/internal/videogeometry"
 )
 
 const (
 	Extension = ".veproj"
-	version   = 8
+	version   = 10
 	maxBytes  = 4 << 20
 )
 
@@ -35,6 +36,7 @@ type Document struct {
 	Gains         editing.AudioGains       `json:"audio_gains,omitzero"`
 	Detachments   editing.AudioDetachments `json:"audio_detachments,omitzero"`
 	ImportedAudio []domain.AudioReference  `json:"imported_audio,omitempty"`
+	Video         domain.VideoTransform    `json:"video,omitzero"`
 }
 
 type Export struct {
@@ -55,6 +57,9 @@ type Export struct {
 }
 
 func (d Document) validate() error {
+	if err := d.Video.Validate(); err != nil {
+		return err
+	}
 	if !validMediaReference(d.Source) {
 		return errors.New("project has an invalid video reference")
 	}
@@ -92,6 +97,9 @@ func (d Document) validate() error {
 		return errors.New("project has an invalid selected clip")
 	}
 	e := d.Export
+	if e.Profile.ScaleMode > videogeometry.Stretch {
+		return errors.New("project has an invalid output scaling mode")
+	}
 	if err := e.AudioOutput.Validate(); err != nil {
 		return err
 	}

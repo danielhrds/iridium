@@ -41,14 +41,18 @@ type Plan struct {
 	audioOutput       domain.AudioOutput
 	mixedSamples      int64
 	mode              domain.ExportMode
+	videoFilters      string
 }
 
 func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
+	if request.Settings.Video.Active() {
+		return Plan{}, errors.New("image edits require Prepare with inspected source geometry")
+	}
 	plan, err := buildPlan(request, bufferedFrames)
 	if err != nil {
 		return Plan{}, err
 	}
-	if err := plan.configureFilters(request, Resolution{}, ffmpegTimeBase(), nil, false); err != nil {
+	if err := plan.configureFilters(request, ffmpegTimeBase(), nil, false); err != nil {
 		return Plan{}, err
 	}
 	return plan, nil
@@ -135,7 +139,7 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	return plan, nil
 }
 
-func (plan *Plan) configureFilters(request domain.ExportRequest, resolution Resolution, videoBase domain.Rational, tailRate *domain.Rational, fullRange bool) error {
+func (plan *Plan) configureFilters(request domain.ExportRequest, videoBase domain.Rational, tailRate *domain.Rational, fullRange bool) error {
 	if plan.mode == domain.Hybrid {
 		plan.configureAudioFilters(request)
 		return nil
@@ -153,7 +157,7 @@ func (plan *Plan) configureFilters(request domain.ExportRequest, resolution Reso
 			return fmt.Errorf("segment %d contains no video timestamp at the source precision", i+1)
 		}
 	}
-	plan.filterGraph, plan.outputMaps, plan.inputArguments = plan.buildFilterGraph(request, resolution, videoBase, cuts, tailRate, fullRange)
+	plan.filterGraph, plan.outputMaps, plan.inputArguments = plan.buildFilterGraph(request, videoBase, cuts, tailRate, fullRange)
 	return nil
 }
 
@@ -273,7 +277,7 @@ func planSegments(clips []domain.Clip) ([]Segment, error) {
 	return segments, nil
 }
 
-func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Resolution, videoBase domain.Rational, cuts [][2]int64, tailRate *domain.Rational, fullRange bool) (string, []string, []string) {
+func (plan *Plan) buildFilterGraph(request domain.ExportRequest, videoBase domain.Rational, cuts [][2]int64, tailRate *domain.Rational, fullRange bool) (string, []string, []string) {
 	path, segments, cadence := plan.inputPath, plan.segments, plan.cadence
 	videoStream, audioStreams := request.VideoStream, request.AudioStreams
 	var graph strings.Builder
@@ -282,7 +286,9 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Reso
 	for index, segment := range segments {
 		start := formatMicroseconds(segment.InputRange.Start.Ticks)
 		end := formatMicroseconds(segment.InputRange.End.Ticks)
-		inputs = append(inputs, "-ss", start, "-noaccurate_seek", "-t", end, "-an", "-protocol_whitelist", "file", "-i", path)
+		inputs = append(inputs, "-ss", start, "-noaccurate_seek", "-t", end, "-an")
+		inputs = append(inputs, plan.videoInputOptions()...)
+		inputs = append(inputs, "-protocol_whitelist", "file", "-i", path)
 		fmt.Fprintf(&graph, "[%d:%d]settb=%d/%d,trim=start_pts=%d:end_pts=%d,settb=AVTB,setpts=PTS-(%d)+(%d)[vseg%d];",
 			input, videoStream, videoBase.Numerator, videoBase.Denominator, cuts[index][0], cuts[index][1], segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index)
 		input++
@@ -302,7 +308,9 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Reso
 			rate = *tailRate
 		}
 		if len(segments) == 0 {
-			inputs = append(inputs, "-an", "-protocol_whitelist", "file", "-i", path)
+			inputs = append(inputs, "-an")
+			inputs = append(inputs, plan.videoInputOptions()...)
+			inputs = append(inputs, "-protocol_whitelist", "file", "-i", path)
 			fmt.Fprintf(&graph, "[%d:%d]null[vseed];", input, videoStream)
 			input++
 		} else {
@@ -329,7 +337,8 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Reso
 	}
 	fmt.Fprintf(&graph, "interleave=nb_inputs=%d:duration=longest", videoInputs)
 	videoOutput := "vout"
-	if !resolution.Source() {
+	post := plan.videoFilters
+	if post != "" {
 		videoOutput = "vresize"
 	}
 	if cadence == nil {
@@ -338,8 +347,8 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Reso
 		graph.WriteString("[vselected];")
 		cadence.writeFilterGraph(&graph, videoOutput)
 	}
-	if !resolution.Source() {
-		fmt.Fprintf(&graph, ";[vresize]scale=w=%d:h=%d:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=w=%d:h=%d:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1[vout]", resolution.Width, resolution.Height, resolution.Width, resolution.Height)
+	if post != "" {
+		fmt.Fprintf(&graph, ";[vresize]%s[vout]", post)
 	}
 	moreInputs, audioMaps := plan.writeAudioOutputs(&graph, request, input)
 	inputs = append(inputs, moreInputs...)

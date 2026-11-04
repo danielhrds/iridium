@@ -165,40 +165,7 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 	if e.fps != 0 {
 		imgui.TextDisabled("Repeats or drops frames; preserves the last selected source image.")
 	}
-	resName := "Source"
-	if !e.profile.Resolution.Source() {
-		resName = fmt.Sprintf("%d x %d", e.profile.Resolution.Width, e.profile.Resolution.Height)
-	}
-	if e.customResolution {
-		resName = "Custom"
-	}
-	if selected, ok := choice("Resolution", resName, []string{"Source", "1280 x 720", "1920 x 1080", "2560 x 1440", "Custom"}); ok {
-		e.customResolution = selected == "Custom"
-		switch selected {
-		case "Source":
-			e.profile.Resolution = reencode.Resolution{}
-		case "1280 x 720":
-			e.profile.Resolution = reencode.Resolution{Width: 1280, Height: 720}
-		case "1920 x 1080":
-			e.profile.Resolution = reencode.Resolution{Width: 1920, Height: 1080}
-		case "2560 x 1440":
-			e.profile.Resolution = reencode.Resolution{Width: 2560, Height: 1440}
-		case "Custom":
-			e.profile.Resolution = reencode.Resolution{Width: int(e.customSize[0]), Height: int(e.customSize[1])}
-		}
-		changed = true
-	}
-	if e.customResolution {
-		imgui.TextUnformatted("Width / height")
-		imgui.SetNextItemWidth(-1)
-		if imgui.InputInt2("##Width / height", &e.customSize) {
-			e.profile.Resolution = reencode.Resolution{Width: int(e.customSize[0]), Height: int(e.customSize[1])}
-			changed = true
-		}
-	}
-	if !e.profile.Resolution.Source() {
-		imgui.TextDisabled("Fit: keeps display proportions and adds bars when needed.")
-	}
+	v.drawOutputSettings()
 	imgui.Separator()
 	audioChanged, audioManual := v.drawAudioCodecSettings()
 	changed, manual = changed || audioChanged, manual || audioManual

@@ -24,12 +24,19 @@ type ExportSettings struct {
 	Mode      ExportMode `json:"mode"`
 	Container Container  `json:"container"`
 	// A nil frame rate preserves source cadence, including VFR.
-	FrameRate *Rational   `json:"frame_rate,omitempty"`
-	MaxBytes  *int64      `json:"max_bytes,omitempty"`
-	Audio     AudioOutput `json:"audio,omitzero"`
+	FrameRate *Rational      `json:"frame_rate,omitempty"`
+	MaxBytes  *int64         `json:"max_bytes,omitempty"`
+	Audio     AudioOutput    `json:"audio,omitzero"`
+	Video     VideoTransform `json:"video,omitzero"`
 }
 
 func (settings ExportSettings) Validate() error {
+	if err := settings.Video.Validate(); err != nil {
+		return err
+	}
+	if settings.Mode != Reencode && settings.Video.Active() {
+		return errors.New("image edits require Precise / Re-encode")
+	}
 	if err := settings.Audio.Validate(); err != nil {
 		return err
 	}

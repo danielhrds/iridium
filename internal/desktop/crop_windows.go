@@ -20,35 +20,55 @@ type cropControls struct {
 	area          cropRect
 	width, height int
 	drag          cropGesture
+	applied       bool
+	turns         int
+	flipH, flipV  bool
+	source        videogeometry.Source
+	sourceKnown   bool
+	sourceError   string
 }
 
 func (v *Preview) syncCrop() {
+	if !v.ready || !v.state.Loaded || v.retiring || v.pendingPath != "" {
+		return
+	}
 	if v.width > 0 && v.height > 0 && (v.crop.width != v.width || v.crop.height != v.height) {
 		v.crop.area = fullCrop(v.width, v.height)
 		v.crop.width, v.crop.height = v.width, v.height
 		v.crop.drag = cropGesture{}
+		v.crop.applied = false
 	}
 }
 
 func (v *Preview) drawCropControls() {
 	v.syncCrop()
 	u := &v.crop
-	imgui.BeginDisabledV(!v.controlsAvailable() || v.inAudioTail())
+	imgui.BeginDisabledV(!v.controlsAvailable() || v.inAudioTail() || v.exportBusy())
 	if imgui.Checkbox("Crop area", &u.enabled) {
 		u.drag = cropGesture{}
 	}
 	if imgui.BeginItemTooltip() {
 		imgui.TextUnformatted("Drag a corner, edge or the inside of the area. Escape cancels a drag.")
-		imgui.TextUnformatted("This selection is not applied to exports yet.")
+		imgui.TextUnformatted("Enable Apply crop to use this area in preview and export.")
 		imgui.EndTooltip()
 	}
 	if u.enabled {
 		imgui.SameLine()
 		if imgui.Button("Reset crop") {
 			u.area, u.drag = fullCrop(u.width, u.height), cropGesture{}
+			if u.applied {
+				u.applied = false
+				v.visualChanged()
+			}
 		}
 		imgui.SameLine()
-		imgui.TextUnformatted(fmt.Sprintf("%d × %d at %d, %d · preview only", u.area.Right-u.area.Left, u.area.Bottom-u.area.Top, u.area.Left, u.area.Top))
+		imgui.BeginDisabledV(!u.sourceKnown)
+		if imgui.Checkbox("Apply crop", &u.applied) {
+			v.visualChanged()
+		}
+		imgui.EndDisabled()
+		imgui.SameLine()
+		imgui.TextUnformatted(fmt.Sprintf("%d × %d at %d, %d", u.area.Right-u.area.Left, u.area.Bottom-u.area.Top, u.area.Left, u.area.Top))
 	}
 	imgui.EndDisabled()
 }
@@ -56,12 +76,13 @@ func (v *Preview) drawCropControls() {
 func (v *Preview) drawCropOverlay(draw *imgui.DrawList, projection videogeometry.Projection, size imgui.Vec2) {
 	v.syncCrop()
 	u := &v.crop
+	previous := u.area
 	imgui.InvisibleButton("##crop surface", size)
 	mouse := imgui.MousePos()
 	point := videogeometry.Point{X: float64(mouse.X), Y: float64(mouse.Y)}
 	radius := float64(imgui.FrameHeight()) * .35
 	hit := cropHandle(0)
-	interactive := v.controlsAvailable() && windowFocused() && v.picker == nil && !v.wantDialog
+	interactive := v.controlsAvailable() && windowFocused() && v.picker == nil && !v.wantDialog && !v.exportBusy()
 	if interactive && imgui.IsItemHovered() {
 		hit = hitCrop(point, u.area, projection, radius)
 	}
@@ -79,6 +100,9 @@ func (v *Preview) drawCropOverlay(draw *imgui.DrawList, projection videogeometry
 		delta := videogeometry.Point{X: now.X - u.drag.origin.X, Y: now.Y - u.drag.origin.Y}
 		u.area = dragCrop(u.drag.start, delta, u.drag.edge, u.width, u.height)
 		hit = u.drag.edge
+	}
+	if u.applied && u.area != previous {
+		v.visualChanged()
 	}
 	if hit != 0 {
 		imgui.SetMouseCursor(cropMouseCursor(hit, projection))
