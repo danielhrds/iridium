@@ -10,21 +10,23 @@ import (
 )
 
 type timelineControls struct {
-	index         editing.Timeline
-	viewport      timelineViewport
-	dragging      bool
-	focused       bool
-	wholeSelected bool
-	escapeHandled bool
-	revision      uint64
-	mark          timelineMark
-	markDrag      timelineMarkDrag
-	trimDrag      timelineTrimDrag
-	first         int
-	last          int
-	rulerMin      imgui.Vec2
-	rulerMax      imgui.Vec2
-	slots         []thumbnailSlot
+	index           editing.Timeline
+	viewport        timelineViewport
+	dragging        bool
+	focused         bool
+	wholeSelected   bool
+	escapeHandled   bool
+	revision        uint64
+	mark            timelineMark
+	markDrag        timelineMarkDrag
+	trimDrag        timelineTrimDrag
+	first           int
+	last            int
+	rulerMin        imgui.Vec2
+	rulerMax        imgui.Vec2
+	slots           []thumbnailSlot
+	audioGeneration uint64
+	audioTracks     []timelineAudioTrack
 }
 
 func (v *Preview) syncTimeline() {
@@ -100,6 +102,9 @@ func (v *Preview) DrawTimeline() {
 	origin := imgui.CursorScreenPos()
 	width := max(1, imgui.ContentRegionAvail().X)
 	labelWidth := imgui.CalcTextSize("V1 Video").X + imgui.FrameHeight()
+	if len(u.audioTracks) > 0 {
+		labelWidth = max(labelWidth, min(width/3, imgui.FrameHeight()*12))
+	}
 	left := origin.X + labelWidth
 	trackWidth := max(1, width-labelWidth)
 	rulerHeight := imgui.FrameHeight() * 1.5
@@ -107,7 +112,9 @@ func (v *Preview) DrawTimeline() {
 	trackHeight := imgui.FrameHeight() * 4
 	markTop := origin.Y + rulerHeight
 	trackTop := markTop + markHeight
-	height := rulerHeight + markHeight + trackHeight
+	videoBottom := trackTop + trackHeight
+	audio := timelineAudioRows{top: videoBottom, height: imgui.FrameHeight() * 1.5}
+	height := audio.y(len(u.audioTracks)) - origin.Y
 	imgui.InvisibleButton("##timeline surface", imgui.Vec2{X: width, Y: height})
 	hovered, active := imgui.IsItemHovered(), imgui.IsItemActive()
 	activated := imgui.IsItemActivated()
@@ -123,13 +130,17 @@ func (v *Preview) DrawTimeline() {
 		imgui.SetItemKeyOwner(imgui.KeyMouseWheelX)
 		io := imgui.CurrentIO()
 		wheel, horizontal := io.MouseWheel(), io.MouseWheelH()
-		if focused && available && (wheel != 0 || horizontal != 0) {
-			if io.KeyCtrl() {
+		if focused && (wheel != 0 || horizontal != 0) {
+			overAudio := mouse.Y >= videoBottom && len(u.audioTracks) > 0
+			if overAudio && !io.KeyCtrl() && wheel != 0 && horizontal == 0 && imgui.ScrollMaxY() > 0 {
+				imgui.SetScrollYFloat(max(0, imgui.ScrollY()-wheel*audio.height))
+			} else if available && io.KeyCtrl() {
 				u.viewport.setZoom(u.viewport.zoom*math.Pow(1.25, float64(wheel)), float64((mouse.X-left)/trackWidth), duration)
-			} else {
+				span = u.viewport.span(duration)
+			} else if available {
 				u.viewport.start -= time.Duration(float64(span) * float64(wheel+horizontal) / 5)
+				span = u.viewport.span(duration)
 			}
-			span = u.viewport.span(duration)
 		}
 	}
 	project := func(position time.Duration) float32 {
@@ -142,14 +153,14 @@ func (v *Preview) DrawTimeline() {
 	edge, clipIndex := selectionNone, -1
 	if (hovered || activated) && available && focused && mouse.X >= left {
 		radius := imgui.FrameHeight() / 3
-		if mouse.Y >= trackTop {
+		if mouse.Y >= trackTop && mouse.Y < videoBottom {
 			if _, index, ok := u.index.SourceTime(position); ok {
 				clipIndex = index
 				clip := u.index.At(index)
 				x1, x2 := project(clip.Start), project(clip.End)
 				edge = timelineEdgeAt(mouse.X, x1, x2, min(radius, (x2-x1)/3))
 			}
-		} else if mouse.Y >= markTop && u.mark.active() {
+		} else if mouse.Y >= markTop && mouse.Y < trackTop && u.mark.active() {
 			edge = timelineEdgeAt(mouse.X, project(u.mark.start), project(u.mark.end), radius)
 		}
 	}
@@ -200,6 +211,14 @@ func (v *Preview) DrawTimeline() {
 	draw.AddRectFilled(origin, imgui.Vec2{X: origin.X + width, Y: origin.Y + height}, imgui.ColorU32Col(imgui.ColFrameBg))
 	draw.AddTextVec2(imgui.Vec2{X: origin.X, Y: markTop + 2}, imgui.ColorU32Col(imgui.ColText), "In / Out")
 	draw.AddTextVec2(imgui.Vec2{X: origin.X, Y: trackTop + imgui.FrameHeight()}, imgui.ColorU32Col(imgui.ColText), "V1 Video")
+	var audioColor uint32
+	if len(u.audioTracks) > 0 {
+		audio.clip(draw.ClipRectMin().Y, draw.ClipRectMax().Y, len(u.audioTracks))
+		if audio.first < audio.last {
+			drawTimelineAudioLabels(draw, u.audioTracks, audio, origin.X, left, origin.X+width)
+			audioColor = imgui.ColorU32Col(imgui.ColHeaderHovered)
+		}
+	}
 	draw.PushClipRectV(imgui.Vec2{X: left, Y: origin.Y}, imgui.Vec2{X: left + trackWidth, Y: origin.Y + height}, true)
 	if span > 0 {
 		spacing := imgui.CalcTextSize("00:00:00.000000").X + imgui.FrameHeight()
@@ -241,7 +260,8 @@ func (v *Preview) DrawTimeline() {
 	for index := u.first; index < u.last; index++ {
 		clip := u.index.At(index)
 		x1, x2 := max(left, project(clip.Start)), min(left+trackWidth, project(clip.End))
-		top, bottom := trackTop+4, origin.Y+height-4
+		top, bottom := trackTop+4, videoBottom-4
+		audio.drawClip(draw, x1+1, max(x1+1, x2-1), audioColor)
 		color := imgui.ColHeader
 		if v.segments.list.WholeSource() && u.wholeSelected || !v.segments.list.WholeSource() && index == v.segments.selected {
 			color = imgui.ColHeaderActive
@@ -268,7 +288,7 @@ func (v *Preview) DrawTimeline() {
 			at = drag.clip.End + (drag.target - drag.clip.SourceEnd)
 		}
 		x := project(at)
-		draw.AddLineArgs(imgui.Vec2{X: x, Y: trackTop}, imgui.Vec2{X: x, Y: origin.Y + height}, imgui.ColorU32Col(imgui.ColText), 2)
+		draw.AddLineArgs(imgui.Vec2{X: x, Y: trackTop}, imgui.Vec2{X: x, Y: videoBottom}, imgui.ColorU32Col(imgui.ColText), 2)
 	}
 	position, onTimeline := v.editorTimelinePosition()
 	if onTimeline {
@@ -301,6 +321,12 @@ func (v *Preview) DrawTimeline() {
 			imgui.SetTooltip("Drag the ruler to seek. Wheel: scroll. Ctrl+wheel: zoom.")
 		case mouse.Y < trackTop:
 			imgui.SetTooltip("Drag to mark In/Out. Delete removes the interval. Escape clears it.")
+		case mouse.Y >= videoBottom:
+			index := int((mouse.Y - videoBottom) / audio.height)
+			if index < len(u.audioTracks) && imgui.BeginTooltip() {
+				imgui.TextUnformatted(u.audioTracks[index].detail)
+				imgui.EndTooltip()
+			}
 		default:
 			imgui.SetTooltip("Click a clip to select it. Drag an edge to trim. S splits at the playhead.")
 		}

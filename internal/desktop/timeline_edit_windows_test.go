@@ -9,6 +9,21 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 )
 
+type timelineTestMouse struct {
+	position imgui.Vec2
+	down     bool
+}
+
+func newTimelineTestMouse(h *transportHarness) *timelineTestMouse {
+	mouse := &timelineTestMouse{}
+	io := imgui.CurrentIO()
+	h.input = func() {
+		io.AddMousePosEvent(mouse.position.X, mouse.position.Y)
+		io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), mouse.down)
+	}
+	return mouse
+}
+
 func TestTimelineEditing(t *testing.T) {
 	h := selectionHarness(t)
 	h.editor = true
@@ -18,18 +33,19 @@ func TestTimelineEditing(t *testing.T) {
 	v := h.v
 	u := &v.timeline
 	io := imgui.CurrentIO()
+	mouse := newTimelineTestMouse(h)
 	x := func(fraction float32) float32 {
 		return u.rulerMin.X + fraction*(u.rulerMax.X-u.rulerMin.X)
 	}
 	drag := func(from, to, y float32) {
 		t.Helper()
-		io.AddMousePosEvent(from, y)
+		mouse.position = imgui.Vec2{X: from, Y: y}
 		h.step()
-		io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), true)
+		mouse.down = true
 		h.step()
-		io.AddMousePosEvent(to, y)
+		mouse.position.X = to
 		h.step()
-		io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), false)
+		mouse.down = false
 		h.step()
 	}
 	key := func(key imgui.Key) {
@@ -71,14 +87,14 @@ func TestTimelineEditing(t *testing.T) {
 		t.Fatalf("dragging Out did not adjust the marked range: before=%+v after=%+v", before, u.mark)
 	}
 	before = u.mark
-	io.AddMousePosEvent(x(.1), markY)
+	mouse.position = imgui.Vec2{X: x(.1), Y: markY}
 	h.step()
-	io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), true)
+	mouse.down = true
 	h.step()
-	io.AddMousePosEvent(x(.2), markY)
+	mouse.position.X = x(.2)
 	h.step()
 	key(imgui.KeyEscape)
-	io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), false)
+	mouse.down = false
 	h.step()
 	if u.mark != before {
 		t.Fatal("Escape did not restore the range that preceded the drag")

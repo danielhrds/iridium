@@ -118,6 +118,7 @@ func (v *Preview) update(skip bool) {
 	v.state = v.player.Snapshot()
 	if v.state.Loaded {
 		source := v.Source()
+		v.timeline.syncAudioTracks(source)
 		if !source.Loading && source.Error == "" && source.Metadata.Duration != nil {
 			v.selection.rangeValue.updateDuration(*source.Metadata.Duration)
 		}

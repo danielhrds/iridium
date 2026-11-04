@@ -61,17 +61,17 @@ func TestEditorTimeline(t *testing.T) {
 	for _, slot := range slots {
 		fitTextures[slot.source] = v.thumbnails.textures[slot.source].ref
 	}
-	io := imgui.CurrentIO()
+	mouse := newTimelineTestMouse(h)
 	left, right := v.timeline.rulerMin, v.timeline.rulerMax
 	point := imgui.Vec2{X: left.X + (right.X-left.X)*.8, Y: (left.Y + right.Y) / 2}
-	io.AddMousePosEvent(left.X+(right.X-left.X)*.7, point.Y)
+	mouse.position = imgui.Vec2{X: left.X + (right.X-left.X)*.7, Y: point.Y}
 	h.step()
-	io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), true)
+	mouse.down = true
 	h.step()
 	if !v.timeline.dragging || v.seekFinish != 0 {
 		t.Fatal("pressing the ruler scheduled a seek before the drag or release")
 	}
-	io.AddMousePosEvent(point.X, point.Y)
+	mouse.position = point
 	for range 3 {
 		h.step()
 	}
@@ -92,7 +92,7 @@ func TestEditorTimeline(t *testing.T) {
 	}
 	before := v.frames
 	started := time.Now()
-	io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), false)
+	mouse.down = false
 	h.step()
 	h.wait(func() bool {
 		return !v.scrubbing && !v.player.Moving() && !v.state.Seeking && v.state.CompletedMove > request && v.frames > before
@@ -101,6 +101,7 @@ func TestEditorTimeline(t *testing.T) {
 	if absTime(v.state.Position-target) > 50*time.Millisecond {
 		t.Fatalf("edited ruler reached wrong source time: %s / %s", v.state.Position, target)
 	}
+	h.input = nil
 	v.timeline.viewport.setZoom(10, 0, v.timeline.index.Duration())
 	v.timeline.viewport.start = 0
 	h.step()
