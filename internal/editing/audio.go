@@ -10,10 +10,12 @@ type AudioMutes struct {
 	Clips  []ClipMute `json:"clips,omitempty"`
 }
 
-type ClipMute struct {
+type ClipAudioStreams struct {
 	Clip    int   `json:"clip"`
 	Streams []int `json:"streams"`
 }
+
+type ClipMute = ClipAudioStreams
 
 func (s *Segments) AudioRevision() uint64 { return s.audioRevision }
 
@@ -78,6 +80,20 @@ func (s *Segments) AudioMutes() AudioMutes {
 }
 
 func (s *Segments) RestoreAudioMutes(mutes AudioMutes, audioStreams []int) error {
+	tracks, clips, err := restoreAudioStreamEdits(mutes.Tracks, mutes.Clips, audioStreams, s.Len())
+	if err != nil {
+		return err
+	}
+	s.trackMutes = tracks
+	for i := range s.items {
+		s.items[i].muted = clips[i]
+	}
+	s.recount()
+	s.audioRevision++
+	return nil
+}
+
+func restoreAudioStreamEdits(tracks []int, clips []ClipAudioStreams, audioStreams []int, count int) ([]int, [][]int, error) {
 	validStreams := func(streams []int) bool {
 		seen := make(map[int]bool, len(streams))
 		for _, stream := range streams {
@@ -88,27 +104,23 @@ func (s *Segments) RestoreAudioMutes(mutes AudioMutes, audioStreams []int) error
 		}
 		return true
 	}
-	if !validStreams(mutes.Tracks) {
-		return errors.New("project contains invalid audio track mutes")
+	if !validStreams(tracks) {
+		return nil, nil, errors.New("project contains invalid audio track references")
 	}
-	seen := make(map[int]bool, len(mutes.Clips))
-	for _, clip := range mutes.Clips {
-		if clip.Clip < 0 || clip.Clip >= s.Len() || seen[clip.Clip] || !validStreams(clip.Streams) {
-			return errors.New("project contains invalid audio clip mutes")
+	seen := make(map[int]bool, len(clips))
+	for _, clip := range clips {
+		if clip.Clip < 0 || clip.Clip >= count || seen[clip.Clip] || !validStreams(clip.Streams) {
+			return nil, nil, errors.New("project contains invalid audio clip references")
 		}
 		seen[clip.Clip] = true
 	}
-	s.trackMutes = slices.Clone(mutes.Tracks)
-	slices.Sort(s.trackMutes)
-	for index := range s.items {
-		s.items[index].muted = nil
-	}
-	for _, clip := range mutes.Clips {
+	tracks = slices.Clone(tracks)
+	slices.Sort(tracks)
+	result := make([][]int, count)
+	for _, clip := range clips {
 		streams := slices.Clone(clip.Streams)
 		slices.Sort(streams)
-		s.items[clip.Clip].muted = streams
+		result[clip.Clip] = streams
 	}
-	s.recount()
-	s.audioRevision++
-	return nil
+	return tracks, result, nil
 }

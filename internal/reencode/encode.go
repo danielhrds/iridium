@@ -154,7 +154,7 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 		}
 		p.streams = append(p.streams, mapping)
 	}
-	if err := p.prepareExternalAudio(ctx, &request, rates); err != nil {
+	if err := p.prepareExternalAudio(ctx, &request, rates, metadata); err != nil {
 		return nil, err
 	}
 	if err := p.plan.configureFilters(request, profile.Resolution, p.videoTimeBase, p.frameRateHint(), p.video.ColorRange == "pc"); err != nil {

@@ -141,7 +141,12 @@ func (v *Preview) handleTimelineShortcuts() {
 	switch {
 	case pressed(imgui.KeyEscape) && !u.escapeHandled:
 		u.mark = timelineMark{}
+		v.importedAudio.selected = 0
 	case pressed(imgui.KeyS):
+		if v.importedAudio.selected != 0 {
+			v.splitImportedClip()
+			return
+		}
 		if position, ok := v.editorTimelinePosition(); ok && !v.inAudioTail() {
 			if right, changed := u.index.Split(position); changed {
 				v.loadSegment(right)
@@ -149,6 +154,10 @@ func (v *Preview) handleTimelineShortcuts() {
 			}
 		}
 	case pressed(imgui.KeyBackspace) || pressed(imgui.KeyDelete):
+		if v.importedAudio.selected != 0 {
+			v.removeImportedClip()
+			return
+		}
 		v.deleteTimelineSelection()
 	}
 }

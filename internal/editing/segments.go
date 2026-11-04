@@ -15,30 +15,47 @@ const historyLimit = 100
 // A nil sequence represents the unedited source. An explicitly empty sequence
 // is a timeline from which all clips were deleted.
 type Segments struct {
-	items         []segment
-	trackMutes    []int
-	trackGains    []domain.AudioGain
-	mutedClips    int
-	gainClips     int
-	past, future  []segmentSnapshot
-	total         time.Duration
-	revision      uint64
-	audioRevision uint64
-	updating      bool
-	updateIndex   int
-	updateSaved   bool
+	items            []segment
+	trackMutes       []int
+	trackGains       []domain.AudioGain
+	trackDetached    []int
+	mutedClips       int
+	gainClips        int
+	detachedClips    int
+	past, future     []segmentSnapshot
+	total            time.Duration
+	revision         uint64
+	audioRevision    uint64
+	imported         []domain.ImportedAudio
+	importedRevision uint64
+	nextAudioID      uint64
+	updating         bool
+	updateIndex      int
+	updateSaved      bool
 }
 
 type segment struct {
 	domain.TimeRange
-	muted []int
-	gains []domain.AudioGain
+	muted    []int
+	gains    []domain.AudioGain
+	detached []int
 }
 
+type historyScope uint8
+
+const (
+	historyVideo historyScope = iota
+	historySourceAudio
+	historyImportedAudio
+)
+
 type segmentSnapshot struct {
-	items      []segment
-	trackMutes []int
-	trackGains []domain.AudioGain
+	items         []segment
+	trackMutes    []int
+	trackGains    []domain.AudioGain
+	imported      []domain.ImportedAudio
+	scope         historyScope
+	trackDetached []int
 }
 
 func (s *Segments) Len() int                { return len(s.items) }
@@ -184,21 +201,31 @@ func (s *Segments) Move(from, to int) bool {
 
 func (s *Segments) record() {
 	s.revision++
-	s.saveHistory()
+	s.saveHistoryFor(historyVideo)
 }
 
 func (s *Segments) saveHistory() {
+	s.saveHistoryFor(historySourceAudio)
+}
+
+func (s *Segments) saveHistoryFor(scope historyScope) {
 	s.EndUpdate()
-	s.past = pushHistory(s.past, s)
+	s.past = pushHistory(s.past, s, scope)
 	s.future = nil
 }
 
-func pushHistory(history []segmentSnapshot, s *Segments) []segmentSnapshot {
+func pushHistory(history []segmentSnapshot, s *Segments, scope historyScope) []segmentSnapshot {
 	if len(history) == historyLimit {
 		copy(history, history[1:])
 		history = history[:historyLimit-1]
 	}
-	return append(history, segmentSnapshot{items: slices.Clone(s.items), trackMutes: s.trackMutes, trackGains: s.trackGains})
+	snapshot := segmentSnapshot{imported: slices.Clone(s.imported), scope: scope}
+	if scope != historyImportedAudio {
+		snapshot.items = slices.Clone(s.items)
+		snapshot.trackMutes, snapshot.trackGains = s.trackMutes, s.trackGains
+		snapshot.trackDetached = s.trackDetached
+	}
+	return append(history, snapshot)
 }
 
 func (s *Segments) Undo() bool {
@@ -206,8 +233,7 @@ func (s *Segments) Undo() bool {
 	if !s.CanUndo() {
 		return false
 	}
-	s.revision++
-	s.future = pushHistory(s.future, s)
+	s.future = pushHistory(s.future, s, s.past[len(s.past)-1].scope)
 	s.restoreSnapshot(s.past[len(s.past)-1])
 	s.past[len(s.past)-1] = segmentSnapshot{}
 	s.past = s.past[:len(s.past)-1]
@@ -219,8 +245,7 @@ func (s *Segments) Redo() bool {
 	if !s.CanRedo() {
 		return false
 	}
-	s.revision++
-	s.past = pushHistory(s.past, s)
+	s.past = pushHistory(s.past, s, s.future[len(s.future)-1].scope)
 	s.restoreSnapshot(s.future[len(s.future)-1])
 	s.future[len(s.future)-1] = segmentSnapshot{}
 	s.future = s.future[:len(s.future)-1]
@@ -228,15 +253,26 @@ func (s *Segments) Redo() bool {
 }
 
 func (s *Segments) restoreSnapshot(snapshot segmentSnapshot) {
-	s.items, s.trackMutes = snapshot.items, snapshot.trackMutes
-	s.trackGains = snapshot.trackGains
-	s.recount()
+	if snapshot.scope == historyVideo {
+		s.revision++
+	}
+	if snapshot.scope != historyImportedAudio {
+		s.items, s.trackMutes, s.trackGains = snapshot.items, snapshot.trackMutes, snapshot.trackGains
+		s.recount()
+		s.trackDetached = snapshot.trackDetached
+		s.audioRevision++
+	}
+	if !slices.Equal(s.imported, snapshot.imported) {
+		s.importedRevision++
+	}
+	s.imported = snapshot.imported
 }
 
 func (s *Segments) recount() {
 	s.total = 0
 	s.mutedClips = 0
 	s.gainClips = 0
+	s.detachedClips = 0
 	for _, r := range s.items {
 		s.total += time.Duration(r.End.Ticks - r.Start.Ticks)
 		if len(r.muted) != 0 {
@@ -244,6 +280,9 @@ func (s *Segments) recount() {
 		}
 		if len(r.gains) != 0 {
 			s.gainClips++
+		}
+		if len(r.detached) != 0 {
+			s.detachedClips++
 		}
 	}
 }

@@ -6,10 +6,12 @@ package desktop
 import "C"
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,16 +22,29 @@ import (
 	"video-editor/internal/probe"
 )
 
-type importedAudioClip struct {
-	domain.ImportedAudio
+type importedAudioTrack struct {
+	id           uint64
 	name         string
+	spans        []domain.ImportedAudio
+	clips        []domain.ImportedAudio
 	player       *playback.Player
 	move         uint64
 	realignAfter time.Time
+	scheduled    domain.ImportedAudio
+	hasEdit      bool
+	gain         int
+	muted        bool
+	audioRequest uint64
+	monitorGain  float64
 }
 
 type importedAudioControls struct {
-	clips         []importedAudioClip
+	clips         []domain.ImportedAudio
+	tracks        []importedAudioTrack
+	revision      uint64
+	selected      uint64
+	gesture       importedAudioGesture
+	menu          importedAudioMenu
 	retiring      []*playback.Player
 	end           time.Duration
 	draft         *domain.ImportedAudio
@@ -51,10 +66,10 @@ func (a *importedAudioControls) references() []domain.AudioReference {
 }
 
 func (a *importedAudioControls) clear() {
-	for _, clip := range a.clips {
-		if clip.player != nil {
-			clip.player.Shutdown()
-			a.retiring = append(a.retiring, clip.player)
+	for _, track := range a.tracks {
+		if track.player != nil {
+			track.player.Shutdown()
+			a.retiring = append(a.retiring, track.player)
 		}
 	}
 	*a = importedAudioControls{retiring: a.retiring, dialog: a.dialog}
@@ -74,29 +89,35 @@ func (a *importedAudioControls) retireDone() bool {
 	return len(pending) == 0
 }
 
-func loadImportedAudio(ctx context.Context, ffprobe string, references []domain.AudioReference) ([]domain.ImportedAudio, error) {
+func loadImportedAudio(ctx context.Context, ffprobe string, references []domain.AudioReference, known map[string]probe.Metadata) ([]domain.ImportedAudio, error) {
 	var result []domain.ImportedAudio
-	byPath := make(map[string]domain.ImportedAudio, len(references))
+	byPath := make(map[string]probe.Metadata, len(references))
+	for path, metadata := range known {
+		byPath[path] = metadata
+	}
 	for _, ref := range references {
-		audio, found := byPath[ref.Path]
+		metadata, found := byPath[ref.Path]
 		if !found {
 			if strings.HasPrefix(filepath.ToSlash(ref.Path), "//") {
 				return nil, errors.New("import audio from a local file")
 			}
-			metadata, err := probe.Read(ctx, ffprobe, ref.Path)
+			var err error
+			metadata, err = probe.Read(ctx, ffprobe, ref.Path)
 			if err != nil {
 				return nil, fmt.Errorf("cannot open imported audio %q: %w", ref.Path, err)
 			}
-			for _, stream := range metadata.Streams {
-				if stream.Audio != nil {
-					audio.Stream = stream.Index
-					if metadata.Duration != nil {
-						audio.Duration = *metadata.Duration
-					}
-					break
+			byPath[ref.Path] = metadata
+		}
+		audio := domain.ImportedAudio{Stream: -1}
+		for _, stream := range metadata.Streams {
+			if stream.Audio != nil && (ref.SourceStream < 0 || ref.SourceStream == stream.Index) {
+				audio.Stream = stream.Index
+				if metadata.Duration != nil {
+					audio.Duration = *metadata.Duration
 				}
+				ref.SourceStream = stream.Index
+				break
 			}
-			byPath[ref.Path] = audio
 		}
 		audio.AudioReference = ref
 		if err := audio.Validate(); err != nil {
@@ -108,7 +129,7 @@ func loadImportedAudio(ctx context.Context, ffprobe string, references []domain.
 }
 
 func (v *Preview) inspectImportedAudio(path string) {
-	if !v.controlsAvailable() || len(v.importedAudio.clips) >= domain.MaxImportedAudio {
+	if !v.controlsAvailable() || len(v.importedAudio.tracks) >= domain.MaxImportedAudio || len(v.importedAudio.clips) >= domain.MaxImportedAudioClips {
 		return
 	}
 	position := v.importedAudio.pendingOffset
@@ -119,7 +140,7 @@ func (v *Preview) inspectImportedAudio(path string) {
 		if err != nil {
 			return projectResult{err: err}
 		}
-		clips, err := loadImportedAudio(ctx, binary.Path, []domain.AudioReference{{Path: path, Offset: position}})
+		clips, err := loadImportedAudio(ctx, binary.Path, []domain.AudioReference{{Path: path, Offset: position, SourceStream: -1}}, nil)
 		if err != nil {
 			return projectResult{err: err}
 		}
@@ -134,7 +155,7 @@ func (v *Preview) drawImportAudioDialog() {
 		return
 	}
 	if !a.dialog {
-		a.offset, a.errorText = boundaryTimecode(a.draft.Offset), ""
+		a.offset, a.errorText = signedTimecode(a.draft.Offset), ""
 		imgui.OpenPopupStr(popup)
 		a.dialog = true
 	}
@@ -158,11 +179,7 @@ func (v *Preview) drawImportAudioDialog() {
 	imgui.SetNextItemWidth(-1)
 	enter := imgui.InputTextWithHint("##audio position", "[-]HH:MM:SS.mmm", &a.offset, imgui.InputTextFlagsAutoSelectAll|imgui.InputTextFlagsEnterReturnsTrue, nil)
 	if imgui.Button("Import") || enter {
-		text := strings.TrimSpace(a.offset)
-		offset, err := parseTimecode(strings.TrimPrefix(text, "-"))
-		if strings.HasPrefix(text, "-") {
-			offset = -offset
-		}
+		offset, err := parseAudioPosition(a.offset)
 		if err == nil {
 			a.draft.Offset = offset
 			err = a.draft.Validate()
@@ -186,9 +203,74 @@ func (v *Preview) drawImportAudioDialog() {
 }
 
 func (v *Preview) addImportedAudio(audio domain.ImportedAudio) {
+	id, err := v.segments.list.AddImportedAudio(audio)
+	if err != nil {
+		v.importedAudio.errorText = err.Error()
+		return
+	}
+	v.selectImportedClip(id)
+	v.syncImportedAudio()
+}
+
+func (v *Preview) syncImportedAudio() {
 	a := &v.importedAudio
-	a.clips = append(a.clips, importedAudioClip{ImportedAudio: audio, name: filepath.Base(audio.Path)})
-	a.end = max(a.end, audio.End())
+	if a.revision == v.segments.list.ImportedRevision() {
+		return
+	}
+	previous := make(map[uint64]importedAudioTrack, len(a.tracks))
+	for _, track := range a.tracks {
+		previous[track.id] = track
+	}
+	a.clips = v.segments.list.ImportedAudio()
+	a.revision = v.segments.list.ImportedRevision()
+	a.tracks, a.end = nil, 0
+	indices := make(map[uint64]int)
+	for _, clip := range a.clips {
+		index, found := indices[clip.Track]
+		if !found {
+			track := previous[clip.Track]
+			delete(previous, clip.Track)
+			track.id, track.name, track.clips, track.spans = clip.Track, filepath.Base(clip.Path), nil, nil
+			if clip.Detached {
+				track.name = fmt.Sprintf("Audio #%d (detached)", clip.Stream)
+			}
+			index = len(a.tracks)
+			a.tracks = append(a.tracks, track)
+			indices[clip.Track] = index
+		}
+		span := clip
+		span.SourceEnd = span.Out()
+		a.tracks[index].clips = append(a.tracks[index].clips, span)
+		a.end = max(a.end, clip.End())
+	}
+	for i := range a.tracks {
+		track := &a.tracks[i]
+		slices.SortFunc(track.clips, func(x, y domain.ImportedAudio) int { return cmp.Compare(x.Offset, y.Offset) })
+		track.spans = slices.Clone(track.clips)
+		merged := track.spans[:0]
+		for _, span := range track.spans {
+			if len(merged) > 0 {
+				last := &merged[len(merged)-1]
+				if last.End() == span.Offset && last.Out() == span.SourceStart && last.Muted == span.Muted && last.GainDB == span.GainDB {
+					last.SourceEnd = span.Out()
+					continue
+				}
+			}
+			merged = append(merged, span)
+		}
+		track.spans = merged
+	}
+	for _, track := range previous {
+		if track.player != nil {
+			track.player.Shutdown()
+			a.retiring = append(a.retiring, track.player)
+		}
+	}
+	if _, found := v.segments.list.ImportedClip(a.selected); !found {
+		a.selected = 0
+	}
+	a.gesture = importedAudioGesture{}
+	a.previewError = ""
 	v.resetCutAnalysis()
 	v.resetTrim()
 	v.encodeSettingsChanged()
@@ -220,22 +302,42 @@ func (v *Preview) hasImportedAudioInExport(all bool) bool {
 }
 
 func (v *Preview) drawImportedAudioClips(draw *imgui.DrawList, rows timelineAudioRows, left, right float32, project func(time.Duration) float32) {
-	for index, clip := range v.importedAudio.clips {
+	a := &v.importedAudio
+	for index, track := range a.tracks {
 		row := len(v.timeline.audioTracks) + index
 		y := rows.y(row)
 		if y+rows.height <= draw.ClipRectMin().Y || y >= draw.ClipRectMax().Y {
 			continue
 		}
 		draw.AddLine(imgui.Vec2{X: left, Y: y}, imgui.Vec2{X: right, Y: y}, imgui.ColorU32Col(imgui.ColBorder))
-		if clip.End() <= 0 {
-			continue
-		}
-		x1, x2 := max(left, project(max(0, clip.Offset))), min(right, project(clip.End()))
-		if x2 > x1 {
-			draw.AddRectFilled(imgui.Vec2{X: x1, Y: y + 2}, imgui.Vec2{X: x2, Y: y + rows.height - 2}, imgui.ColorU32Col(imgui.ColHeaderHovered))
-			draw.PushClipRectV(imgui.Vec2{X: x1, Y: y}, imgui.Vec2{X: x2, Y: y + rows.height}, true)
-			draw.AddTextVec2(imgui.Vec2{X: x1 + 4, Y: y + (rows.height-imgui.TextLineHeight())/2}, imgui.ColorU32Col(imgui.ColText), clip.name)
-			draw.PopClipRect()
+		for _, clip := range track.clips {
+			if a.gesture.active && a.gesture.preview.ID == clip.ID {
+				clip = a.gesture.preview
+			}
+			if clip.End() <= 0 {
+				continue
+			}
+			x1, x2 := max(left, project(max(0, clip.Offset))), min(right, project(clip.End()))
+			if x2 > x1 {
+				color := imgui.ColHeaderHovered
+				if clip.ID == a.selected {
+					color = imgui.ColHeaderActive
+				}
+				draw.AddRectFilled(imgui.Vec2{X: x1, Y: y + 2}, imgui.Vec2{X: x2, Y: y + rows.height - 2}, imgui.ColorU32Col(color))
+				if clip.Muted {
+					draw.AddRectFilled(imgui.Vec2{X: x1, Y: y + 2}, imgui.Vec2{X: x2, Y: y + rows.height - 2}, imgui.ColorU32ColV(imgui.ColWindowBg, .65))
+				}
+				draw.PushClipRectV(imgui.Vec2{X: x1, Y: y}, imgui.Vec2{X: x2, Y: y + rows.height}, true)
+				label := track.name + "  " + audioGainLabel(clip.GainDB)
+				if clip.Muted {
+					label += "  Muted"
+				}
+				draw.AddTextVec2(imgui.Vec2{X: x1 + 4, Y: y + (rows.height-imgui.TextLineHeight())/2}, imgui.ColorU32Col(imgui.ColText), label)
+				for _, x := range []float32{x1, x2 - 1} {
+					draw.AddLine(imgui.Vec2{X: x, Y: y + 3}, imgui.Vec2{X: x, Y: y + rows.height - 3}, imgui.ColorU32Col(imgui.ColBorder))
+				}
+				draw.PopClipRect()
+			}
 		}
 	}
 }

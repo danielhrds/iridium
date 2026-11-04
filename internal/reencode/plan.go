@@ -37,6 +37,7 @@ type Plan struct {
 	bufferedFrames    int
 	cadence           *VideoCadence
 	maxBytes          int64
+	externalSamples   [][]audioSamplePlacement
 }
 
 func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
@@ -317,18 +318,9 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Reso
 		fmt.Fprintf(&graph, "ainterleave=nb_inputs=%d:duration=longest,aresample=async=1:first_pts=0,apad=whole_dur=%s,atrim=end=%s[aout%d]", len(segments), end, end, audio)
 		maps = append(maps, fmt.Sprintf("[aout%d]", audio))
 	}
-	for i, audio := range request.ExternalAudio {
-		start := audio.Start.Microseconds()
-		inputs = append(inputs, "-ss", formatMicroseconds(start), "-t", formatMicroseconds((audio.End - audio.Start).Microseconds()), "-vn", "-protocol_whitelist", "file", "-i", audio.Path)
-		fmt.Fprintf(&graph, ";[%d:%d]atrim=start=%s:end=%s,asettb=AVTB,asetpts=PTS-(%d),aresample=async=1:first_pts=0",
-			input, audio.Stream, formatMicroseconds(start), formatMicroseconds(audio.End.Microseconds()), start)
-		if audio.Position > 0 {
-			fmt.Fprintf(&graph, ",adelay=%.9fs:all=1", audio.Position.Seconds())
-		}
-		fmt.Fprintf(&graph, ",apad=whole_dur=%s,atrim=end=%s[external%d]", end, end, i)
-		input++
-		maps = append(maps, fmt.Sprintf("[external%d]", i))
-	}
+	moreInputs, moreMaps := plan.writeExternalAudio(&graph, request.ExternalAudio, input, end)
+	inputs = append(inputs, moreInputs...)
+	maps = append(maps, moreMaps...)
 	return graph.String(), maps, inputs
 }
 

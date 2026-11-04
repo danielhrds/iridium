@@ -7,6 +7,7 @@ package playback
 import "C"
 
 import (
+	"fmt"
 	"strconv"
 	"unsafe"
 )
@@ -28,20 +29,47 @@ type audioWorker struct {
 	graph        string
 	outputMuted  bool
 	outputVolume float64
-	outputGainDB int
+	outputGainDB float64
 }
 
-func (w *audioWorker) apply(client *C.video_client, edit AudioEdit) (bool, error) {
+func (w *audioWorker) loadTracks(client *C.video_client) error {
 	if w.tracks == nil {
 		var native [64]C.video_audio_track
 		count := int(C.video_audio_tracks(client, &native[0], C.int(len(native))))
 		if count < 0 {
-			return false, clientError(client, C.int(count))
+			return clientError(client, C.int(count))
 		}
 		w.tracks = make([]monitorTrack, 0, count)
 		for _, track := range native[:count] {
 			w.tracks = append(w.tracks, monitorTrack{stream: int(track.stream), id: int(track.id), selected: track.selected != 0})
 		}
+	}
+	return nil
+}
+
+func (w *audioWorker) selectStream(client *C.video_client, stream int) error {
+	if err := w.loadTracks(client); err != nil {
+		return err
+	}
+	for _, track := range w.tracks {
+		if track.stream == stream {
+			if !track.selected {
+				if err := setAudioProperty(client, "aid", strconv.Itoa(track.id)); err != nil {
+					return err
+				}
+			}
+			for i := range w.tracks {
+				w.tracks[i].selected = w.tracks[i].stream == stream
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("source audio stream #%d is unavailable", stream)
+}
+
+func (w *audioWorker) apply(client *C.video_client, edit AudioEdit) (bool, error) {
+	if err := w.loadTracks(client); err != nil {
+		return false, err
 	}
 	floatOutput := !edit.MonitorAll && C.video_float_audio_output(client) != 0
 	route, err := edit.routing(w.tracks, w.graph != "", floatOutput)
@@ -61,7 +89,7 @@ func (w *audioWorker) apply(client *C.video_client, edit AudioEdit) (bool, error
 		}
 	}
 	if w.outputGainDB != route.outputGainDB {
-		if err := setAudioProperty(client, "volume-gain", strconv.Itoa(route.outputGainDB)); err != nil {
+		if err := setAudioProperty(client, "volume-gain", strconv.FormatFloat(route.outputGainDB, 'f', 9, 64)); err != nil {
 			return graphChanged, err
 		}
 		w.outputGainDB = route.outputGainDB

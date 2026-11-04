@@ -3,6 +3,7 @@ package playback
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,9 +23,10 @@ type AudioTrackEdit struct {
 }
 
 type AudioEdit struct {
-	MonitorAll bool
-	Monitor    int
-	Tracks     []AudioTrackEdit
+	MonitorAll    bool
+	Monitor       int
+	Tracks        []AudioTrackEdit
+	MonitorGainDB float64
 }
 
 type monitorTrack struct {
@@ -35,10 +37,23 @@ type monitorTrack struct {
 type audioRouting struct {
 	graph        string
 	muteOutput   bool
-	outputGainDB int
+	outputGainDB float64
 }
 
 func (edit AudioEdit) routing(tracks []monitorTrack, routed, floatOutput bool) (audioRouting, error) {
+	route, err := edit.trackRouting(tracks, routed || edit.MonitorGainDB != 0 && !floatOutput, floatOutput)
+	if err != nil || edit.MonitorGainDB == 0 {
+		return route, err
+	}
+	if floatOutput && !edit.MonitorAll {
+		route.outputGainDB += edit.MonitorGainDB
+	} else if route.graph != "" {
+		route.graph = strings.TrimSuffix(route.graph, "[ao]") + ",volume=" + strconv.FormatFloat(edit.MonitorGainDB, 'f', 9, 64) + "dB[ao]"
+	}
+	return route, nil
+}
+
+func (edit AudioEdit) trackRouting(tracks []monitorTrack, routed, floatOutput bool) (audioRouting, error) {
 	var graph, outputs strings.Builder
 	count := 0
 	for _, track := range edit.Tracks {
@@ -60,7 +75,7 @@ func (edit AudioEdit) routing(tracks []monitorTrack, routed, floatOutput bool) (
 			baseGain, outputGain = 0, track.GainDB
 		}
 		if !routed && !edit.MonitorAll && edit.Monitor == -1 && len(track.Ranges) == 0 && baseGain == 0 {
-			return audioRouting{muteOutput: track.Muted, outputGainDB: outputGain}, nil
+			return audioRouting{muteOutput: track.Muted, outputGainDB: float64(outputGain)}, nil
 		}
 		if count > 0 {
 			graph.WriteByte(';')
@@ -87,7 +102,7 @@ func (edit AudioEdit) routing(tracks []monitorTrack, routed, floatOutput bool) (
 		}
 		if !edit.MonitorAll {
 			graph.WriteString("[ao]")
-			return audioRouting{graph: graph.String(), muteOutput: track.Muted, outputGainDB: outputGain}, nil
+			return audioRouting{graph: graph.String(), muteOutput: track.Muted, outputGainDB: float64(outputGain)}, nil
 		}
 		fmt.Fprintf(&graph, "[edit%d]", count)
 		fmt.Fprintf(&outputs, "[edit%d]", count)

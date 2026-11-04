@@ -59,3 +59,17 @@ type Audio struct {
 	Channels      int
 	ChannelLayout string
 }
+
+func (a Audio) EffectiveLayout() string {
+	if a.ChannelLayout != "" {
+		return a.ChannelLayout
+	}
+	switch a.Channels {
+	case 1:
+		return "mono"
+	case 2:
+		return "stereo"
+	default:
+		return ""
+	}
+}

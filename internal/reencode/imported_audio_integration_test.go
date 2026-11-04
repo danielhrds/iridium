@@ -32,18 +32,24 @@ func TestExportImportedAudioWithBlackTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	audio44100, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{"-i", audio.OutputPath, "-ar", "44100", "-c:a", "flac"}, OutputName: "audio-44100.flac"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name    string
 		video   string
 		fps     *domain.Rational
 		noVideo bool
 		mp4     bool
+		edits   bool
 	}{
 		{name: "source cadence", video: video.OutputPath},
 		{name: "60 fps", video: video.OutputPath, fps: &domain.Rational{Numerator: 60, Denominator: 1}},
 		{name: "all black", video: video.OutputPath, noVideo: true},
 		{name: "full range", video: fullRange.OutputPath},
 		{name: "MP4 with AAC", video: video.OutputPath, mp4: true},
+		{name: "edited fragments at 44100 Hz", video: video.OutputPath, edits: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := planRequest(tc.video)
@@ -56,9 +62,22 @@ func TestExportImportedAudioWithBlackTail(t *testing.T) {
 				{Path: audio.OutputPath, Start: 500 * time.Millisecond, End: 3 * time.Second},
 				{Path: audio.OutputPath, Position: 2500 * time.Millisecond, End: time.Second},
 			}
+			firstTrackSamples := int64(168000)
+			if tc.edits {
+				request.ExternalAudio = []domain.AudioSlice{
+					{Path: audio44100.OutputPath, Track: 1, Start: 2 * time.Second, End: 3 * time.Second, Position: 1250 * time.Millisecond, GainDB: -3},
+					{Path: audio.OutputPath, Track: 2, Position: 2500 * time.Millisecond, End: time.Second},
+					{Path: audio44100.OutputPath, Track: 1, Start: 500 * time.Millisecond, End: time.Second, GainDB: -6},
+					{Path: audio44100.OutputPath, Track: 1, Start: time.Second, End: 1500 * time.Millisecond, Position: 500 * time.Millisecond, Muted: true},
+				}
+				firstTrackSamples = 154350
+			}
 			profile := BuiltinProfiles()[1]
 			profile.AudioEncoder, profile.Speed = "pcm_s16le", "ultrafast"
 			tolerance := 3
+			if tc.edits {
+				tolerance = 20
+			}
 			if tc.mp4 {
 				request.Settings.Container, profile.AudioEncoder = domain.MP4, "aac"
 				tolerance = 450
@@ -71,7 +90,7 @@ func TestExportImportedAudioWithBlackTail(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(output.AudioSamples) != 2 || output.AudioSamples[0] != 168000 || output.AudioSamples[1] != 168000 ||
+			if len(output.AudioSamples) != 2 || output.AudioSamples[0] != firstTrackSamples || output.AudioSamples[1] != 168000 ||
 				output.Duration < 3499*time.Millisecond || output.Duration > 3501*time.Millisecond {
 				t.Fatalf("wrong output durations: %+v", output)
 			}
@@ -84,11 +103,32 @@ func TestExportImportedAudioWithBlackTail(t *testing.T) {
 					t.Fatalf("wrong picture at %s (black %v): %v", frame.at, frame.black, err)
 				}
 			}
-			for _, window := range []struct {
+			windows := []struct {
 				track int
 				at    string
 				want  int
-			}{{0, "0.1", 13107}, {0, "3.2", 0}, {1, "2.25", 0}, {1, "2.6", 3277}, {1, "3.2", 13107}} {
+			}{{0, "0.1", 13107}, {0, "3.2", 0}, {1, "2.25", 0}, {1, "2.6", 3277}, {1, "3.2", 13107}}
+			if tc.edits {
+				windows[0].want = 6569
+				windows = append(windows, struct {
+					track int
+					at    string
+					want  int
+				}{0, "0.6", 0}, struct {
+					track int
+					at    string
+					want  int
+				}{0, "1.1", 0}, struct {
+					track int
+					at    string
+					want  int
+				}{0, "1.4", 9279}, struct {
+					track int
+					at    string
+					want  int
+				}{0, "2.4", 0})
+			}
+			for _, window := range windows {
 				data, err := exec.CommandContext(ctx, tools.FFmpeg, "-v", "error", "-ss", window.at, "-i", output.Path, "-t", "0.05", "-map", fmt.Sprintf("0:a:%d", window.track), "-f", "s16le", "pipe:1").Output()
 				if err != nil || len(data) == 0 {
 					t.Fatalf("decode audio: %v", err)

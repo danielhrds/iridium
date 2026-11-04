@@ -67,6 +67,7 @@ func (t *Timeline) fragment(index int, start, end time.Duration) segment {
 	if !t.segments.WholeSource() {
 		original := t.segments.items[index]
 		clip.muted, clip.gains = original.muted, original.gains
+		clip.detached = original.detached
 	}
 	return clip
 }

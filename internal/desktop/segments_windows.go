@@ -23,6 +23,7 @@ func (v *Preview) loadSegment(index int) {
 	if index < 0 || index >= u.list.Len() {
 		return
 	}
+	v.importedAudio.selected = 0
 	start, end := u.list.At(index)
 	if err := v.selection.rangeValue.set(start, end); err != nil {
 		u.error = err.Error()
@@ -83,16 +84,16 @@ func (v *Preview) DrawSegments() {
 	imgui.EndDisabled()
 	sameLineIfFits("Undo")
 	imgui.BeginDisabledV(!u.list.CanUndo())
-	if imgui.Button("Undo") && focused && u.list.Undo() {
+	if imgui.Button("Undo") && focused {
+		v.undoSegments(false)
 		u.error = ""
-		changed = true
 	}
 	imgui.EndDisabled()
 	sameLineIfFits("Redo")
 	imgui.BeginDisabledV(!u.list.CanRedo())
-	if imgui.Button("Redo") && focused && u.list.Redo() {
+	if imgui.Button("Redo") && focused {
+		v.undoSegments(true)
 		u.error = ""
-		changed = true
 	}
 	imgui.EndDisabled()
 	imgui.EndDisabled()

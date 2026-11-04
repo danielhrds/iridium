@@ -20,20 +20,21 @@ import (
 
 const (
 	Extension = ".veproj"
-	version   = 4
+	version   = 6
 	maxBytes  = 4 << 20
 )
 
 type Document struct {
-	Version       int                     `json:"version"`
-	Source        string                  `json:"source"`
-	Ranges        []domain.TimeRange      `json:"kept_ranges"`
-	Selection     domain.TimeRange        `json:"selection"`
-	Selected      int                     `json:"selected_clip"`
-	Export        Export                  `json:"export"`
-	Audio         editing.AudioMutes      `json:"audio_mutes,omitzero"`
-	Gains         editing.AudioGains      `json:"audio_gains,omitzero"`
-	ImportedAudio []domain.AudioReference `json:"imported_audio,omitempty"`
+	Version       int                      `json:"version"`
+	Source        string                   `json:"source"`
+	Ranges        []domain.TimeRange       `json:"kept_ranges"`
+	Selection     domain.TimeRange         `json:"selection"`
+	Selected      int                      `json:"selected_clip"`
+	Export        Export                   `json:"export"`
+	Audio         editing.AudioMutes       `json:"audio_mutes,omitzero"`
+	Gains         editing.AudioGains       `json:"audio_gains,omitzero"`
+	Detachments   editing.AudioDetachments `json:"audio_detachments,omitzero"`
+	ImportedAudio []domain.AudioReference  `json:"imported_audio,omitempty"`
 }
 
 type Export struct {
@@ -55,13 +56,35 @@ func (d Document) validate() error {
 	if !validMediaReference(d.Source) {
 		return errors.New("project has an invalid video reference")
 	}
-	if len(d.ImportedAudio) > domain.MaxImportedAudio {
-		return fmt.Errorf("project supports at most %d imported audio clips", domain.MaxImportedAudio)
+	if len(d.ImportedAudio) > domain.MaxImportedAudioClips {
+		return fmt.Errorf("project supports at most %d imported audio fragments", domain.MaxImportedAudioClips)
 	}
+	ids := make(map[uint64]bool)
+	tracks := make(map[uint64]string)
+	trackCount := 0
 	for _, audio := range d.ImportedAudio {
 		if !validMediaReference(audio.Path) {
 			return errors.New("project has an invalid imported audio reference")
 		}
+		if audio.SourceStart < 0 || audio.SourceEnd != 0 && audio.SourceEnd <= audio.SourceStart || audio.GainDB < domain.MinCombinedAudioGainDB || audio.GainDB > domain.MaxCombinedAudioGainDB || audio.SourceStream < -1 || audio.Detached && audio.SourceStream < 0 {
+			return errors.New("project has invalid imported audio settings")
+		}
+		if audio.ID != 0 {
+			if ids[audio.ID] {
+				return errors.New("project contains duplicated audio clip identities")
+			}
+			ids[audio.ID] = true
+		}
+		path, found := tracks[audio.Track]
+		if audio.Track == 0 || !found {
+			trackCount++
+			tracks[audio.Track] = audio.Path
+		} else if path != audio.Path {
+			return errors.New("project audio fragments on a track reference different files")
+		}
+	}
+	if trackCount > domain.MaxImportedAudio {
+		return fmt.Errorf("project supports at most %d imported audio tracks", domain.MaxImportedAudio)
 	}
 	if d.Selected < -1 || d.Selected >= len(d.Ranges) {
 		return errors.New("project has an invalid selected clip")
@@ -129,6 +152,11 @@ func Read(path string) (Document, error) {
 	var d Document
 	if err := decoder.Decode(&d); err != nil {
 		return Document{}, err
+	}
+	if d.Version < 6 {
+		for i := range d.ImportedAudio {
+			d.ImportedAudio[i].SourceStream = -1
+		}
 	}
 	if err := d.validate(); err != nil {
 		return Document{}, err

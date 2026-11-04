@@ -7,8 +7,11 @@ import "C"
 
 import (
 	"fmt"
+	"math"
+	"sort"
 	"time"
 
+	"video-editor/internal/domain"
 	"video-editor/internal/playback"
 )
 
@@ -75,17 +78,17 @@ const (
 
 func (v *Preview) updateImportedAudio(now time.Time) {
 	a := &v.importedAudio
-	if !a.retireDone() || len(a.clips) == 0 || !v.controlsAvailable() {
+	v.syncTimeline()
+	if !a.retireDone() || !v.controlsAvailable() {
 		return
 	}
-	v.syncTimeline()
 	end, videoEnd := v.timelineDuration(), v.timeline.index.Duration()
 	if a.tail.active {
 		position := a.tail.at(now, end)
-		if position < videoEnd {
+		if position < videoEnd || end == videoEnd && videoEnd > 0 {
 			resume := a.tail.playing()
 			a.tail = audioTail{}
-			v.seekTimelineAt(position, resume)
+			v.seekTimelineAt(min(position, videoEnd-time.Nanosecond), resume)
 		} else if position >= end {
 			a.tail = audioTail{active: true, position: end}
 		}
@@ -97,41 +100,61 @@ func (v *Preview) updateImportedAudio(now time.Time) {
 	playingVideo := !a.tail.active && !sourceSelection && !v.player.Paused() && !v.state.Paused && !v.player.Moving() && !v.state.Seeking
 	playing := onTimeline && !v.scrubbing && (a.tail.playing() || playingVideo)
 	a.wasPlaying = playing && !a.tail.active
-	for i := range a.clips {
-		clip := &a.clips[i]
-		if clip.player == nil && onTimeline && position < clip.End() && (clip.Offset <= 0 || position >= clip.Offset-audioPreviewPreroll) {
-			clip.player = playback.New(playback.Options{MediaPath: clip.Path, SharedLibrary: v.library, AudioOnly: true, Notify: func() { C.host_wake() }})
-			clip.player.Start()
+	for i := range a.tracks {
+		track := &a.tracks[i]
+		index := sort.Search(len(track.spans), func(i int) bool { return track.spans[i].End() > position })
+		var span domain.ImportedAudio
+		if index < len(track.spans) {
+			span = track.spans[index]
 		}
-		if clip.player == nil {
+		if track.player == nil && span.ID != 0 && onTimeline && (span.Offset <= 0 || position >= span.Offset-audioPreviewPreroll) {
+			track.player = playback.New(playback.Options{MediaPath: span.Path, SharedLibrary: v.library, AudioOnly: true, AudioStream: span.Stream, Notify: func() { C.host_wake() }})
+			track.player.Start()
+		}
+		if track.player == nil {
 			continue
 		}
-		s := clip.player.Snapshot()
-		if a.previewError == "" && (s.Error != "" || s.ControlError != "") {
-			a.previewError = fmt.Sprintf("%s: %s%s", clip.name, s.Error, s.ControlError)
+		s := track.player.Snapshot()
+		if a.previewError == "" && (s.Error != "" || s.ControlError != "" || s.AudioError != "") {
+			a.previewError = fmt.Sprintf("%s: %s%s%s", track.name, s.Error, s.ControlError, s.AudioError)
 		}
-		if !playing || position < clip.Offset || position >= clip.End() {
-			if clip.move != 0 {
-				clip.player.SetPaused(true)
-				clip.move = 0
+		inside := onTimeline && span.ID != 0 && position >= span.Offset
+		muted, monitorGain := span.Muted, float64(0)
+		if span.Detached {
+			monitor := v.timeline.audioMonitor
+			muted = muted || monitor != monitorAllAudio && !(monitor == 0 && v.state.DefaultAudioStream == span.Stream) && monitor != span.Stream+1
+			if monitor == monitorAllAudio && len(v.timeline.audioTracks) > 0 {
+				monitorGain = -20 * math.Log10(float64(len(v.timeline.audioTracks)))
+			}
+		}
+		if inside && s.Loaded && (!track.hasEdit || track.gain != span.GainDB || track.muted != muted || track.monitorGain != monitorGain) {
+			track.audioRequest = track.player.SetAudioEdit(playback.AudioEdit{Monitor: -1, MonitorGainDB: monitorGain, Tracks: []playback.AudioTrackEdit{{Stream: span.Stream, GainDB: span.GainDB, Muted: muted}}})
+			track.gain, track.muted, track.monitorGain, track.hasEdit = span.GainDB, muted, monitorGain, true
+		}
+		if !playing || !inside {
+			if track.move != 0 {
+				track.player.SetPaused(true)
+				track.move = 0
 			}
 			continue
 		}
-		if !s.Loaded || !s.HasDuration || !s.Seekable || s.Error != "" || s.ControlError != "" {
+		if !s.Loaded || !s.HasDuration || !s.Seekable || s.Error != "" || s.ControlError != "" || s.AudioEdit < track.audioRequest {
 			continue
 		}
-		target := position - clip.Offset
-		limit := min(clip.Duration, s.Duration)
+		target := span.SourceStart + (position - span.Offset)
+		limit := min(span.Out(), s.Duration)
 		if target >= limit {
 			continue
 		}
-		if clip.move != 0 {
+		sameRange := track.scheduled.Offset == span.Offset && track.scheduled.SourceStart == span.SourceStart && track.scheduled.Out() == span.Out()
+		if track.move != 0 && sameRange {
 			drift := s.Position - target
-			if now.Before(clip.realignAfter) || clip.player.Moving() || s.Seeking || !s.HasPosition || s.EOF || drift >= -audioPreviewTolerance && drift <= audioPreviewTolerance {
+			if now.Before(track.realignAfter) || track.player.Moving() || s.Seeking || !s.HasPosition || s.EOF || drift >= -audioPreviewTolerance && drift <= audioPreviewTolerance {
 				continue
 			}
 		}
-		clip.move = clip.player.PlayRange(target, limit)
-		clip.realignAfter = now.Add(audioPreviewSettle)
+		track.move = track.player.PlayRange(target, limit)
+		track.scheduled = span
+		track.realignAfter = now.Add(audioPreviewSettle)
 	}
 }

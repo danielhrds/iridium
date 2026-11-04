@@ -143,7 +143,7 @@ func (project Project) Duration() (Timestamp, error) {
 			}
 		}
 		for index, gain := range clip.AudioGains {
-			if gain.Decibels == 0 || gain.Decibels < 2*MinAudioGainDB || gain.Decibels > 2*MaxAudioGainDB ||
+			if gain.Decibels == 0 || gain.Decibels < MinCombinedAudioGainDB || gain.Decibels > MaxCombinedAudioGainDB ||
 				slices.ContainsFunc(clip.AudioGains[:index], func(prior AudioGain) bool { return prior.Stream == gain.Stream }) ||
 				!slices.ContainsFunc(asset.Streams, func(stream Stream) bool {
 					return stream.Index == gain.Stream && stream.Kind == AudioStream

@@ -20,7 +20,7 @@ func (v *Preview) updateTimelineWaveforms(rows timelineAudioRows, span time.Dura
 		w.hide()
 		return
 	}
-	view := waveformView{start: u.viewport.start, span: span, source: u.audioGeneration, revision: u.revision, first: rows.first, last: rows.last}
+	view := waveformView{start: u.viewport.start, span: span, source: u.audioGeneration, revision: u.revision, audioRevision: v.segments.list.AudioRevision(), first: rows.first, last: rows.last}
 	if w.worker == nil {
 		w.worker = newWaveformWorker(v.options.FFmpegPath, func() { C.host_wake() })
 		w.cache = make(map[waveformKey]cachedWaveform, waveformCacheTiles)
@@ -35,6 +35,10 @@ func (v *Preview) updateTimelineWaveforms(rows timelineAudioRows, span time.Dura
 	w.level = level
 	wanted := make([]waveformRequest, 0, len(tracks)*len(indexes))
 	for _, track := range tracks {
+		first, last := u.index.Visible(view.start, view.start+view.span)
+		if !v.segments.list.HasLinkedAudio(track.stream, first, last) {
+			continue
+		}
 		if track.rate <= 0 || track.channels <= 0 {
 			continue
 		}

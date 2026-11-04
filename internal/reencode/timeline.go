@@ -210,8 +210,8 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 					return result, errors.New("software output changed source color metadata")
 				}
 			}
-		} else if stream.Audio == nil || stream.Audio.SampleRate == nil || *stream.Audio.SampleRate != expected.SampleRate || stream.Audio.Channels != expected.Channels || expected.Layout != "" && stream.Audio.ChannelLayout != expected.Layout {
-			return result, errors.New("software output changed an independent audio format")
+		} else if stream.Audio == nil || stream.Audio.SampleRate == nil || *stream.Audio.SampleRate != expected.SampleRate || stream.Audio.Channels != expected.Channels || expected.Layout != "" && stream.Audio.EffectiveLayout() != expected.Layout {
+			return result, fmt.Errorf("software output changed audio #%d format: got %+v, expected %d Hz, %d channels, layout %q", expected.OutputIndex, stream.Audio, expected.SampleRate, expected.Channels, expected.Layout)
 		}
 	}
 	reference, err := openTimeline(referencePath, len(p.streams))

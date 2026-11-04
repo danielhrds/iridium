@@ -62,7 +62,15 @@ type ExportRequest struct {
 }
 
 func (request ExportRequest) AudioCount() int {
-	return len(request.AudioStreams) + len(request.ExternalAudio)
+	count := len(request.AudioStreams)
+	seen := make(map[uint64]bool)
+	for _, audio := range request.ExternalAudio {
+		if audio.Track == 0 || !seen[audio.Track] {
+			count++
+			seen[audio.Track] = true
+		}
+	}
+	return count
 }
 
 func (request ExportRequest) VideoSourceID() string {
@@ -87,12 +95,26 @@ func (request ExportRequest) Validate() error {
 	if err := request.Settings.Validate(); err != nil {
 		return err
 	}
-	if len(request.ExternalAudio) > MaxImportedAudio {
-		return fmt.Errorf("export supports at most %d imported audio clips", MaxImportedAudio)
+	if len(request.ExternalAudio) > MaxImportedAudioClips {
+		return fmt.Errorf("export supports at most %d imported audio fragments", MaxImportedAudioClips)
 	}
 	for _, audio := range request.ExternalAudio {
 		if err := audio.Validate(); err != nil {
 			return err
+		}
+	}
+	groups := GroupAudioSlices(request.ExternalAudio)
+	if len(groups) > MaxImportedAudio {
+		return fmt.Errorf("export supports at most %d imported audio tracks", MaxImportedAudio)
+	}
+	for _, group := range groups {
+		for i, audio := range group {
+			if audio.Path != group[0].Path || audio.Stream != group[0].Stream {
+				return errors.New("audio fragments on a track must reference the same source")
+			}
+			if i > 0 && audio.Position < group[i-1].TimelineEnd() {
+				return errors.New("audio fragments on the same output track cannot overlap")
+			}
 		}
 	}
 	if request.Settings.Mode == StreamCopy && len(request.ExternalAudio) != 0 {

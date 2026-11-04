@@ -147,7 +147,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 		if stream.Video != nil && !stream.Video.AttachedPicture && r.VideoStream < 0 {
 			r.VideoStream = stream.Index
 		}
-		if stream.Audio != nil && len(ranges) > 0 && !e.excludedAudio[stream.Index] {
+		if stream.Audio != nil && len(ranges) > 0 && !e.excludedAudio[stream.Index] && v.segments.list.HasLinkedAudio(stream.Index, firstClip, firstClip+len(ranges)) {
 			r.AudioStreams = append(r.AudioStreams, stream.Index)
 		}
 	}
@@ -157,7 +157,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 		clip := domain.Clip{ID: fmt.Sprint(n), AssetID: asset.ID, Range: span}
 		if hasAudioEdits {
 			for _, stream := range r.AudioStreams {
-				if v.segments.list.TrackMuted(stream) || v.segments.list.ClipMuted(firstClip+n, stream) {
+				if v.segments.list.TrackMuted(stream) || v.segments.list.ClipMuted(firstClip+n, stream) || v.segments.list.AudioDetached(firstClip+n, stream) {
 					clip.MutedAudio = append(clip.MutedAudio, stream)
 				} else if gain := v.segments.list.AudioGainDB(-1, stream) + v.segments.list.AudioGainDB(firstClip+n, stream); gain != 0 {
 					clip.AudioGains = append(clip.AudioGains, domain.AudioGain{Stream: stream, Decibels: gain})
@@ -168,6 +168,9 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	}
 	start, end := v.exportAudioWindow(all)
 	for _, clip := range v.importedAudio.clips {
+		if clip.Detached && e.excludedAudio[clip.Stream] {
+			continue
+		}
 		if audio, ok := clip.Slice(start, end); ok {
 			r.ExternalAudio = append(r.ExternalAudio, audio)
 		}

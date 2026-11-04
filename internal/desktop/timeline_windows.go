@@ -33,9 +33,11 @@ type timelineControls struct {
 	previewAudio    previewAudioRevision
 	audioRequest    uint64
 	audioMenu       audioClipMenu
+	detachMenu      detachAudioMenu
 }
 
 func (v *Preview) syncTimeline() {
+	v.syncImportedAudio()
 	u := &v.timeline
 	u.index.Sync(&v.segments.list, v.selection.rangeValue.duration)
 	if revision := v.segments.list.Revision(); u.revision != revision || u.mark.end > u.index.Duration() {
@@ -121,6 +123,9 @@ func (v *Preview) DrawTimeline() {
 	if v.importedAudio.previewError != "" {
 		imgui.TextWrapped("Imported audio preview: " + v.importedAudio.previewError)
 	}
+	if v.importedAudio.errorText != "" {
+		imgui.TextWrapped(v.importedAudio.errorText)
+	}
 	if v.state.AudioError != "" {
 		imgui.TextWrapped("Audio preview: " + v.state.AudioError)
 	}
@@ -145,11 +150,14 @@ func (v *Preview) DrawTimeline() {
 	trackTop := markTop + markHeight
 	videoBottom := trackTop + trackHeight
 	audio := timelineAudioRows{top: videoBottom, height: imgui.FrameHeight() * 1.5}
-	rowCount := len(u.audioTracks) + len(v.importedAudio.clips)
+	rowCount := len(u.audioTracks) + len(v.importedAudio.tracks)
 	height := audio.y(rowCount) - origin.Y
 	imgui.InvisibleButton("##timeline surface", imgui.Vec2{X: width, Y: height})
 	hovered, active := imgui.IsItemHovered(), imgui.IsItemActive()
 	activated := imgui.IsItemActivated()
+	if hovered && imgui.IsMouseClickedBoolV(imgui.MouseButtonRight, false) {
+		imgui.SetWindowFocus()
+	}
 	u.focused = imgui.IsWindowFocused()
 	visible := imgui.IsItemVisible()
 	mouse := imgui.MousePos()
@@ -183,6 +191,8 @@ func (v *Preview) DrawTimeline() {
 	}
 	position := u.viewport.position(float64((mouse.X-left)/trackWidth), duration)
 	v.handleTimelineAudio(audio, mouse, gainLeft, muteLeft, left, position, hovered && available && focused, activated)
+	v.handleVideoAudioDetach(mouse, trackTop, videoBottom, left, position, hovered && available && focused)
+	v.handleImportedAudio(audio, mouse, left, position, hovered, activated, available && focused && !v.exportBusy(), project)
 	edge, clipIndex := selectionNone, -1
 	if (hovered || activated) && available && focused && mouse.X >= left {
 		radius := imgui.FrameHeight() / 3
@@ -198,6 +208,9 @@ func (v *Preview) DrawTimeline() {
 		}
 	}
 	if available && focused && activated && mouse.X >= left {
+		if mouse.Y >= markTop && mouse.Y < videoBottom || mouse.Y >= videoBottom && mouse.Y < audio.y(len(u.audioTracks)) {
+			v.importedAudio.selected = 0
+		}
 		switch {
 		case mouse.Y < markTop:
 			v.seekTarget = v.cursorPosition()
@@ -323,6 +336,7 @@ func (v *Preview) DrawTimeline() {
 	}
 	v.waveforms.draw(draw, u, audio, left, trackWidth, project)
 	v.drawMutedAudio(draw, audio, left, left+trackWidth, project)
+	v.drawDetachedAudio(draw, audio, left, left+trackWidth, project)
 	v.drawImportedAudioClips(draw, audio, left, left+trackWidth, project)
 	if drag := u.trimDrag; drag.edge != selectionNone {
 		at := drag.clip.Start

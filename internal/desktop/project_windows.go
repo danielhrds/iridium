@@ -210,7 +210,18 @@ func (p *projectLoad) inspect(ctx context.Context, ffprobe string) error {
 	if err := p.segments.RestoreAudioGains(p.document.Gains, audioStreams); err != nil {
 		return err
 	}
-	if p.imported, err = loadImportedAudio(ctx, binary.Path, p.document.ImportedAudio); err != nil {
+	if err := p.segments.RestoreAudioDetachments(p.document.Detachments, audioStreams); err != nil {
+		return err
+	}
+	for i, ref := range p.document.ImportedAudio {
+		if ref.Detached {
+			p.document.ImportedAudio[i].Path = p.document.Source
+		}
+	}
+	if p.imported, err = loadImportedAudio(ctx, binary.Path, p.document.ImportedAudio, map[string]probe.Metadata{p.document.Source: p.metadata}); err != nil {
+		return err
+	}
+	if err := p.segments.RestoreImportedAudio(p.imported); err != nil {
 		return err
 	}
 	p.selection.updateDuration(duration)
@@ -227,12 +238,14 @@ func (v *Preview) saveProject(path string) {
 		return
 	}
 	v.encoding.initialize()
+	v.syncTimeline()
 	s, e := v.Source(), &v.encoding
 	document := project.Document{
 		Source: s.Path, Ranges: v.segments.list.Ranges(), Selection: v.selection.rangeValue.interval,
 		Selected:      min(v.segments.selected, v.segments.list.Len()-1),
 		Audio:         v.segments.list.AudioMutes(),
 		Gains:         v.segments.list.AudioGains(),
+		Detachments:   v.segments.list.AudioDetachments(),
 		ImportedAudio: v.importedAudio.references(),
 		Export: project.Export{
 			Container: v.cuts.format, Mode: e.mode, Profile: e.profile, Preset: e.preset, FPS: e.fps,
@@ -301,9 +314,6 @@ func (v *Preview) restoreProject(p *projectLoad) {
 	v.project.startPaused = true
 	v.segments.list, v.segments.selected = p.segments, p.document.Selected
 	v.selection.rangeValue = p.selection
-	for _, audio := range p.imported {
-		v.addImportedAudio(audio)
-	}
 	settings, e := p.document.Export, &v.encoding
 	v.cuts.format, e.mode = settings.Container, settings.Mode
 	e.profile, e.preset, e.fps = settings.Profile, settings.Preset, settings.FPS

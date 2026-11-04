@@ -226,8 +226,8 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 	if count == 0 {
 		imgui.TextDisabled("No embedded audio streams.")
 	}
-	for _, clip := range v.importedAudio.clips {
-		imgui.TextUnformatted("Imported: " + clip.name)
+	for _, track := range v.importedAudio.tracks {
+		imgui.TextUnformatted("Imported: " + track.name)
 	}
 	if manual {
 		e.preset = -1

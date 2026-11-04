@@ -176,6 +176,7 @@ func waveformTileIndexes(timeline *editing.Timeline, start, span time.Duration, 
 type waveformView struct {
 	start, span      time.Duration
 	source, revision uint64
+	audioRevision    uint64
 	first, last      int
 }
 

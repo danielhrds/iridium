@@ -97,6 +97,7 @@ func (v *Preview) DrawEditor() {
 		imgui.End()
 	}
 	if !timelineDrawn {
+		v.importedAudio.gesture = importedAudioGesture{}
 		if v.timeline.dragging {
 			v.finishTimelineScrub(v.seekTarget, -1)
 		}
@@ -134,7 +135,7 @@ func (v *Preview) drawEditorMenu() {
 		if imgui.MenuItemBool("Open Video…") {
 			v.RequestOpen()
 		}
-		imgui.BeginDisabledV(!v.controlsAvailable() || !v.selection.rangeValue.ready() || v.project.task != nil || v.exportBusy() || len(v.importedAudio.clips) == domain.MaxImportedAudio)
+		imgui.BeginDisabledV(!v.controlsAvailable() || !v.selection.rangeValue.ready() || v.project.task != nil || v.exportBusy() || len(v.importedAudio.tracks) == domain.MaxImportedAudio || len(v.importedAudio.clips) == domain.MaxImportedAudioClips)
 		if imgui.MenuItemBool("Import Audio…") {
 			v.requestProjectPicker(projectImportAudio)
 		}
@@ -202,11 +203,20 @@ func (v *Preview) drawInspector() {
 }
 
 func (v *Preview) undoSegments(redo bool) {
+	revision := v.segments.list.Revision()
+	audioRevision := v.segments.list.AudioRevision()
 	changed := v.segments.list.Undo
 	if redo {
 		changed = v.segments.list.Redo
 	}
 	if changed() {
+		v.syncTimeline()
+		if audioRevision != v.segments.list.AudioRevision() {
+			v.audioEditChanged()
+		}
+		if revision == v.segments.list.Revision() {
+			return
+		}
 		v.segments.selected = min(max(0, v.segments.selected), v.segments.list.Len()-1)
 		v.loadSegment(v.segments.selected)
 		if v.segments.selected >= 0 {

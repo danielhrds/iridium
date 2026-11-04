@@ -29,7 +29,7 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 	if err := os.WriteFile(audio, []byte("original audio"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	d.ImportedAudio = []domain.AudioReference{{Path: audio, Offset: -time.Second}}
+	d.ImportedAudio = []domain.AudioReference{{Path: audio, Offset: -time.Second, SourceStream: 2}}
 	ctx := context.Background()
 	for _, ranges := range [][]domain.TimeRange{nil, {}} {
 		d.Ranges = ranges
@@ -84,6 +84,18 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 		t.Fatalf("legacy project did not retain mutes with neutral gain: %+v, %v", got, err)
 	}
 	future := []byte(`{"version":99,"source":"video.mp4"}`)
+	d.Version = 5
+	d.ImportedAudio = []domain.AudioReference{{Path: audio, Offset: -time.Second}}
+	legacy, err = json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(path); err != nil || len(got.ImportedAudio) != 1 || got.ImportedAudio[0].SourceStream != -1 {
+		t.Fatalf("legacy imported audio no longer selects its first stream: %+v, %v", got, err)
+	}
 	if err := os.WriteFile(path, future, 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -42,6 +42,7 @@ type State struct {
 	ControlError                                string
 	AudioError                                  string
 	AudioEdit                                   uint64
+	DefaultAudioStream                          int
 }
 
 type Options struct {
@@ -49,6 +50,7 @@ type Options struct {
 	Notify                 func()
 	SharedLibrary          *Library
 	AudioOnly              bool
+	AudioStream            int
 }
 
 // Player owns one immutable media request. Client calls run only on its worker.
@@ -75,7 +77,7 @@ func New(options Options) *Player {
 		p.options.SharedLibrary = NewLibrary(options.LibraryPath)
 		p.ownsLibrary = true
 	}
-	p.state.Store(State{Loading: true, Idle: true})
+	p.state.Store(State{Loading: true, Idle: true, DefaultAudioStream: -1})
 	go p.worker()
 	return p
 }
@@ -234,7 +236,7 @@ func (p *Player) worker() {
 			p.options.Notify()
 		}
 	}()
-	s := State{Loading: true, Idle: true}
+	s := State{Loading: true, Idle: true, DefaultAudioStream: -1}
 	fail := func(err error) { s.Loading = false; s.Error = err.Error(); p.publish(s) }
 	if p.ownsLibrary {
 		defer func() {
@@ -295,6 +297,8 @@ func (p *Player) worker() {
 	started, stopping := false, false
 	var controls transportWorker
 	var audio audioWorker
+	audioSelected := !p.options.AudioOnly
+	audioInspected := false
 	for p.context.Err() == nil {
 		if p.stop.Swap(false) {
 			stopping = true
@@ -373,6 +377,25 @@ func (p *Player) worker() {
 		// Drain earlier events before associating restart/position with a new command.
 		if !stopping && s.Loaded && polled < C.VIDEO_EVENT_BATCH_LIMIT {
 			if !s.Seeking && controls.move.id == 0 {
+				if !audioInspected {
+					audioInspected = true
+					if err := audio.loadTracks(client); err != nil {
+						fail(err)
+					} else {
+						for _, track := range audio.tracks {
+							if track.selected {
+								s.DefaultAudioStream = track.stream
+								break
+							}
+						}
+					}
+				}
+				if !audioSelected {
+					audioSelected = true
+					if err := audio.selectStream(client, p.options.AudioStream); err != nil {
+						fail(err)
+					}
+				}
 				if request := p.audioEdit.Swap(nil); request != nil {
 					s.AudioError = ""
 					changed, err := audio.apply(client, request.edit)

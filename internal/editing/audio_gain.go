@@ -31,14 +31,17 @@ func (s *Segments) AudioGainDB(index, stream int) int {
 }
 
 func (s *Segments) HasAudioEdits() bool {
-	return s.HasAudioMutes() || len(s.trackGains) != 0 || s.gainClips != 0
+	return s.HasAudioMutes() || len(s.trackGains) != 0 || s.gainClips != 0 || s.HasDetachedAudio()
 }
 
 func (s *Segments) HasClipAudioEdits() bool {
-	return s.mutedClips != 0 || s.gainClips != 0
+	return s.mutedClips != 0 || s.gainClips != 0 || s.detachedClips != 0
 }
 
 func (s *Segments) HasAudioEditsForClip(index int) bool {
+	if len(s.trackDetached) != 0 || index >= 0 && index < len(s.items) && len(s.items[index].detached) != 0 {
+		return true
+	}
 	if s.HasAudioMutesForClip(index) {
 		return true
 	}

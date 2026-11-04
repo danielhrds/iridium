@@ -132,16 +132,16 @@ extern "C" int video_option(video_client *c,const char *name,const char *value) 
 extern "C" int video_initialize(video_client *c, int audio_only) {
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
     wchar_t wide[MAX_PATH];
-    DWORD size = GetEnvironmentVariableW(L"VIDEO_EDITOR_TEST_AUDIO_PCM", wide, MAX_PATH);
+    DWORD size = GetEnvironmentVariableW(audio_only ? L"VIDEO_EDITOR_TEST_AUDIO_ONLY_PCM" : L"VIDEO_EDITOR_TEST_AUDIO_PCM", wide, MAX_PATH);
     int audio;
-    if (audio_only) {
-        audio = c->mpv_set_option_string_fn(c->handle, "ao", "null");
-    } else if (size > 0 && size < MAX_PATH) {
+    if (size > 0 && size < MAX_PATH) {
         char file[4 * MAX_PATH];
         if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, file, sizeof(file), nullptr, nullptr))
             return MPV_ERROR_INVALID_PARAMETER;
         audio = c->mpv_set_option_string_fn(c->handle, "ao", "pcm");
         if (audio >= 0) audio = c->mpv_set_option_string_fn(c->handle, "ao-pcm-file", file);
+    } else if (audio_only) {
+        audio = c->mpv_set_option_string_fn(c->handle, "ao", "null");
     } else {
         audio = c->mpv_set_option_string_fn(c->handle, "mute", "yes");
     }

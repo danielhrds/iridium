@@ -86,11 +86,11 @@ func (v *Preview) syncPreviewAudio() {
 	for _, audio := range u.audioTracks {
 		track := playback.AudioTrackEdit{
 			Stream: audio.stream, Rate: audio.rate,
-			Muted: segments.TrackMuted(audio.stream), GainDB: segments.AudioGainDB(-1, audio.stream),
+			Muted: segments.TrackMuted(audio.stream) || segments.AudioDetached(-1, audio.stream), GainDB: segments.AudioGainDB(-1, audio.stream),
 		}
 		if hasClipEdits && (!edit.MonitorAll || !track.Muted) {
 			for index := range segments.Len() {
-				muted, gain := segments.ClipMuted(index, audio.stream), segments.AudioGainDB(index, audio.stream)
+				muted, gain := segments.ClipMuted(index, audio.stream) || segments.AudioDetached(index, audio.stream), segments.AudioGainDB(index, audio.stream)
 				if muted || gain != 0 {
 					start, end := segments.At(index)
 					if muted {
@@ -196,7 +196,7 @@ func (v *Preview) handleTimelineAudio(rows timelineAudioRows, mouse imgui.Vec2, 
 		row := int((mouse.Y - rows.top) / rows.height)
 		if row < len(u.audioTracks) {
 			stream := u.audioTracks[row].stream
-			if activated && mouse.X >= muteLeft && mouse.X < left {
+			if activated && mouse.X >= muteLeft && mouse.X < left && v.sourceAudioLinked(-1, stream) {
 				v.toggleTimelineAudioMute(-1, stream)
 			} else if activated && mouse.X >= gainLeft && mouse.X < muteLeft {
 				v.openAudioClipMenu(-1, stream)
@@ -226,6 +226,16 @@ func (v *Preview) handleTimelineAudio(rows timelineAudioRows, mouse imgui.Vec2, 
 				label = "Unmute this audio clip"
 			}
 			imgui.BeginDisabledV(v.exportBusy())
+			linked := v.sourceAudioLinked(menu.clip, menu.stream)
+			if linked {
+				if imgui.MenuItemBool("Detach audio") {
+					v.detachSourceAudio(menu.clip, menu.stream)
+					imgui.CloseCurrentPopup()
+				}
+			} else {
+				imgui.TextDisabled("Audio detached")
+			}
+			imgui.BeginDisabledV(!linked)
 			if imgui.MenuItemBool(label) {
 				v.toggleTimelineAudioMute(menu.clip, menu.stream)
 			}
@@ -249,6 +259,7 @@ func (v *Preview) handleTimelineAudio(rows timelineAudioRows, mouse imgui.Vec2, 
 			if imgui.Button("Reset to 0 dB") {
 				menu.gain = 0
 			}
+			imgui.EndDisabled()
 			imgui.EndDisabled()
 		}
 		imgui.EndPopup()
@@ -290,6 +301,10 @@ func (v *Preview) drawTimelineAudioLabels(draw *imgui.DrawList, rows timelineAud
 		y := rows.y(index)
 		draw.AddLine(imgui.Vec2{X: x, Y: y}, imgui.Vec2{X: right, Y: y}, border)
 		stream := v.timeline.audioTracks[index].stream
+		if !v.sourceAudioLinked(-1, stream) {
+			draw.AddTextVec2(imgui.Vec2{X: gainLeft + 3, Y: y + baseline}, imgui.ColorU32Col(imgui.ColTextDisabled), "Detached")
+			continue
+		}
 		gain := v.segments.list.AudioGainDB(-1, stream)
 		gainColor := imgui.ColButton
 		if gain != 0 {
