@@ -21,6 +21,11 @@ import (
 
 // Open requests a source replacement on the render thread. Only the latest path is retained.
 func (v *Preview) Open(path string) {
+	v.cancelProject()
+	v.replaceSource(path, nil)
+}
+
+func (v *Preview) replaceSource(path string, metadata *probe.Metadata) {
 	if v.closing || path == "" || v.source == nil {
 		return
 	}
@@ -28,7 +33,11 @@ func (v *Preview) Open(path string) {
 	v.resetTrim()
 	v.resetEncode()
 	v.thumbnails.clear()
-	v.source.Load(path)
+	if metadata == nil {
+		v.source.Load(path)
+	} else {
+		v.source.Use(path, *metadata)
+	}
 	v.pendingPath = path
 	v.importError = ""
 	v.ready = false
@@ -68,6 +77,23 @@ type filePicker struct {
 	status   int
 	save     bool
 	saveMode domain.ExportMode
+	project  projectAction
+}
+
+func (v *Preview) startPicker(picker *filePicker) bool {
+	if picker.native == nil {
+		return false
+	}
+	picker.done = make(chan struct{})
+	v.picker = picker
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		picker.status = int(C.picker_show(picker.native))
+		close(picker.done)
+		C.host_wake()
+	}()
+	return true
 }
 
 func (v *Preview) beginExportSave(format domain.Container, filename string, mode domain.ExportMode) bool {
@@ -80,71 +106,60 @@ func (v *Preview) beginExportSave(format domain.Container, filename string, mode
 	if format == domain.MKV {
 		mkv = 1
 	}
-	picker := &filePicker{native: C.picker_create_save(C.host_window_handle(), mkv, name), done: make(chan struct{}), save: true, saveMode: mode}
-	if picker.native == nil {
-		return false
-	}
-	v.picker = picker
-	go func() {
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		picker.status = int(C.picker_show(picker.native))
-		close(picker.done)
-		C.host_wake()
-	}()
-	return true
+	return v.startPicker(&filePicker{native: C.picker_create_save(C.host_window_handle(), mkv, name), save: true, saveMode: mode})
 }
 
 func (v *Preview) pickFile() {
 	if v.picker != nil {
 		if v.closing {
-			C.picker_cancel(v.picker.native)
+			v.cancelPicker()
 		}
 		select {
 		case <-v.picker.done:
-			switch v.picker.status {
-			case 1:
-				if v.picker.save {
-					if v.picker.saveMode == domain.Reencode {
-						v.startEncode(C.GoString(C.picker_path(v.picker.native)))
+			picker := v.picker
+			v.picker = nil
+			switch {
+			case v.closing:
+			case picker.project != 0:
+				v.finishProjectPicker(picker.project, picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
+			case picker.status == 1:
+				if picker.save {
+					if picker.saveMode == domain.Reencode {
+						v.startEncode(C.GoString(C.picker_path(picker.native)))
 					} else {
-						v.startTrim(C.GoString(C.picker_path(v.picker.native)))
+						v.startTrim(C.GoString(C.picker_path(picker.native)))
 					}
 				} else {
-					v.Open(C.GoString(C.picker_path(v.picker.native)))
+					v.Open(C.GoString(C.picker_path(picker.native)))
 				}
-			case -1:
-				if v.picker.save {
-					if v.picker.saveMode == domain.Reencode {
-						v.encoding.error = C.GoString(C.picker_error(v.picker.native))
+			case picker.status == -1:
+				if picker.save {
+					if picker.saveMode == domain.Reencode {
+						v.encoding.error = C.GoString(C.picker_error(picker.native))
 					} else {
-						v.trim.error = C.GoString(C.picker_error(v.picker.native))
+						v.trim.error = C.GoString(C.picker_error(picker.native))
 					}
 				} else {
-					v.importError = C.GoString(C.picker_error(v.picker.native))
+					v.importError = C.GoString(C.picker_error(picker.native))
 				}
 			}
-			C.picker_free(v.picker.native)
-			v.picker = nil
+			C.picker_free(picker.native)
 		default:
 		}
 	}
 	if v.wantDialog && v.picker == nil && !v.closing {
 		v.wantDialog = false
-		picker := &filePicker{native: C.picker_create(C.host_window_handle()), done: make(chan struct{})}
-		if picker.native == nil {
+		if !v.startPicker(&filePicker{native: C.picker_create(C.host_window_handle())}) {
 			v.importError = "Cannot allocate file picker."
 			C.host_wake()
 			return
 		}
-		v.picker = picker
-		go func() {
-			runtime.LockOSThread()
-			defer runtime.UnlockOSThread()
-			picker.status = int(C.picker_show(picker.native))
-			close(picker.done)
-			C.host_wake()
-		}()
+	}
+}
+
+func (v *Preview) cancelPicker() {
+	if v.picker != nil {
+		C.picker_cancel(v.picker.native)
 	}
 }
 
@@ -205,7 +220,7 @@ func (v *Preview) DrawSource() {
 	}
 	s := v.Source()
 	if s.Path == "" {
-		imgui.TextUnformatted("Open a video from File > Open, or drop one onto the window.")
+		imgui.TextUnformatted("Open a video from File > Open Video, or drop one onto the window.")
 		return
 	}
 	imgui.TextUnformatted(s.Path)

@@ -1,6 +1,7 @@
 package editing
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"time"
@@ -38,6 +39,22 @@ func (s *Segments) At(index int) (start, end time.Duration) {
 
 func timestamp(value time.Duration) domain.Timestamp {
 	return domain.Timestamp{Ticks: int64(value), TimeBase: domain.Rational{Numerator: 1, Denominator: int64(time.Second)}}
+}
+
+func RestoreSegments(ranges []domain.TimeRange, duration time.Duration) (Segments, error) {
+	segments := Segments{items: slices.Clone(ranges), revision: 1}
+	sorted := slices.Clone(ranges)
+	slices.SortFunc(sorted, func(a, b domain.TimeRange) int { return cmp.Compare(a.Start.Ticks, b.Start.Ticks) })
+	var end int64
+	for _, span := range sorted {
+		if span.Start != timestamp(time.Duration(span.Start.Ticks)) || span.End != timestamp(time.Duration(span.End.Ticks)) ||
+			span.Validate(timestamp(duration)) != nil || span.Start.Ticks < end {
+			return Segments{}, errors.New("project contains invalid or overlapping kept ranges")
+		}
+		end = span.End.Ticks
+	}
+	segments.recount()
+	return segments, nil
 }
 
 func (s *Segments) Validate(duration time.Duration) error {

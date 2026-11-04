@@ -128,9 +128,10 @@ func (v *Preview) drawEditorMenu() {
 	}
 	defer imgui.EndMainMenuBar()
 	if imgui.BeginMenu("File") {
-		if imgui.MenuItemBool("Open...") {
+		if imgui.MenuItemBool("Open Video…") {
 			v.RequestOpen()
 		}
+		v.drawProjectMenu()
 		imgui.EndMenu()
 	}
 	if imgui.BeginMenu("View") {
@@ -146,6 +147,18 @@ func (v *Preview) drawEditorMenu() {
 	if path := v.Source().Path; path != "" {
 		imgui.SameLine()
 		imgui.TextDisabled(filepath.Base(path))
+	}
+	if status := v.project.status; status != "" {
+		imgui.SameLine()
+		if len(status) > 80 {
+			imgui.TextDisabled("Project status")
+			if imgui.BeginItemTooltip() {
+				imgui.TextUnformatted(status)
+				imgui.EndTooltip()
+			}
+		} else {
+			imgui.TextUnformatted(status)
+		}
 	}
 }
 

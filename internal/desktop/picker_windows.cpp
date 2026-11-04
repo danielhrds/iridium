@@ -10,6 +10,7 @@ struct file_picker {
     HWND owner;
     IFileDialog *dialog = nullptr;
     bool save = false, mkv = false;
+    project_picker_mode project = {};
     wchar_t name[MAX_PATH] = {};
     std::atomic<bool> cancelled{false};
     std::atomic<HWND> wake{nullptr};
@@ -112,6 +113,12 @@ extern "C" file_picker *picker_create_save(uintptr_t owner, int mkv, const char 
     return picker;
 }
 
+extern "C" file_picker *picker_create_project(uintptr_t owner, project_picker_mode mode, const char *name) {
+    auto picker = mode == PROJECT_SAVE ? picker_create_save(owner, 0, name) : picker_create(owner);
+    if (picker) picker->project = mode;
+    return picker;
+}
+
 // Called on a dedicated, locked STA thread; it never touches ImGui or D3D11.
 extern "C" int picker_show(file_picker *picker) {
     HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -126,17 +133,39 @@ extern "C" int picker_show(file_picker *picker) {
     };
     FILEOPENDIALOGOPTIONS options = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT;
     if (!picker->save) options |= FOS_FILEMUSTEXIST;
+    if (picker->project == PROJECT_SAVE) options |= FOS_OVERWRITEPROMPT;
     if (SUCCEEDED(result)) result = picker->dialog->SetOptions(options);
     const COMDLG_FILTERSPEC output = {picker->mkv ? L"Matroska video" : L"MP4 video", picker->mkv ? L"*.mkv" : L"*.mp4"};
-    if (SUCCEEDED(result)) result = picker->dialog->SetFileTypes(picker->save ? 1 : 2, picker->save ? &output : filters);
-    if (SUCCEEDED(result)) result = picker->dialog->SetTitle(picker->save ? L"Export video (new file)" : L"Open video");
-    if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetDefaultExtension(picker->mkv ? L"mkv" : L"mp4");
+    const COMDLG_FILTERSPEC project = {L"Video editor project", L"*.veproj"};
+    const bool project_file = picker->project == PROJECT_OPEN || picker->project == PROJECT_SAVE;
+    const COMDLG_FILTERSPEC *types = filters;
+    UINT type_count = 2;
+    const wchar_t *extension = nullptr;
+    if (project_file) {
+        types = &project;
+        type_count = 1;
+        extension = L"veproj";
+    } else if (picker->save) {
+        types = &output;
+        type_count = 1;
+        extension = picker->mkv ? L"mkv" : L"mp4";
+    }
+    const wchar_t *title = picker->save ? L"Export video (new file)" : L"Open video";
+    switch (picker->project) {
+    case PROJECT_OPEN: title = L"Open project"; break;
+    case PROJECT_SAVE: title = L"Save project"; break;
+    case PROJECT_LOCATE: title = L"Locate project video"; break;
+    default: break;
+    }
+    if (SUCCEEDED(result)) result = picker->dialog->SetFileTypes(type_count, types);
+    if (SUCCEEDED(result)) result = picker->dialog->SetTitle(title);
+    if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetDefaultExtension(extension);
     if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetFileName(picker->name);
     IFileDialogCustomize *controls = nullptr;
     save_dialog_events *events = nullptr;
     DWORD cookie = 0;
     bool advised = false;
-    if (SUCCEEDED(result) && picker->save) {
+    if (SUCCEEDED(result) && picker->save && !project_file) {
         result = picker->dialog->QueryInterface(IID_PPV_ARGS(&controls));
         if (SUCCEEDED(result)) result = controls->AddText(save_status, L"Choose a new filename. Existing files are not replaced.");
         if (SUCCEEDED(result)) {

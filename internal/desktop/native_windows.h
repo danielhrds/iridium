@@ -19,6 +19,8 @@ int host_take_drop(char **path);
 typedef struct file_picker file_picker;
 file_picker *picker_create(uintptr_t owner);
 file_picker *picker_create_save(uintptr_t owner, int mkv, const char *name);
+typedef enum { PROJECT_OPEN = 1, PROJECT_SAVE, PROJECT_LOCATE } project_picker_mode;
+file_picker *picker_create_project(uintptr_t owner, project_picker_mode mode, const char *name);
 int picker_show(file_picker *picker);
 void picker_cancel(file_picker *picker);
 const char *picker_path(file_picker *picker);

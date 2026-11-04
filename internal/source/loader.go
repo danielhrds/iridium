@@ -64,6 +64,18 @@ func (l *Loader) Load(path string) {
 	l.signal()
 }
 
+func (l *Loader) Use(path string, metadata probe.Metadata) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
+	if l.cancel != nil {
+		l.cancel()
+	}
+	l.state = State{Generation: l.state.Generation + 1, Path: path, Metadata: metadata}
+}
+
 func (l *Loader) Snapshot() State {
 	l.mu.Lock()
 	defer l.mu.Unlock()
