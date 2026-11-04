@@ -2,16 +2,22 @@ package playback
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
 
-type AudioInterval struct{ Start, End time.Duration }
+type AudioInterval struct {
+	Start, End time.Duration
+	Muted      bool
+	GainDB     int
+}
 
 type AudioTrackEdit struct {
 	Stream int
 	Rate   int
 	Muted  bool
+	GainDB int
 	Ranges []AudioInterval
 }
 
@@ -27,11 +33,12 @@ type monitorTrack struct {
 }
 
 type audioRouting struct {
-	graph      string
-	muteOutput bool
+	graph        string
+	muteOutput   bool
+	outputGainDB int
 }
 
-func (edit AudioEdit) routing(tracks []monitorTrack, routed bool) (audioRouting, error) {
+func (edit AudioEdit) routing(tracks []monitorTrack, routed, floatOutput bool) (audioRouting, error) {
 	var graph, outputs strings.Builder
 	count := 0
 	for _, track := range edit.Tracks {
@@ -48,8 +55,12 @@ func (edit AudioEdit) routing(tracks []monitorTrack, routed bool) (audioRouting,
 			}
 			continue
 		}
-		if !routed && !edit.MonitorAll && edit.Monitor == -1 && len(track.Ranges) == 0 {
-			return audioRouting{muteOutput: track.Muted}, nil
+		baseGain, outputGain := track.GainDB, 0
+		if !edit.MonitorAll && floatOutput {
+			baseGain, outputGain = 0, track.GainDB
+		}
+		if !routed && !edit.MonitorAll && edit.Monitor == -1 && len(track.Ranges) == 0 && baseGain == 0 {
+			return audioRouting{muteOutput: track.Muted, outputGainDB: outputGain}, nil
 		}
 		if count > 0 {
 			graph.WriteByte(';')
@@ -66,15 +77,17 @@ func (edit AudioEdit) routing(tracks []monitorTrack, routed bool) (audioRouting,
 			if track.Rate > 0 {
 				samples = max(1, track.Rate/200)
 			}
-			fmt.Fprintf(&graph, "asetnsamples=n=%d:p=0,volume=volume=0:enable='", samples)
-			writeMuteExpression(&graph, track.Ranges)
-			graph.WriteByte('\'')
+			fmt.Fprintf(&graph, "asetnsamples=n=%d:p=0,volume=volume='", samples)
+			writeGainExpression(&graph, track.Ranges, baseGain)
+			graph.WriteString("':eval=frame")
+		case baseGain != 0:
+			fmt.Fprintf(&graph, "volume=%ddB", baseGain)
 		default:
 			graph.WriteString("anull")
 		}
 		if !edit.MonitorAll {
 			graph.WriteString("[ao]")
-			return audioRouting{graph: graph.String(), muteOutput: track.Muted}, nil
+			return audioRouting{graph: graph.String(), muteOutput: track.Muted, outputGainDB: outputGain}, nil
 		}
 		fmt.Fprintf(&graph, "[edit%d]", count)
 		fmt.Fprintf(&outputs, "[edit%d]", count)
@@ -92,15 +105,20 @@ func (edit AudioEdit) routing(tracks []monitorTrack, routed bool) (audioRouting,
 	return audioRouting{graph: graph.String()}, nil
 }
 
-func writeMuteExpression(graph *strings.Builder, ranges []AudioInterval) {
+func writeGainExpression(graph *strings.Builder, ranges []AudioInterval, baseGain int) {
 	if len(ranges) == 1 {
-		fmt.Fprintf(graph, "gte(t,%.9f)*lt(t,%.9f)", ranges[0].Start.Seconds(), ranges[0].End.Seconds())
+		span := ranges[0]
+		gain := math.Pow(10, float64(baseGain+span.GainDB)/20)
+		if span.Muted {
+			gain = 0
+		}
+		fmt.Fprintf(graph, "if(gte(t,%.9f)*lt(t,%.9f),%.12g,%.12g)", span.Start.Seconds(), span.End.Seconds(), gain, math.Pow(10, float64(baseGain)/20))
 		return
 	}
 	middle := len(ranges) / 2
 	fmt.Fprintf(graph, "if(lt(t,%.9f),", ranges[middle].Start.Seconds())
-	writeMuteExpression(graph, ranges[:middle])
+	writeGainExpression(graph, ranges[:middle], baseGain)
 	graph.WriteByte(',')
-	writeMuteExpression(graph, ranges[middle:])
+	writeGainExpression(graph, ranges[middle:], baseGain)
 	graph.WriteByte(')')
 }

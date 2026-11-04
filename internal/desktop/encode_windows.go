@@ -152,13 +152,15 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 		}
 	}
 	r.Project.Assets = []domain.Asset{asset}
-	hasMutes := v.segments.list.HasAudioMutes()
+	hasAudioEdits := v.segments.list.HasAudioEdits()
 	for n, span := range ranges {
 		clip := domain.Clip{ID: fmt.Sprint(n), AssetID: asset.ID, Range: span}
-		if hasMutes {
+		if hasAudioEdits {
 			for _, stream := range r.AudioStreams {
 				if v.segments.list.TrackMuted(stream) || v.segments.list.ClipMuted(firstClip+n, stream) {
 					clip.MutedAudio = append(clip.MutedAudio, stream)
+				} else if gain := v.segments.list.AudioGainDB(-1, stream) + v.segments.list.AudioGainDB(firstClip+n, stream); gain != 0 {
+					clip.AudioGains = append(clip.AudioGains, domain.AudioGain{Stream: stream, Decibels: gain})
 				}
 			}
 		}

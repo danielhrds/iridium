@@ -17,7 +17,9 @@ const historyLimit = 100
 type Segments struct {
 	items         []segment
 	trackMutes    []int
+	trackGains    []domain.AudioGain
 	mutedClips    int
+	gainClips     int
 	past, future  []segmentSnapshot
 	total         time.Duration
 	revision      uint64
@@ -30,11 +32,13 @@ type Segments struct {
 type segment struct {
 	domain.TimeRange
 	muted []int
+	gains []domain.AudioGain
 }
 
 type segmentSnapshot struct {
 	items      []segment
 	trackMutes []int
+	trackGains []domain.AudioGain
 }
 
 func (s *Segments) Len() int                { return len(s.items) }
@@ -194,7 +198,7 @@ func pushHistory(history []segmentSnapshot, s *Segments) []segmentSnapshot {
 		copy(history, history[1:])
 		history = history[:historyLimit-1]
 	}
-	return append(history, segmentSnapshot{items: slices.Clone(s.items), trackMutes: s.trackMutes})
+	return append(history, segmentSnapshot{items: slices.Clone(s.items), trackMutes: s.trackMutes, trackGains: s.trackGains})
 }
 
 func (s *Segments) Undo() bool {
@@ -225,16 +229,21 @@ func (s *Segments) Redo() bool {
 
 func (s *Segments) restoreSnapshot(snapshot segmentSnapshot) {
 	s.items, s.trackMutes = snapshot.items, snapshot.trackMutes
+	s.trackGains = snapshot.trackGains
 	s.recount()
 }
 
 func (s *Segments) recount() {
 	s.total = 0
 	s.mutedClips = 0
+	s.gainClips = 0
 	for _, r := range s.items {
 		s.total += time.Duration(r.End.Ticks - r.Start.Ticks)
 		if len(r.muted) != 0 {
 			s.mutedClips++
+		}
+		if len(r.gains) != 0 {
+			s.gainClips++
 		}
 	}
 }

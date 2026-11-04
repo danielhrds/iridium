@@ -114,6 +114,11 @@ func (request ExportRequest) Validate() error {
 					return errors.New("audio mutes require re-encoding")
 				}
 			}
+			for _, gain := range clip.AudioGains {
+				if seen[gain.Stream] {
+					return errors.New("audio gain requires re-encoding")
+				}
+			}
 		}
 	}
 

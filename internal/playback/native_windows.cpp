@@ -178,6 +178,17 @@ extern "C" int video_output_volume(video_client *c, double *volume) {
     return c->mpv_get_property_fn(c->handle, "volume", MPV_FORMAT_DOUBLE, volume);
 }
 
+extern "C" int video_float_audio_output(video_client *c) {
+    mpv_node format = {};
+    if (c->mpv_get_property_fn(c->handle, "audio-out-params/format", MPV_FORMAT_NODE, &format) < 0)
+        return 0;
+    bool floating = format.format == MPV_FORMAT_STRING &&
+        (!strcmp(format.u.string, "float") || !strcmp(format.u.string, "floatp") ||
+         !strcmp(format.u.string, "double") || !strcmp(format.u.string, "doublep"));
+    c->mpv_free_node_contents_fn(&format);
+    return floating;
+}
+
 extern "C" int video_audio_tracks(video_client *c, video_audio_track *tracks, int capacity) {
     mpv_node node = {};
     int result = c->mpv_get_property_fn(c->handle, "track-list", MPV_FORMAT_NODE, &node);

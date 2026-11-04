@@ -65,7 +65,8 @@ func (t *Timeline) refresh() bool {
 func (t *Timeline) fragment(index int, start, end time.Duration) segment {
 	clip := segment{TimeRange: domain.TimeRange{Start: timestamp(start), End: timestamp(end)}}
 	if !t.segments.WholeSource() {
-		clip.muted = t.segments.items[index].muted
+		original := t.segments.items[index]
+		clip.muted, clip.gains = original.muted, original.gains
 	}
 	return clip
 }

@@ -54,3 +54,30 @@ func TestAudioMutesFollowFragmentsAndHistory(t *testing.T) {
 		t.Fatalf("redo did not restore the audio edits: %+v", got)
 	}
 }
+
+func TestAudioGainsFollowFragmentsAndHistory(t *testing.T) {
+	var segments Segments
+	if err := segments.Add(0, 4*time.Second, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if !segments.SetAudioGainDB(-1, 1, -3) || !segments.SetAudioGainDB(0, 1, 3) || segments.HasAudioEditsForClip(0) {
+		t.Fatal("equal and opposite gains should leave the clip unchanged")
+	}
+	if segments.SetAudioGainDB(0, 1, 13) || segments.SetAudioGainDB(0, 1, 3) {
+		t.Fatal("invalid or repeated gain created an edit")
+	}
+	var timeline Timeline
+	timeline.Sync(&segments, 5*time.Second)
+	if _, ok := timeline.Split(time.Second); !ok || segments.AudioGainDB(0, 1) != 3 || segments.AudioGainDB(1, 1) != 3 {
+		t.Fatal("split did not preserve clip gains")
+	}
+	if !segments.SetAudioGainDB(1, 1, 0) || !segments.HasAudioEditsForClip(1) || segments.HasAudioEditsForClip(0) {
+		t.Fatal("reset affected a neighboring clip")
+	}
+	if !segments.Undo() || segments.AudioGainDB(1, 1) != 3 || !segments.Redo() || segments.AudioGainDB(1, 1) != 0 {
+		t.Fatal("undo and redo lost the clip gain")
+	}
+	if !timeline.DeleteRange(0, time.Second) || segments.HasClipAudioEdits() {
+		t.Fatal("deleting a clip retained its gain")
+	}
+}

@@ -20,7 +20,7 @@ import (
 
 const (
 	Extension = ".veproj"
-	version   = 2
+	version   = 3
 	maxBytes  = 4 << 20
 )
 
@@ -32,6 +32,7 @@ type Document struct {
 	Selected  int                `json:"selected_clip"`
 	Export    Export             `json:"export"`
 	Audio     editing.AudioMutes `json:"audio_mutes,omitzero"`
+	Gains     editing.AudioGains `json:"audio_gains,omitzero"`
 }
 
 type Export struct {
@@ -100,7 +101,7 @@ func Read(path string) (Document, error) {
 	if err := json.Unmarshal(data, &header); err != nil {
 		return Document{}, err
 	}
-	if header.Version != 1 && header.Version != version {
+	if header.Version < 1 || header.Version > version {
 		return Document{}, fmt.Errorf("unsupported project version %d", header.Version)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))

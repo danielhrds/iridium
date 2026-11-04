@@ -31,16 +31,8 @@ func TestTimelineAudioMutePreviewAndExport(t *testing.T) {
 	trackExport := filepath.Join(dir, "track-muted.mkv")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	writeTimelineAudioFixture(t, ctx, tools.FFmpeg, source)
 	command := exec.CommandContext(ctx, tools.FFmpeg, "-v", "error", "-nostdin",
-		"-f", "lavfi", "-i", "color=size=160x96:rate=30",
-		"-f", "lavfi", "-i", "aevalsrc=0.3*sin(2*PI*440*t)|0:s=48000:c=stereo",
-		"-f", "lavfi", "-i", "aevalsrc=0|0.4*sin(2*PI*880*t):s=48000:c=stereo",
-		"-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-c:a", "pcm_s16le",
-		"-t", "4", "-output_ts_offset", "7", source)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("fixture: %v; %s", err, output)
-	}
-	command = exec.CommandContext(ctx, tools.FFmpeg, "-v", "error", "-nostdin",
 		"-i", source, "-map", "0:v", "-map", "0:a:0", "-c", "copy", singleSource)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("single-track fixture: %v; %s", err, output)
@@ -69,11 +61,11 @@ func TestTimelineAudioMutePreviewAndExport(t *testing.T) {
 			t.Fatal(v.state.AudioError)
 		}
 		v.segments.selected = 1
-		if !v.copyBlockedByMute(true) || !v.copyBlockedByMute(false) {
+		if !v.copyBlockedByAudioEdits(true) || !v.copyBlockedByAudioEdits(false) {
 			t.Fatal("stream copy accepted an audio mute")
 		}
 		v.segments.selected = 0
-		if v.copyBlockedByMute(false) {
+		if v.copyBlockedByAudioEdits(false) {
 			t.Fatal("stream copy rejected an unaffected clip")
 		}
 		h.move(v.Seek(2*time.Second), v.frames)
@@ -161,27 +153,10 @@ func TestTimelineAudioMutePreviewAndExport(t *testing.T) {
 		return
 	}
 	decode := func(path, stream string) []byte {
-		t.Helper()
-		cmd := exec.CommandContext(ctx, tools.FFmpeg, "-v", "error", "-nostdin", "-i", path, "-map", stream,
-			"-ar", "48000", "-ac", "2", "-f", "s16le", "pipe:1")
-		data, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("decode %s %s: %v", path, stream, err)
-		}
-		return data
+		return decodeTimelineStereo(t, ctx, tools.FFmpeg, path, stream)
 	}
 	peak := func(data []byte, second, channel int) int {
-		t.Helper()
-		start, end := (second*48000+19200)*4, (second*48000+28800)*4
-		if len(data) < end {
-			t.Fatalf("decoded audio too short for segment %d: %d frames", second, len(data)/4)
-		}
-		var maximum int
-		for at := start + channel*2; at < end; at += 4 {
-			value := int(int16(binary.LittleEndian.Uint16(data[at:])))
-			maximum = max(maximum, value, -value)
-		}
-		return maximum
+		return timelineStereoPeak(t, data, second, channel)
 	}
 	preview := decode(capture, "0:a:0")
 	trackPreview := decode(trackCapture, "0:a:0")
@@ -208,4 +183,42 @@ func TestTimelineAudioMutePreviewAndExport(t *testing.T) {
 			t.Fatalf("mic in segment %d: preview peak=%d, export peak=%d", segment, previewMic, exportedMic)
 		}
 	}
+}
+
+func writeTimelineAudioFixture(t *testing.T, ctx context.Context, ffmpeg, path string) {
+	t.Helper()
+	command := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-nostdin",
+		"-f", "lavfi", "-i", "color=size=160x96:rate=30",
+		"-f", "lavfi", "-i", "aevalsrc=0.3*sin(2*PI*440*t)|0:s=48000:c=stereo",
+		"-f", "lavfi", "-i", "aevalsrc=0|0.4*sin(2*PI*880*t):s=48000:c=stereo",
+		"-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-c:a", "pcm_s16le",
+		"-t", "4", "-output_ts_offset", "7", path)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %v; %s", err, output)
+	}
+}
+
+func decodeTimelineStereo(t *testing.T, ctx context.Context, ffmpeg, path, stream string) []byte {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-nostdin", "-i", path, "-map", stream,
+		"-ar", "48000", "-ac", "2", "-f", "s16le", "pipe:1")
+	data, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("decode %s %s: %v", path, stream, err)
+	}
+	return data
+}
+
+func timelineStereoPeak(t *testing.T, data []byte, second, channel int) int {
+	t.Helper()
+	start, end := (second*48000+19200)*4, (second*48000+28800)*4
+	if len(data) < end {
+		t.Fatalf("decoded audio too short for segment %d: %d frames", second, len(data)/4)
+	}
+	var maximum int
+	for at := start + channel*2; at < end; at += 4 {
+		value := int(int16(binary.LittleEndian.Uint16(data[at:])))
+		maximum = max(maximum, value, -value)
+	}
+	return maximum
 }

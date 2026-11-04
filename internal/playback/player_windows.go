@@ -271,7 +271,7 @@ func (p *Player) worker() {
 	p.clientMu.Lock()
 	p.client = client
 	p.clientMu.Unlock()
-	options := [][2]string{{"config", "no"}, {"terminal", "no"}, {"vo", "libmpv"}, {"hwdec", "d3d11va"}, {"video-rotate", "no"}, {"keepaspect", "no"}, {"idle", "yes"}, {"keep-open", "yes"}, {"pause", "yes"}, {"osc", "no"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"access-references", "no"}, {"demuxer-max-bytes", "64MiB"}, {"demuxer-max-back-bytes", "16MiB"}}
+	options := [][2]string{{"config", "no"}, {"terminal", "no"}, {"vo", "libmpv"}, {"hwdec", "d3d11va"}, {"video-rotate", "no"}, {"keepaspect", "no"}, {"idle", "yes"}, {"keep-open", "yes"}, {"pause", "yes"}, {"osc", "no"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"access-references", "no"}, {"audio-format", "float"}, {"demuxer-max-bytes", "64MiB"}, {"demuxer-max-back-bytes", "16MiB"}}
 	for _, pair := range options {
 		if err := option(client, pair[0], pair[1]); err != nil {
 			fail(err)

@@ -63,6 +63,7 @@ func (w *Worker) Prepare(request domain.ExportRequest, profile Profile, resource
 	request.Project.Clips = slices.Clone(request.Project.Clips)
 	for index := range request.Project.Clips {
 		request.Project.Clips[index].MutedAudio = slices.Clone(request.Project.Clips[index].MutedAudio)
+		request.Project.Clips[index].AudioGains = slices.Clone(request.Project.Clips[index].AudioGains)
 	}
 	request.Project.Assets = slices.Clone(request.Project.Assets)
 	for index := range request.Project.Assets {

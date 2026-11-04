@@ -77,10 +77,11 @@ func (asset Asset) Validate() error {
 }
 
 type Clip struct {
-	ID         string    `json:"id"`
-	AssetID    string    `json:"asset_id"`
-	Range      TimeRange `json:"range"`
-	MutedAudio []int     `json:"muted_audio,omitempty"`
+	ID         string      `json:"id"`
+	AssetID    string      `json:"asset_id"`
+	Range      TimeRange   `json:"range"`
+	MutedAudio []int       `json:"muted_audio,omitempty"`
+	AudioGains []AudioGain `json:"audio_gains,omitempty"`
 }
 
 type Project struct {
@@ -139,6 +140,15 @@ func (project Project) Duration() (Timestamp, error) {
 				return stream.Index == muted && stream.Kind == AudioStream
 			}) {
 				return Timestamp{}, fmt.Errorf("clip %q has invalid audio mute for stream %d", clip.ID, muted)
+			}
+		}
+		for index, gain := range clip.AudioGains {
+			if gain.Decibels == 0 || gain.Decibels < 2*MinAudioGainDB || gain.Decibels > 2*MaxAudioGainDB ||
+				slices.ContainsFunc(clip.AudioGains[:index], func(prior AudioGain) bool { return prior.Stream == gain.Stream }) ||
+				!slices.ContainsFunc(asset.Streams, func(stream Stream) bool {
+					return stream.Index == gain.Stream && stream.Kind == AudioStream
+				}) {
+				return Timestamp{}, fmt.Errorf("clip %q has invalid audio gain for stream %d", clip.ID, gain.Stream)
 			}
 		}
 

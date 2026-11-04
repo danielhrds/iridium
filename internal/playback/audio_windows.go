@@ -28,6 +28,7 @@ type audioWorker struct {
 	graph        string
 	outputMuted  bool
 	outputVolume float64
+	outputGainDB int
 }
 
 func (w *audioWorker) apply(client *C.video_client, edit AudioEdit) (bool, error) {
@@ -42,7 +43,8 @@ func (w *audioWorker) apply(client *C.video_client, edit AudioEdit) (bool, error
 			w.tracks = append(w.tracks, monitorTrack{stream: int(track.stream), id: int(track.id), selected: track.selected != 0})
 		}
 	}
-	route, err := edit.routing(w.tracks, w.graph != "")
+	floatOutput := !edit.MonitorAll && C.video_float_audio_output(client) != 0
+	route, err := edit.routing(w.tracks, w.graph != "", floatOutput)
 	if err != nil {
 		return false, err
 	}
@@ -53,7 +55,21 @@ func (w *audioWorker) apply(client *C.video_client, edit AudioEdit) (bool, error
 		}
 		w.graph = route.graph
 	}
-	return graphChanged, w.setOutputMuted(client, route.muteOutput)
+	if route.muteOutput {
+		if err := w.setOutputMuted(client, true); err != nil {
+			return graphChanged, err
+		}
+	}
+	if w.outputGainDB != route.outputGainDB {
+		if err := setAudioProperty(client, "volume-gain", strconv.Itoa(route.outputGainDB)); err != nil {
+			return graphChanged, err
+		}
+		w.outputGainDB = route.outputGainDB
+	}
+	if !route.muteOutput {
+		return graphChanged, w.setOutputMuted(client, false)
+	}
+	return graphChanged, nil
 }
 
 func (w *audioWorker) setOutputMuted(client *C.video_client, muted bool) error {

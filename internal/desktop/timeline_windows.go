@@ -112,13 +112,15 @@ func (v *Preview) DrawTimeline() {
 	origin := imgui.CursorScreenPos()
 	width := max(1, imgui.ContentRegionAvail().X)
 	labelWidth := imgui.CalcTextSize("V1 Video").X + imgui.FrameHeight()
-	var muteWidth float32
+	var muteWidth, gainWidth float32
 	if len(u.audioTracks) > 0 {
 		muteWidth = imgui.CalcTextSize("Muted").X + 10
-		labelWidth = max(labelWidth+muteWidth, min(width/3, imgui.FrameHeight()*12))
+		gainWidth = imgui.CalcTextSize("-60 dB").X + 10
+		labelWidth = max(labelWidth+muteWidth+gainWidth, min(width/3, imgui.FrameHeight()*12))
 	}
 	left := origin.X + labelWidth
 	muteLeft := left - muteWidth
+	gainLeft := muteLeft - gainWidth
 	trackWidth := max(1, width-labelWidth)
 	rulerHeight := imgui.FrameHeight() * 1.5
 	markHeight := imgui.FrameHeight()
@@ -163,7 +165,7 @@ func (v *Preview) DrawTimeline() {
 		return left + float32(float64(position-u.viewport.start)/float64(span))*trackWidth
 	}
 	position := u.viewport.position(float64((mouse.X-left)/trackWidth), duration)
-	v.handleTimelineAudio(audio, mouse, muteLeft, left, position, hovered && available && focused, activated)
+	v.handleTimelineAudio(audio, mouse, gainLeft, muteLeft, left, position, hovered && available && focused, activated)
 	edge, clipIndex := selectionNone, -1
 	if (hovered || activated) && available && focused && mouse.X >= left {
 		radius := imgui.FrameHeight() / 3
@@ -229,7 +231,7 @@ func (v *Preview) DrawTimeline() {
 	if len(u.audioTracks) > 0 {
 		audio.clip(draw.ClipRectMin().Y, draw.ClipRectMax().Y, len(u.audioTracks))
 		if audio.first < audio.last {
-			v.drawTimelineAudioLabels(draw, audio, origin.X, muteLeft, left, origin.X+width)
+			v.drawTimelineAudioLabels(draw, audio, origin.X, gainLeft, muteLeft, left, origin.X+width)
 			audioColor = imgui.ColorU32Col(imgui.ColHeaderHovered)
 		}
 	}
@@ -344,8 +346,10 @@ func (v *Preview) DrawTimeline() {
 				imgui.TextUnformatted(u.audioTracks[index].detail)
 				if mouse.X >= muteLeft && mouse.X < left {
 					imgui.TextUnformatted("Click to toggle mute for the entire track.")
+				} else if mouse.X >= gainLeft && mouse.X < muteLeft {
+					imgui.TextUnformatted("Click to adjust track gain.")
 				} else if mouse.X >= left {
-					imgui.TextUnformatted("Right-click to mute or unmute the audio clip.")
+					imgui.TextUnformatted("Right-click to change clip gain or mute.")
 				}
 				imgui.EndTooltip()
 			}

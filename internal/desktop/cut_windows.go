@@ -54,12 +54,22 @@ func (v *Preview) cutRequest() (cut.Request, bool) {
 	return r, !s.Loading && s.Error == "" && duration > 0 && r.VideoStream >= 0 && (r.WholeSource || len(r.Ranges) > 0) && v.segments.list.Validate(duration) == nil
 }
 
-func (v *Preview) copyBlockedByMute(all bool) bool {
+func (v *Preview) copyBlockedByAudioEdits(all bool) bool {
 	segments := &v.segments.list
-	if all || segments.WholeSource() {
-		return segments.HasAudioMutes()
+	if segments.WholeSource() {
+		return segments.HasAudioEditsForClip(-1)
 	}
-	return segments.HasAudioMutesForClip(v.segments.selected)
+	if !all {
+		return segments.HasAudioEditsForClip(v.segments.selected)
+	}
+	if segments.HasAudioEdits() {
+		for index := range segments.Len() {
+			if segments.HasAudioEditsForClip(index) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (v *Preview) syncCutAnalysis() {
@@ -73,7 +83,7 @@ func (v *Preview) syncCutAnalysis() {
 
 func (v *Preview) analyzeCuts() {
 	r, available := v.cutRequest()
-	if !available || v.closing || v.copyBlockedByMute(true) {
+	if !available || v.closing || v.copyBlockedByAudioEdits(true) {
 		return
 	}
 	if v.cuts.worker == nil {
@@ -131,7 +141,7 @@ func (v *Preview) drawStreamCopyAnalysis(focused bool) {
 	if v.segments.list.WholeSource() {
 		label = "Analyze whole video"
 	}
-	imgui.BeginDisabledV(!available || v.segments.list.Empty() || v.copyBlockedByMute(true))
+	imgui.BeginDisabledV(!available || v.segments.list.Empty() || v.copyBlockedByAudioEdits(true))
 	if imgui.Button(label) && focused {
 		v.analyzeCuts()
 	}

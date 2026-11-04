@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/editing"
 	"video-editor/internal/reencode"
 )
 
@@ -60,6 +61,19 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 	}
 	if got, err := Read(path); err != nil || got.Version != 1 || got.Audio.Tracks != nil || got.Audio.Clips != nil {
 		t.Fatalf("legacy project did not open without mutes: %+v, %v", got, err)
+	}
+	d.Version = 2
+	d.Audio = editing.AudioMutes{Tracks: []int{1}}
+	legacy, err = json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(path); err != nil || got.Version != 2 || !reflect.DeepEqual(got.Audio, d.Audio) ||
+		len(got.Gains.Tracks) != 0 || len(got.Gains.Clips) != 0 {
+		t.Fatalf("legacy project did not retain mutes with neutral gain: %+v, %v", got, err)
 	}
 	future := []byte(`{"version":99,"source":"video.mp4"}`)
 	if err := os.WriteFile(path, future, 0600); err != nil {

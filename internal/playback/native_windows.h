@@ -28,6 +28,7 @@ int video_command(video_client *client, uint64_t request, const char *a, const c
 int video_audio_tracks(video_client *client, video_audio_track *tracks, int capacity);
 int video_set_property(video_client *client, const char *name, const char *value);
 int video_output_volume(video_client *client, double *volume);
+int video_float_audio_output(video_client *client);
 int video_poll(video_client *client, video_state *state, int forward_step);
 void video_error(video_client *client, int code, char *error, int capacity);
 void video_signal(video_client *client);

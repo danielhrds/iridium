@@ -234,6 +234,10 @@ func buildFilterGraph(request domain.ExportRequest, path string, segments []Segm
 			fmt.Fprintf(&graph, "[%d:%d]atrim=start=%s:end=%s", input, stream, start, end)
 			if slices.Contains(request.Project.Clips[index].MutedAudio, stream) {
 				graph.WriteString(",volume=0")
+			} else if gain := slices.IndexFunc(request.Project.Clips[index].AudioGains, func(gain domain.AudioGain) bool {
+				return gain.Stream == stream
+			}); gain >= 0 {
+				fmt.Fprintf(&graph, ",volume=%ddB", request.Project.Clips[index].AudioGains[gain].Decibels)
 			}
 			fmt.Fprintf(&graph, ",asettb=AVTB,asetpts=PTS-(%d)+(%d)[aseg%d_%d];", segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index, audio)
 		}

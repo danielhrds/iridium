@@ -198,6 +198,9 @@ func (p *projectLoad) inspect(ctx context.Context, ffprobe string) error {
 	if err := p.segments.RestoreAudioMutes(p.document.Audio, audioStreams); err != nil {
 		return err
 	}
+	if err := p.segments.RestoreAudioGains(p.document.Gains, audioStreams); err != nil {
+		return err
+	}
 	p.selection.updateDuration(duration)
 	selection := p.document.Selection
 	in, out := time.Duration(selection.Start.Ticks), time.Duration(selection.End.Ticks)
@@ -217,6 +220,7 @@ func (v *Preview) saveProject(path string) {
 		Source: s.Path, Ranges: v.segments.list.Ranges(), Selection: v.selection.rangeValue.interval,
 		Selected: min(v.segments.selected, v.segments.list.Len()-1),
 		Audio:    v.segments.list.AudioMutes(),
+		Gains:    v.segments.list.AudioGains(),
 		Export: project.Export{
 			Container: v.cuts.format, Mode: e.mode, Profile: e.profile, Preset: e.preset, FPS: e.fps,
 			LimitSize: e.limitSize, SizePresetMB: e.sizePresetMB, CustomSizeLimit: e.customSizeLimit, CustomMaxMB: e.customMaxMB,

@@ -60,8 +60,8 @@ func (v *Preview) prepareAllRanges() {
 }
 
 func (v *Preview) prepareCopy(all bool) {
-	if v.copyBlockedByMute(all) {
-		v.trim.error = "Audio mutes require Precise / Re-encode."
+	if v.copyBlockedByAudioEdits(all) {
+		v.trim.error = "Audio gain and mute changes require Precise / Re-encode."
 		return
 	}
 	if v.encoding.worker != nil && v.encoding.worker.Snapshot().Busy {
@@ -167,20 +167,20 @@ func (v *Preview) DrawTrimControls() {
 	if wholeVideo {
 		label = "Prepare whole video"
 	}
-	imgui.BeginDisabledV(!available || v.copyBlockedByMute(false))
+	imgui.BeginDisabledV(!available || v.copyBlockedByAudioEdits(false))
 	if imgui.Button(label) && focused {
 		v.prepareTrim()
 	}
 	imgui.EndDisabled()
 	if !wholeVideo {
-		imgui.BeginDisabledV(!v.controlsAvailable() || v.segments.list.Len() < 2 || !metadataReady || s.Busy || !focused || v.copyBlockedByMute(true))
+		imgui.BeginDisabledV(!v.controlsAvailable() || v.segments.list.Len() < 2 || !metadataReady || s.Busy || !focused || v.copyBlockedByAudioEdits(true))
 		if imgui.Button("Prepare all kept ranges") && focused {
 			v.prepareAllRanges()
 		}
 		imgui.EndDisabled()
 	}
-	if v.copyBlockedByMute(true) {
-		imgui.TextWrapped("Ranges with audio mutes require Precise / Re-encode.")
+	if v.copyBlockedByAudioEdits(true) {
+		imgui.TextWrapped("Ranges with audio gain or mute changes require Precise / Re-encode.")
 	}
 	if v.trim.worker != nil {
 		s = v.trim.worker.Snapshot()

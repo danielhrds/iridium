@@ -47,6 +47,8 @@ func TestProjectReopenAndLocate(t *testing.T) {
 		v.loadSegment(1)
 		v.segments.list.ToggleAudioMute(-1, 1)
 		v.segments.list.ToggleAudioMute(0, 1)
+		v.segments.list.SetAudioGainDB(-1, 1, -3)
+		v.segments.list.SetAudioGainDB(1, 1, -6)
 		kept, selected = v.segments.list.Ranges(), v.selection.rangeValue.interval
 		v.encoding.initialize()
 		v.encoding.mode, v.encoding.fps, v.cuts.format = domain.Reencode, 30, domain.MKV
@@ -75,7 +77,8 @@ func TestProjectReopenAndLocate(t *testing.T) {
 				v.state.Position == time.Second && !v.state.Moving
 		})
 		if v.Source().Path != original || !slices.Equal(v.segments.list.Ranges(), kept) || v.selection.rangeValue.interval != selected ||
-			!v.segments.list.TrackMuted(1) || !v.segments.list.ClipMuted(0, 1) || v.segments.list.ClipMuted(1, 1) {
+			!v.segments.list.TrackMuted(1) || !v.segments.list.ClipMuted(0, 1) || v.segments.list.ClipMuted(1, 1) ||
+			v.segments.list.AudioGainDB(-1, 1) != -3 || v.segments.list.AudioGainDB(1, 1) != -6 {
 			t.Fatalf("reopening did not restore the original edit: %s", v.project.status)
 		}
 	})
