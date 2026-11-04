@@ -1,6 +1,7 @@
 package editing
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -120,6 +121,141 @@ func TestTimelineEditsPreserveSourceOrderAndUndo(t *testing.T) {
 	timeline.Sync(&segments, 30*second)
 	if timeline.Len() != 0 || timeline.Duration() != 0 || !segments.Undo() || !segments.Redo() || !segments.Empty() {
 		t.Fatal("empty timeline did not survive projection and history")
+	}
+}
+
+func TestTimelineProjectionThroughRepeatedEdits(t *testing.T) {
+	const tick = time.Millisecond + time.Nanosecond
+	const duration = 30 * tick
+	type span struct{ start, end time.Duration }
+	initial := []span{{20, 26}, {0, 6}, {12, 16}}
+	var segments Segments
+	for _, clip := range initial {
+		if err := segments.Add(clip.start*tick, clip.end*tick, duration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var timeline Timeline
+	timeline.Sync(&segments, duration)
+	splitAt := func(at time.Duration, wantRight int) bool {
+		right, ok := timeline.Split(at)
+		return ok && right == wantRight
+	}
+	states := []struct {
+		name  string
+		edit  func() bool
+		clips []span
+	}{
+		{"initial", nil, initial},
+		{"split first", func() bool { return splitAt(3*tick, 1) }, []span{{20, 23}, {23, 26}, {0, 6}, {12, 16}}},
+		{"delete across reordered clips", func() bool { return timeline.DeleteRange(5*tick, 9*tick) }, []span{{20, 23}, {23, 25}, {3, 6}, {12, 16}}},
+		{"split shortened clip", func() bool { return splitAt(6*tick, 3) }, []span{{20, 23}, {23, 25}, {3, 4}, {4, 6}, {12, 16}}},
+		{"delete exactly on seams", func() bool { return timeline.DeleteRange(3*tick, 8*tick) }, []span{{20, 23}, {12, 16}}},
+		{"trim remaining clip", func() bool { return timeline.Trim(1, 11*tick, 15*tick) }, []span{{20, 23}, {11, 15}}},
+	}
+	check := func(phase string, state int) {
+		t.Helper()
+		step := states[state]
+		timeline.Sync(&segments, duration)
+		if timeline.Err() != nil || timeline.Len() != len(step.clips) {
+			t.Fatalf("%s %s: got %d clips, error %v", phase, step.name, timeline.Len(), timeline.Err())
+		}
+		var edited time.Duration
+		for index, span := range step.clips {
+			start, end := span.start*tick, span.end*tick
+			want := TimelineClip{Start: edited, End: edited + end - start, SourceStart: start, SourceEnd: end}
+			if got := timeline.At(index); got != want {
+				t.Fatalf("%s %s: clip %d = %+v, want %+v", phase, step.name, index, got, want)
+			}
+			for _, offset := range []time.Duration{0, (end - start) / 2, end - start - 1} {
+				source, clip, ok := timeline.SourceTime(edited + offset)
+				position, reverseClip, reverseOK := timeline.TimelineTime(start + offset)
+				if !ok || !reverseOK || source != start+offset || position != edited+offset || clip != index || reverseClip != index {
+					t.Fatalf("%s %s: broken time mapping at clip %d offset %s", phase, step.name, index, offset)
+				}
+			}
+			edited = want.End
+		}
+		if timeline.Duration() != edited || segments.Duration() != edited {
+			t.Fatalf("%s %s: duration = %s / %s, want %s", phase, step.name, timeline.Duration(), segments.Duration(), edited)
+		}
+		end, index, ok := timeline.SourceTime(edited)
+		if !ok || index != len(step.clips)-1 || end != step.clips[index].end*tick {
+			t.Fatalf("%s %s: edited end maps to source %s in clip %d, valid %t", phase, step.name, end, index, ok)
+		}
+		for source := time.Duration(0); source <= duration; source += tick {
+			kept := slices.ContainsFunc(step.clips, func(clip span) bool { return source >= clip.start*tick && source < clip.end*tick })
+			if _, _, ok := timeline.TimelineTime(source); ok != kept {
+				t.Fatalf("%s %s: source %s mapped=%t, want %t", phase, step.name, source, ok, kept)
+			}
+		}
+	}
+	for index, state := range states {
+		if state.edit != nil && !state.edit() {
+			t.Fatalf("%s was rejected", state.name)
+		}
+		check("edit", index)
+	}
+	for index := len(states) - 2; index >= 0; index-- {
+		if !segments.Undo() {
+			t.Fatalf("cannot undo to %s", states[index].name)
+		}
+		check("undo", index)
+	}
+	for index := 1; index < len(states); index++ {
+		if !segments.Redo() {
+			t.Fatalf("cannot redo %s", states[index].name)
+		}
+		check("redo", index)
+	}
+}
+
+func TestRejectedTimelineEditsPreservePendingRedo(t *testing.T) {
+	const second = time.Second
+	const duration = 8 * second
+	var segments Segments
+	for _, bounds := range [][2]time.Duration{{4, 7}, {0, 2}} {
+		if err := segments.Add(bounds[0]*second, bounds[1]*second, duration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var timeline Timeline
+	timeline.Sync(&segments, duration)
+	if _, ok := timeline.Split(second); !ok {
+		t.Fatal("could not set up split")
+	}
+	split := segments.Ranges()
+	if !segments.Undo() {
+		t.Fatal("could not set up pending redo")
+	}
+	original, revision := segments.Ranges(), segments.Revision()
+	splitAt := func(at time.Duration) bool {
+		_, ok := timeline.Split(at)
+		return ok
+	}
+	for _, test := range []struct {
+		name string
+		edit func() bool
+	}{
+		{"split before start", func() bool { return splitAt(-1) }},
+		{"split at start", func() bool { return splitAt(0) }},
+		{"split at seam", func() bool { return splitAt(3 * second) }},
+		{"split at end", func() bool { return splitAt(5 * second) }},
+		{"split after end", func() bool { return splitAt(5*second + 1) }},
+		{"delete zero length", func() bool { return timeline.DeleteRange(second, second) }},
+		{"delete inverted", func() bool { return timeline.DeleteRange(2*second, second) }},
+		{"delete before start", func() bool { return timeline.DeleteRange(-1, second) }},
+		{"delete after end", func() bool { return timeline.DeleteRange(second, 5*second+1) }},
+		{"trim zero length", func() bool { return timeline.Trim(1, second, second) }},
+		{"trim overlaps reordered clip", func() bool { return timeline.Trim(1, 0, 4*second+1) }},
+		{"trim outside source", func() bool { return timeline.Trim(0, 4*second, duration+1) }},
+	} {
+		if test.edit() || segments.Revision() != revision || !slices.Equal(segments.Ranges(), original) || !segments.CanRedo() {
+			t.Fatalf("%s altered the edit or its history", test.name)
+		}
+	}
+	if !segments.Redo() || !slices.Equal(segments.Ranges(), split) {
+		t.Fatal("redo no longer restores the exact split")
 	}
 }
 

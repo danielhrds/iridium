@@ -45,9 +45,12 @@ func TestTimelineEditing(t *testing.T) {
 		io.AddKeyEvent(imgui.ModCtrl, false)
 		h.step()
 	}
-	ruler := (u.rulerMin.Y + u.rulerMax.Y) / 2
-	drag(x(.5), x(.5), ruler)
+	markY := u.rulerMax.Y + imgui.FrameHeight()/2
+	drag(x(.5), x(.5), markY)
 	h.wait(func() bool { return u.focused && !v.scrubbing && v.cursorPosition() > 0 })
+	if u.mark.active() || v.segments.list.CanUndo() {
+		t.Fatal("a click in the selection strip created a range or an undo entry")
+	}
 	key(imgui.KeyDelete)
 	if !v.segments.list.WholeSource() {
 		t.Fatal("Delete without a selection removed the source")
@@ -57,8 +60,7 @@ func TestTimelineEditing(t *testing.T) {
 		t.Fatalf("S did not split at %s (timeline focus: %t)", v.cursorPosition(), u.focused)
 	}
 	fullDuration := v.segments.list.Duration()
-	markY := u.rulerMax.Y + imgui.FrameHeight()/2
-	drag(x(.25), x(.75), markY)
+	drag(x(.75), x(.25), markY)
 	before := u.mark
 	if !before.active() {
 		t.Fatalf("dragging in the strip did not mark an interval: %+v", before)
@@ -105,8 +107,8 @@ func TestTimelineEditing(t *testing.T) {
 		t.Fatal("Ctrl+Z did not undo the interval deletion")
 	}
 	history(imgui.KeyY)
-	if v.segments.list.Duration() != remaining {
-		t.Fatal("Ctrl+Y did not redo the interval deletion")
+	if v.segments.list.Duration() != remaining || !slices.Equal(v.segments.list.Ranges(), ranges) {
+		t.Fatal("Ctrl+Y did not restore the exact ranges after deletion")
 	}
 	trackY := u.rulerMax.Y + 2*imgui.FrameHeight()
 	drag(x(0)+2, x(.1), trackY)
