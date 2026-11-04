@@ -26,6 +26,7 @@ type timelineControls struct {
 	rulerMax        imgui.Vec2
 	slots           []thumbnailSlot
 	audioGeneration uint64
+	audioPath       string
 	audioTracks     []timelineAudioTrack
 }
 
@@ -219,6 +220,7 @@ func (v *Preview) DrawTimeline() {
 			audioColor = imgui.ColorU32Col(imgui.ColHeaderHovered)
 		}
 	}
+	v.updateTimelineWaveforms(audio, span)
 	draw.PushClipRectV(imgui.Vec2{X: left, Y: origin.Y}, imgui.Vec2{X: left + trackWidth, Y: origin.Y + height}, true)
 	if span > 0 {
 		spacing := imgui.CalcTextSize("00:00:00.000000").X + imgui.FrameHeight()
@@ -280,6 +282,7 @@ func (v *Preview) DrawTimeline() {
 		draw.AddTextVec2(imgui.Vec2{X: x1 + 5, Y: top + 4}, imgui.ColorU32Col(imgui.ColText), label)
 		draw.PopClipRect()
 	}
+	v.waveforms.draw(draw, u, audio, left, trackWidth, project)
 	if drag := u.trimDrag; drag.edge != selectionNone {
 		at := drag.clip.Start
 		if drag.edge == selectionIn {

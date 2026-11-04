@@ -58,6 +58,7 @@ type Preview struct {
 	encoding      encodeControls
 	timeline      timelineControls
 	thumbnails    thumbnailControls
+	waveforms     waveformControls
 	layout        editorLayout
 }
 
@@ -101,6 +102,7 @@ func (v *Preview) releaseVideo() {
 func (v *Preview) update(skip bool) {
 	if skip {
 		v.thumbnails.hide()
+		v.waveforms.hide()
 	}
 	v.takeDrop()
 	v.updateProject()
@@ -262,6 +264,12 @@ func (v *Preview) close() (err error) {
 	if v.thumbnails.worker != nil {
 		v.thumbnails.worker.close()
 	}
+	v.waveforms.clear()
+	var waveformDone <-chan struct{}
+	if v.waveforms.worker != nil {
+		v.waveforms.worker.close()
+		waveformDone = v.waveforms.worker.done
+	}
 	defer func() {
 		if v.library != nil {
 			err = errors.Join(err, v.library.Close())
@@ -313,6 +321,11 @@ func (v *Preview) close() (err error) {
 	for {
 		v.pickFile()
 		v.updateProject()
+		select {
+		case <-waveformDone:
+			waveformDone = nil
+		default:
+		}
 		thumbnailsDone := v.thumbnails.worker == nil
 		if !thumbnailsDone {
 			select {
@@ -357,11 +370,11 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && thumbnailsDone && v.picker == nil && v.project.task == nil {
+		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, thumbnails done: %t, picker done: %t, project done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, thumbnailsDone, v.picker == nil, v.project.task == nil))
+			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, thumbnails done: %t, waveforms done: %t, picker done: %t, project done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, thumbnailsDone, waveformDone == nil, v.picker == nil, v.project.task == nil))
 		}
 		C.host_events(10)
 	}

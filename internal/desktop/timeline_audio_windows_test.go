@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/waveform"
 )
 
 func TestTimelineEmbeddedAudioTracks(t *testing.T) {
@@ -24,9 +25,11 @@ func TestTimelineEmbeddedAudioTracks(t *testing.T) {
 	defer cancel()
 	command := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-nostdin",
 		"-f", "lavfi", "-i", "color=size=160x96:rate=30",
+		"-f", "lavfi", "-i", "aevalsrc=0.7*between(t\\,1\\,2)+0.004*sin(2*PI*440*t)*between(t\\,3\\,4):s=48000",
+		"-itsoffset", "3", "-f", "lavfi", "-i", "aevalsrc=-0.35:s=48000:d=1",
 		"-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-		"-map", "0:v", "-map", "1:a", "-map", "1:a", "-map", "1:a",
-		"-c:v", "libx264", "-c:a", "aac", "-metadata:s:a:0", "title=Game",
+		"-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a",
+		"-c:v", "libx264", "-c:a", "pcm_s16le", "-metadata:s:a:0", "title=Game",
 		"-metadata:s:a:1", "title=Microphone", "-t", "6", video)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("FFmpeg: %v; %s", err, output)
@@ -60,7 +63,7 @@ func TestTimelineEmbeddedAudioTracks(t *testing.T) {
 	secondClip := (seam + x2) / 2
 	h.afterDraw = func() {
 		for row := range u.audioTracks {
-			y := int(audioTop + (float32(row)+.5)*1.5*frame)
+			y := int(audioTop + (float32(row)+1)*1.5*frame - 4)
 			left, right := smokePixel(int(firstClip), y), smokePixel(int(secondClip), y)
 			gap := smokePixel(int(seam), y)
 			if left == 0 || left != right || left == gap {
@@ -84,8 +87,57 @@ func TestTimelineEmbeddedAudioTracks(t *testing.T) {
 	if v.segments.selected != 1 || !slices.Equal(before, v.segments.list.Ranges()) || u.trimDrag.edge != selectionNone {
 		t.Fatal("clicking an audio row acted on the video track")
 	}
+	w := &v.waveforms
+	h.wait(func() bool { return len(w.cache) == 3 && len(w.columns) > 0 })
+	const early, late = 1500 * time.Millisecond, 3500 * time.Millisecond
+	for _, test := range []struct {
+		stream int
+		at     time.Duration
+		want   waveform.Peak
+	}{
+		{1, early, waveform.Peak{High: 22938}},
+		{1, late, waveform.Peak{Low: -131, High: 131}},
+		{2, early, waveform.Peak{}},
+		{2, late, waveform.Peak{Low: -11469}},
+		{3, late, waveform.Peak{}},
+	} {
+		peak, ok := w.peak(test.stream, test.at, test.at+time.Millisecond)
+		if !ok || peak != test.want {
+			t.Fatalf("stream #%d at %s: peak=%+v, available=%t, want %+v", test.stream, test.at, peak, ok, test.want)
+		}
+	}
+	h.afterDraw = func() {
+		center := audioTop + .75*frame
+		halfHeight := .75*frame - 4
+		quietX, loudX := int(firstClip), int(secondClip)
+		near, far := int(center-.22*halfHeight), int(center-.65*halfHeight)
+		quietPeak, quietBackground := smokePixel(quietX, near), smokePixel(quietX, far)
+		loudPeak := smokePixel(loudX, far)
+		if quietPeak == quietBackground || loudPeak != quietPeak {
+			t.Fatalf("quiet and loud peaks did not draw at distinct heights: quiet=%#x, background=%#x, loud=%#x", quietPeak, quietBackground, loudPeak)
+		}
+		silentY := near + int(3*frame)
+		if silent := smokePixel(quietX, silentY); silent != quietBackground {
+			t.Fatalf("silent track drew a peak: got %#x, background %#x", silent, quietBackground)
+		}
+	}
+	h.step()
+	h.afterDraw = nil
+	requests, revision := &w.wanted[0], w.dataRevision
+	fit := u.viewport
+	u.viewport.setZoom(8, 0, u.index.Duration())
+	h.step()
+	u.viewport = fit
+	h.step()
+	if !v.segments.list.Move(0, 1) {
+		t.Fatal("could not reorder clips")
+	}
+	h.step()
+	if len(w.wanted) != 3 || &w.wanted[0] != requests || w.dataRevision != revision {
+		t.Fatal("zoom or reordering requested new waveform data for the same source tiles")
+	}
 	v.Open(silent)
 	h.wait(func() bool {
-		return v.controlsAvailable() && u.audioGeneration == v.Source().Generation && len(u.audioTracks) == 0
+		return v.controlsAvailable() && u.audioGeneration == v.Source().Generation && len(u.audioTracks) == 0 && len(w.cache) == 0
 	})
 }

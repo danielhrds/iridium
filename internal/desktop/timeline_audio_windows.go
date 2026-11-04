@@ -10,8 +10,9 @@ import (
 )
 
 type timelineAudioTrack struct {
-	stream        int
-	label, detail string
+	stream         int
+	rate, channels int
+	label, detail  string
 }
 
 func (u *timelineControls) syncAudioTracks(state source.State) {
@@ -19,6 +20,7 @@ func (u *timelineControls) syncAudioTracks(state source.State) {
 		return
 	}
 	u.audioGeneration = state.Generation
+	u.audioPath = state.Path
 	u.audioTracks = u.audioTracks[:0]
 	for _, stream := range state.Metadata.Streams {
 		if stream.Audio == nil {
@@ -28,11 +30,16 @@ func (u *timelineControls) syncAudioTracks(state source.State) {
 		if name == "" {
 			name = fmt.Sprintf("Audio #%d", stream.Index)
 		}
-		u.audioTracks = append(u.audioTracks, timelineAudioTrack{
-			stream: stream.Index,
-			label:  fmt.Sprintf("A%d  %s", len(u.audioTracks)+1, name),
-			detail: name + "\n" + streamDescription(stream),
-		})
+		track := timelineAudioTrack{
+			stream:   stream.Index,
+			channels: stream.Audio.Channels,
+			label:    fmt.Sprintf("A%d  %s", len(u.audioTracks)+1, name),
+			detail:   name + "\n" + streamDescription(stream),
+		}
+		if stream.Audio.SampleRate != nil {
+			track.rate = int(*stream.Audio.SampleRate)
+		}
+		u.audioTracks = append(u.audioTracks, track)
 	}
 }
 

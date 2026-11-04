@@ -99,6 +99,7 @@ func (v *Preview) DrawEditor() {
 			v.finishTimelineScrub(v.seekTarget, -1)
 		}
 		v.thumbnails.hide()
+		v.waveforms.hide()
 		v.timeline.focused = false
 		v.timeline.cancelEditGesture()
 	}
