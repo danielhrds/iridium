@@ -32,6 +32,7 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata) {
 	v.resetCutAnalysis()
 	v.resetTrim()
 	v.resetEncode()
+	v.cancelFrameExport(true)
 	v.thumbnails.clear()
 	v.waveforms.clear()
 	v.importedAudio.clear()
@@ -81,6 +82,7 @@ type filePicker struct {
 	save     bool
 	saveMode domain.ExportMode
 	project  projectAction
+	frame    bool
 }
 
 func (v *Preview) startPicker(picker *filePicker) bool {
@@ -105,11 +107,11 @@ func (v *Preview) beginExportSave(format domain.Container, filename string, mode
 	}
 	name := C.CString(filename)
 	defer C.free(unsafe.Pointer(name))
-	mkv := C.int(0)
+	formatID := C.PICKER_MP4
 	if format == domain.MKV {
-		mkv = 1
+		formatID = C.PICKER_MKV
 	}
-	return v.startPicker(&filePicker{native: C.picker_create_save(C.host_window_handle(), mkv, name), save: true, saveMode: mode})
+	return v.startPicker(&filePicker{native: C.picker_create_save(C.host_window_handle(), C.picker_format(formatID), name), save: true, saveMode: mode})
 }
 
 func (v *Preview) pickFile() {
@@ -123,6 +125,8 @@ func (v *Preview) pickFile() {
 			v.picker = nil
 			switch {
 			case v.closing:
+			case picker.frame:
+				v.finishFramePicker(picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.project != 0:
 				v.finishProjectPicker(picker.project, picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.status == 1:

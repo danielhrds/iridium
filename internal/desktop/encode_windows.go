@@ -56,7 +56,7 @@ func (e *encodeControls) initialize() {
 }
 
 func (v *Preview) exportBusy() bool {
-	return v.trim.worker != nil && v.trim.worker.Snapshot().Busy || v.encoding.worker != nil && v.encoding.worker.Snapshot().Busy
+	return v.frame.pending || v.frame.task != nil || v.trim.worker != nil && v.trim.worker.Snapshot().Busy || v.encoding.worker != nil && v.encoding.worker.Snapshot().Busy
 }
 
 func (v *Preview) setExportMode(mode domain.ExportMode) {

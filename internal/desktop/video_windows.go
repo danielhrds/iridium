@@ -63,6 +63,7 @@ type Preview struct {
 	waveforms     waveformControls
 	layout        editorLayout
 	crop          cropControls
+	frame         frameControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -110,6 +111,7 @@ func (v *Preview) update(skip bool) {
 	}
 	v.takeDrop()
 	v.updateProject()
+	v.updateFrameExport()
 	v.syncCutAnalysis()
 	v.syncTrim()
 	v.syncEncode()
@@ -282,6 +284,7 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	v.cancelFrameExport(true)
 	v.cancelProject()
 	v.importedAudio.clear()
 	v.thumbnails.clear()
@@ -345,6 +348,7 @@ func (v *Preview) close() (err error) {
 	for {
 		v.pickFile()
 		v.updateProject()
+		v.updateFrameExport()
 		select {
 		case <-waveformDone:
 			waveformDone = nil
@@ -394,7 +398,7 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.importedAudio.retireDone() {
+		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.importedAudio.retireDone() {
 			return err
 		}
 		if time.Now().After(deadline) {

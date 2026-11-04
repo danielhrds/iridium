@@ -9,7 +9,8 @@
 struct file_picker {
     HWND owner;
     IFileDialog *dialog = nullptr;
-    bool save = false, mkv = false;
+    bool save = false;
+    picker_format format = PICKER_MP4;
     project_picker_mode project = {};
     wchar_t name[MAX_PATH] = {};
     std::atomic<bool> cancelled{false};
@@ -101,11 +102,11 @@ extern "C" file_picker *picker_create(uintptr_t owner) {
     return picker;
 }
 
-extern "C" file_picker *picker_create_save(uintptr_t owner, int mkv, const char *name) {
+extern "C" file_picker *picker_create_save(uintptr_t owner, picker_format format, const char *name) {
     auto picker = picker_create(owner);
     if (!picker) return nullptr;
     picker->save = true;
-    picker->mkv = mkv != 0;
+    picker->format = format;
     if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, picker->name, MAX_PATH)) {
         delete picker;
         return nullptr;
@@ -114,7 +115,7 @@ extern "C" file_picker *picker_create_save(uintptr_t owner, int mkv, const char 
 }
 
 extern "C" file_picker *picker_create_project(uintptr_t owner, project_picker_mode mode, const char *name) {
-    auto picker = mode == PROJECT_SAVE ? picker_create_save(owner, 0, name) : picker_create(owner);
+    auto picker = mode == PROJECT_SAVE ? picker_create_save(owner, PICKER_MP4, name) : picker_create(owner);
     if (picker) picker->project = mode;
     return picker;
 }
@@ -139,7 +140,8 @@ extern "C" int picker_show(file_picker *picker) {
     if (!picker->save) options |= FOS_FILEMUSTEXIST;
     if (picker->project == PROJECT_SAVE) options |= FOS_OVERWRITEPROMPT;
     if (SUCCEEDED(result)) result = picker->dialog->SetOptions(options);
-    const COMDLG_FILTERSPEC output = {picker->mkv ? L"Matroska video" : L"MP4 video", picker->mkv ? L"*.mkv" : L"*.mp4"};
+    const COMDLG_FILTERSPEC output = picker->format == PICKER_PNG ? COMDLG_FILTERSPEC{L"PNG image", L"*.png"} :
+        picker->format == PICKER_MKV ? COMDLG_FILTERSPEC{L"Matroska video", L"*.mkv"} : COMDLG_FILTERSPEC{L"MP4 video", L"*.mp4"};
     const COMDLG_FILTERSPEC project = {L"Video editor project", L"*.veproj"};
     const bool project_file = picker->project == PROJECT_OPEN || picker->project == PROJECT_SAVE;
     const COMDLG_FILTERSPEC *types = picker->project == PROJECT_IMPORT_AUDIO ? audio_filters : filters;
@@ -152,9 +154,10 @@ extern "C" int picker_show(file_picker *picker) {
     } else if (picker->save) {
         types = &output;
         type_count = 1;
-        extension = picker->mkv ? L"mkv" : L"mp4";
+        extension = picker->format == PICKER_PNG ? L"png" : picker->format == PICKER_MKV ? L"mkv" : L"mp4";
     }
     const wchar_t *title = picker->save ? L"Export video (new file)" : L"Open video";
+    if (picker->save && picker->format == PICKER_PNG) title = L"Save frame as PNG (new file)";
     switch (picker->project) {
     case PROJECT_OPEN: title = L"Open project"; break;
     case PROJECT_SAVE: title = L"Save project"; break;

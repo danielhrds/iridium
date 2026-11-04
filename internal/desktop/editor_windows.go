@@ -80,6 +80,7 @@ func (v *Preview) DrawEditor() {
 	previewDrawn := false
 	if l.showPreview {
 		if imgui.BeginV("Preview", &l.showPreview, imgui.WindowFlagsNoScrollbar|imgui.WindowFlagsNoScrollWithMouse) {
+			v.drawFrameExportControls()
 			v.drawCropControls()
 			reserve := imgui.FrameHeightWithSpacing() + imgui.TextLineHeightWithSpacing()*2
 			if imgui.BeginChildStrV("##video image", imgui.Vec2{Y: max(1, imgui.ContentRegionAvail().Y-reserve)}, 0, imgui.WindowFlagsNoScrollbar|imgui.WindowFlagsNoScrollWithMouse) {
