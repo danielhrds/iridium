@@ -115,6 +115,9 @@ func (v *Preview) DrawCutAnalysis() {
 	if imgui.RadioButtonBool("Precise / Re-encode", v.encoding.mode == domain.Reencode) {
 		v.setExportMode(domain.Reencode)
 	}
+	if imgui.RadioButtonBool("Hybrid / Copy video + encode audio", v.encoding.mode == domain.Hybrid) {
+		v.setExportMode(domain.Hybrid)
+	}
 	if v.cuts.format == "" {
 		v.cuts.format = domain.MP4
 	}
@@ -129,7 +132,7 @@ func (v *Preview) DrawCutAnalysis() {
 	}
 	imgui.NewLine()
 	imgui.EndDisabled()
-	if v.encoding.mode == domain.Reencode {
+	if v.encoding.mode == domain.Reencode || v.encoding.mode == domain.Hybrid {
 		v.DrawEncodeControls()
 		return
 	}

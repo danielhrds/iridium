@@ -18,6 +18,7 @@ import (
 type copiedPacketScanner struct {
 	workspace       *ffmpeg.Workspace
 	ffmpeg, ffprobe string
+	videoOnly       bool
 }
 
 func (s copiedPacketScanner) scan(ctx context.Context, path string, metadata probe.Metadata, visit func(probe.Packet) error) error {

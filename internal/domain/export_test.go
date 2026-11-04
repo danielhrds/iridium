@@ -61,7 +61,7 @@ func TestInvalidExport(t *testing.T) {
 		change           func(*ExportRequest)
 	}{
 		{"empty edit", "kept clip", func(r *ExportRequest) { r.Project.Clips = nil }},
-		{"unknown mode", "mode", func(r *ExportRequest) { r.Settings.Mode = "hybrid" }},
+		{"unknown mode", "mode", func(r *ExportRequest) { r.Settings.Mode = "unknown" }},
 		{"unknown format", "container", func(r *ExportRequest) { r.Settings.Container = "avi" }},
 		{"copy plus FPS", "stream copy", func(r *ExportRequest) { r.Settings.FrameRate = &Rational{60, 1} }},
 		{"copy plus size", "stream copy", func(r *ExportRequest) { r.Settings.MaxBytes = new(int64(50_000_000)) }},

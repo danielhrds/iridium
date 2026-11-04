@@ -5,15 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"reflect"
-	"strings"
 	"time"
 
 	"video-editor/internal/domain"
-	"video-editor/internal/exportfile"
-	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 )
@@ -104,135 +99,14 @@ type joinedPart struct {
 	offset, origin time.Duration
 }
 
-func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, destination string, acceptAdjusted bool, status func(string)) (result TrimResult, err error) {
+func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, destination string, acceptAdjusted bool, status func(string)) (TrimResult, error) {
 	if plan == nil || len(plan.parts) == 0 {
-		return result, errors.New("prepare kept ranges before joining")
+		return TrimResult{}, errors.New("prepare kept ranges before joining")
 	}
 	if plan.Adjusted && !acceptAdjusted {
-		return result, errors.New("accept the shown packet bounds and join spacing before exporting")
+		return TrimResult{}, errors.New("accept the shown packet bounds and join spacing before exporting")
 	}
-	if err = plan.parts[0].checkSource(); err != nil {
-		return result, err
-	}
-	container := plan.parts[0].request.Settings.Container
-	destination, err = exportfile.ResolveDestination(destination, "."+string(container))
-	if err != nil {
-		return result, err
-	}
-	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
-	defer cancel()
-	encoder, err := mediatools.DiscoverFFmpeg(ctx, tools.FFmpeg)
-	if err != nil {
-		return result, err
-	}
-	probeTool, err := mediatools.DiscoverFFprobe(ctx, tools.FFprobe)
-	if err != nil {
-		return result, err
-	}
-	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
-	if err != nil {
-		return result, err
-	}
-	defer func() { err = errors.Join(err, workspace.Close()) }()
-	references, err := buildPacketReferences(ctx, probeTool.Path, workspace.Directory(), plan.parts)
-	if err != nil {
-		return result, err
-	}
-	defer func() { err = errors.Join(err, references.Close()) }()
-	scanner := copiedPacketScanner{workspace: workspace, ffmpeg: encoder.Path, ffprobe: probeTool.Path}
-	var manifest strings.Builder
-	manifest.WriteString("ffconcat version 1.0\n")
-	parts := make([]joinedPart, 0, len(plan.parts))
-	var offset time.Duration
-	for n, part := range plan.parts {
-		if status != nil {
-			status(fmt.Sprintf("Copying source span %d of %d...", n+1, len(plan.parts)))
-		}
-		name := fmt.Sprintf("range-%03d.mp4", n)
-		// MP4 temporaries retain AAC packet timing that intermediate Matroska
-		// muxing can replace with codec-derived durations.
-		// Keep source-relative packet times; concat shifts the complete span,
-		// including audio preceding the first video frame, via its inpoint.
-		args := part.arguments(domain.MP4)
-		copied, err := workspace.Run(ctx, ffmpeg.Request{Executable: encoder.Path, Arguments: args, OutputName: name})
-		if err != nil {
-			return TrimResult{}, err
-		}
-		metadata, err := probe.Read(ctx, probeTool.Path, copied.OutputPath)
-		if err != nil {
-			return TrimResult{}, err
-		}
-		if n > 0 && !compatibleJoinStreams(parts[0].metadata.Streams, metadata.Streams, true) {
-			return TrimResult{}, fmt.Errorf("source span #%d has incompatible streams, time bases or codec headers; export ranges separately", n+1)
-		}
-		verified, err := part.verifyMetadata(ctx, scanner, copied.OutputPath, metadata, references, n)
-		if err != nil {
-			return TrimResult{}, fmt.Errorf("range #%d: %w", n+1, err)
-		}
-		origin := time.Duration(math.MaxInt64)
-		var end time.Duration
-		for _, b := range verified.Streams {
-			origin = min(origin, b.Start-part.start)
-			end = max(end, b.End-part.start)
-		}
-		if origin < 0 && origin%time.Microsecond != 0 {
-			adjustment := time.Microsecond + origin%time.Microsecond
-			if origin < time.Duration(math.MinInt64)+adjustment {
-				return TrimResult{}, domain.ErrTimeOverflow
-			}
-			origin -= adjustment
-		} else {
-			origin = origin / time.Microsecond * time.Microsecond
-		}
-		duration, err := ceilMicroseconds(end - origin)
-		if err != nil || offset > time.Duration(math.MaxInt64)-duration {
-			return TrimResult{}, domain.ErrTimeOverflow
-		}
-		parts = append(parts, joinedPart{metadata: metadata, result: verified, offset: offset, origin: origin})
-		fmt.Fprintf(&manifest, "file %s\ninpoint %s\nduration %s\n", name, microsecondsText(origin), microsecondsText(duration))
-		offset += duration
-	}
-	manifestPath := filepath.Join(workspace.Directory(), "ranges.ffconcat")
-	if err := os.WriteFile(manifestPath, []byte(manifest.String()), 0600); err != nil {
-		return TrimResult{}, err
-	}
-	if status != nil {
-		status("Joining kept ranges without re-encoding...")
-	}
-	format := "mp4"
-	if container == domain.MKV {
-		format = "matroska"
-	}
-	args := []string{"-v", "warning", "-copyts", "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-auto_convert", "0", "-i", manifestPath, "-map", "0", "-map_metadata", "0", "-map_chapters", "-1", "-c", "copy", "-avoid_negative_ts", "disabled", "-f", format}
-	joined, err := workspace.Run(ctx, ffmpeg.Request{Executable: encoder.Path, Arguments: args, OutputName: "joined." + string(container)})
-	if err != nil {
-		return TrimResult{}, err
-	}
-	if joined.LogTruncated || strings.Contains(strings.ToLower(joined.Log), "non-monoton") {
-		return TrimResult{}, errors.New("the join required unsafe timestamp corrections and was rejected; export ranges separately")
-	}
-	if status != nil {
-		status("Checking joined packets and playback...")
-	}
-	result, err = plan.verify(ctx, scanner, joined.OutputPath, parts, references)
-	if err != nil {
-		return TrimResult{}, err
-	}
-	_, err = workspace.Run(ctx, ffmpeg.Request{Executable: encoder.Path, Arguments: []string{"-v", "error", "-xerror", "-err_detect", "explode", "-threads", "2", "-protocol_whitelist", "file", "-i", joined.OutputPath, "-map", "0:v", "-map", "0:a?", "-f", "null"}, OutputName: "decode-check.null"})
-	if err != nil {
-		return TrimResult{}, fmt.Errorf("joined output decoding failed: %w", err)
-	}
-	if err = plan.parts[0].checkSource(); err != nil {
-		return TrimResult{}, err
-	}
-	if err = ctx.Err(); err != nil {
-		return TrimResult{}, err
-	}
-	if err = exportfile.Publish(joined.OutputPath, destination); err != nil {
-		return TrimResult{}, err
-	}
-	result.Path = destination
-	return result, nil
+	return exportVideo(parent, tools, &CopyPlan{join: plan}, destination, status)
 }
 
 func compatibleJoinStreams(a, b []probe.Stream, requireSameTimeBase bool) bool {
@@ -256,11 +130,7 @@ func compatibleJoinStreams(a, b []probe.Stream, requireSameTimeBase bool) bool {
 	return true
 }
 
-func (p *JoinPlan) verify(ctx context.Context, scanner copiedPacketScanner, path string, parts []joinedPart, references *packetReferences) (TrimResult, error) {
-	metadata, err := probe.Read(ctx, scanner.ffprobe, path)
-	if err != nil {
-		return TrimResult{}, err
-	}
+func (p *JoinPlan) verifyMetadata(ctx context.Context, scanner copiedPacketScanner, path string, metadata probe.Metadata, parts []joinedPart, references *packetReferences) (TrimResult, error) {
 	if !compatibleJoinStreams(parts[0].metadata.Streams, metadata.Streams, false) {
 		return TrimResult{}, errors.New("joined output changed stream layout, time base or codec headers")
 	}
@@ -346,7 +216,7 @@ func (p *JoinPlan) verify(ctx context.Context, scanner copiedPacketScanner, path
 		}
 		return nil
 	}
-	err = scanner.scan(ctx, path, metadata, visit)
+	err := scanner.scan(ctx, path, metadata, visit)
 	if err != nil {
 		return TrimResult{}, err
 	}

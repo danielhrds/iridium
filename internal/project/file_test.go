@@ -114,7 +114,7 @@ func TestProjectAudioOutputSettings(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mix"+Extension)
 	d := Document{Source: filepath.Join(dir, "video.mkv"), Selected: -1, Export: Export{
-		Container: domain.MKV, Mode: domain.Reencode, Profile: reencode.BuiltinProfiles()[1], Preset: 1, SizePresetMB: 50,
+		Container: domain.MKV, Mode: domain.Hybrid, Profile: reencode.BuiltinProfiles()[1], Preset: 1, SizePresetMB: 50,
 		AudioOutput: domain.AudioOutput{Mix: true, SampleRate: 44100, Layout: "mono", Average: true}, ExcludedImportedAudio: []uint64{3},
 	}, ImportedAudio: []domain.AudioReference{{Path: filepath.Join(dir, "audio.wav"), ID: 3, Track: 3, SourceStream: 0}}}
 	for _, media := range []string{d.Source, d.ImportedAudio[0].Path} {

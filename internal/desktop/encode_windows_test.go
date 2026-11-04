@@ -123,6 +123,51 @@ func TestReencodeNativeWorkflow(t *testing.T) {
 	}
 }
 
+func TestHybridNativeWorkflow(t *testing.T) {
+	h := selectionHarness(t)
+	v := h.v
+	v.options.FFmpegPath = os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
+	h.wait(func() bool { return !v.Source().Loading && v.Source().Error == "" })
+	h.after = func() { drawJoinTestWindow(v) }
+	e := &v.encoding
+	e.initialize()
+	e.fps, e.limitSize = 60, true
+	e.profile.Resolution = reencode.Resolution{Width: 1280, Height: 720}
+	activateJoinControl(h, "Hybrid / Copy video + encode audio", nil)
+	if e.mode != domain.Hybrid {
+		t.Fatal("hybrid export control did not select its mode")
+	}
+	if _, err := v.encodeRequest(true); err == nil {
+		t.Fatal("hybrid silently ignored FPS, resolution or size settings")
+	}
+	activateJoinControl(h, "Use Source video settings", nil)
+	if e.fps != 0 || e.limitSize || !e.profile.Resolution.Source() {
+		t.Fatal("Source settings were not applied")
+	}
+	activateJoinControl(h, "Prepare whole video", nil)
+	h.wait(func() bool { return e.worker != nil && !e.worker.Snapshot().Busy })
+	state := e.worker.Snapshot()
+	if state.Error != "" || state.Plan == nil || state.Plan.Timeline().Mode() != domain.Hybrid {
+		t.Fatalf("native hybrid preparation: %+v", state)
+	}
+	v.requestEncodeSave()
+	if v.picker == nil || v.picker.saveMode != domain.Hybrid {
+		t.Fatal("hybrid save picker lost its mode")
+	}
+	v.resetEncode()
+	h.wait(func() bool { v.pickFile(); return v.picker == nil })
+	v.prepareEncode(true)
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	out := filepath.Join(t.TempDir(), "hybrid.mp4")
+	v.startEncode(out)
+	before := h.draws
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	state = e.worker.Snapshot()
+	if state.Error != "" || state.Result.Path != out || h.draws-before < 2 {
+		t.Fatalf("native hybrid export: %+v", state)
+	}
+}
+
 func TestSizeLimitNativeWorkflow(t *testing.T) {
 	h := selectionHarness(t)
 	v := h.v

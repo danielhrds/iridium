@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/domain"
 	"video-editor/internal/reencode"
 )
 
@@ -47,6 +48,10 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 	}
 	imgui.BeginDisabledV(!focused || v.exportBusy())
 	defer imgui.EndDisabled()
+	if e.mode == domain.Hybrid {
+		v.drawHybridSettings()
+		return
+	}
 	changed := false
 	manual := false
 	mode := "Quality (CRF)"
@@ -195,19 +200,8 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 		imgui.TextDisabled("Fit: keeps display proportions and adds bars when needed.")
 	}
 	imgui.Separator()
-	if selected, ok := choice("Audio codec", e.profile.AudioName(), []string{"AAC", "PCM 16-bit"}); ok {
-		e.profile.AudioEncoder = "aac"
-		if selected == "PCM 16-bit" {
-			e.profile.AudioEncoder = "pcm_s16le"
-		}
-		changed = true
-	}
-	imgui.BeginDisabledV(e.profile.AudioEncoder != "aac")
-	if integerField("Audio kbit/s per stream", &e.profile.AudioKbps) {
-		changed = true
-		manual = true
-	}
-	imgui.EndDisabled()
+	audioChanged, audioManual := v.drawAudioCodecSettings()
+	changed, manual = changed || audioChanged, manual || audioManual
 	if v.drawAudioExportSettings(source.Metadata) {
 		v.resetCutAnalysis()
 		v.resetTrim()
@@ -238,7 +232,11 @@ func (v *Preview) DrawEncodeControls() {
 		if state.Error != e.lastError {
 			imgui.SetScrollYFloat(0)
 		}
-		imgui.TextWrapped("Re-encode failed: " + state.Error)
+		label := "Re-encode failed: "
+		if e.mode == domain.Hybrid {
+			label = "Hybrid export failed: "
+		}
+		imgui.TextWrapped(label + state.Error)
 	}
 	e.lastError = state.Error
 	if state.Cancelled {
@@ -255,7 +253,7 @@ func (v *Preview) DrawEncodeControls() {
 	v.drawEncodeSettings(focused)
 	_, validation := v.encodeRequest(true)
 	if validation != nil {
-		imgui.TextUnformatted(validation.Error())
+		imgui.TextWrapped(validation.Error())
 	}
 	imgui.Separator()
 	wholeVideo := v.segments.list.WholeSource()
@@ -286,7 +284,7 @@ func (v *Preview) DrawEncodeControls() {
 		state = e.worker.Snapshot()
 	}
 	if e.error != "" {
-		imgui.TextUnformatted(e.error)
+		imgui.TextWrapped(e.error)
 	}
 	if state.Busy {
 		v.drawEncodeActivity(state, focused)
@@ -315,7 +313,11 @@ func (v *Preview) DrawEncodeControls() {
 	if len(state.Plan.Streams()) > 1 {
 		audio = profile.AudioName()
 	}
-	imgui.TextUnformatted(profile.VideoName() + " / " + audio + " · CPU")
+	video := profile.VideoName()
+	if plan.Mode() == domain.Hybrid {
+		video = "Video copied"
+	}
+	imgui.TextUnformatted(video + " / " + audio + " · CPU")
 	for _, stream := range state.Plan.Streams() {
 		if stream.Kind == "audio" && plan.AudioOutput().Mix {
 			imgui.TextUnformatted(fmt.Sprintf("Mixed audio · %d Hz · %s (%s)", stream.SampleRate, stream.Layout, stream.OutputCodec))
@@ -324,7 +326,11 @@ func (v *Preview) DrawEncodeControls() {
 		}
 	}
 	imgui.BeginDisabledV(!focused)
-	if imgui.Button("Export re-encoded video...") {
+	button := "Export re-encoded video..."
+	if plan.Mode() == domain.Hybrid {
+		button = "Export hybrid video..."
+	}
+	if imgui.Button(button) {
 		v.requestEncodeSave()
 	}
 	imgui.EndDisabled()

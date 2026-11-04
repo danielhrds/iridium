@@ -10,6 +10,7 @@ type ExportMode string
 const (
 	StreamCopy ExportMode = "stream_copy"
 	Reencode   ExportMode = "reencode"
+	Hybrid     ExportMode = "hybrid"
 )
 
 type Container string
@@ -33,9 +34,9 @@ func (settings ExportSettings) Validate() error {
 		return err
 	}
 	if settings.Mode == StreamCopy && settings.Audio.Mix {
-		return errors.New("audio mixing requires Precise / Re-encode")
+		return errors.New("audio mixing requires Hybrid or Precise / Re-encode")
 	}
-	if settings.Mode != StreamCopy && settings.Mode != Reencode {
+	if settings.Mode != StreamCopy && settings.Mode != Reencode && settings.Mode != Hybrid {
 		return fmt.Errorf("unknown export mode %q", settings.Mode)
 	}
 
@@ -55,6 +56,9 @@ func (settings ExportSettings) Validate() error {
 
 	if settings.Mode == StreamCopy && (settings.FrameRate != nil || settings.MaxBytes != nil) {
 		return errors.New("stream copy requires Source FPS and no maximum-size encoding request")
+	}
+	if settings.Mode == Hybrid && (settings.FrameRate != nil || settings.MaxBytes != nil) {
+		return errors.New("hybrid export requires Source FPS and no maximum-size encoding request")
 	}
 
 	return nil
@@ -128,7 +132,7 @@ func (request ExportRequest) Validate() error {
 		}
 	}
 	if request.Settings.Mode == StreamCopy && len(request.ExternalAudio) != 0 {
-		return errors.New("imported audio requires Precise / Re-encode")
+		return errors.New("imported audio requires Hybrid or Precise / Re-encode")
 	}
 
 	sourceID := request.VideoSourceID()

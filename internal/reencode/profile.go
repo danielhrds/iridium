@@ -61,7 +61,7 @@ func (p Profile) validate(checkRateControl bool) error {
 	if p.Name == "" {
 		return errors.New("export profile needs a name")
 	}
-	if !slices.Contains([]string{"libx264", "libx265"}, p.VideoEncoder) || p.PixelFormat != "yuv420p" || !slices.Contains([]string{"aac", "pcm_s16le"}, p.AudioEncoder) {
+	if !slices.Contains([]string{"libx264", "libx265"}, p.VideoEncoder) || p.PixelFormat != "yuv420p" {
 		return errors.New("software profiles support H.264/HEVC 8-bit 4:2:0 video and AAC/PCM 16-bit audio")
 	}
 	if checkRateControl {
@@ -81,8 +81,8 @@ func (p Profile) validate(checkRateControl bool) error {
 	if !slices.Contains([]string{"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"}, p.Speed) {
 		return errors.New("unsupported software encoder speed preset")
 	}
-	if p.AudioEncoder == "aac" && (p.AudioKbps < 8 || p.AudioKbps > 512) {
-		return errors.New("AAC bitrate must be between 8 and 512 kbit/s per stream")
+	if err := p.validateAudio(); err != nil {
+		return err
 	}
 	if err := p.Resolution.Validate(); err != nil {
 		return err
@@ -101,14 +101,33 @@ func (p Profile) ValidateExport(settings domain.ExportSettings, audio bool) erro
 	if err := settings.Validate(); err != nil {
 		return err
 	}
-	if settings.Mode != domain.Reencode {
+	if settings.Mode != domain.Reencode && settings.Mode != domain.Hybrid {
 		return errors.New("software profiles require Re-encode mode")
 	}
-	if err := p.validate(settings.MaxBytes == nil); err != nil {
-		return err
+	if settings.Mode == domain.Hybrid {
+		if !p.Resolution.Source() {
+			return errors.New("hybrid export requires Source resolution")
+		}
+		if err := p.validateAudio(); err != nil {
+			return err
+		}
+	} else {
+		if err := p.validate(settings.MaxBytes == nil); err != nil {
+			return err
+		}
 	}
 	if audio && settings.Container == domain.MP4 && p.AudioEncoder == "pcm_s16le" {
 		return errors.New("PCM 16-bit audio requires MKV; select AAC for MP4")
+	}
+	return nil
+}
+
+func (p Profile) validateAudio() error {
+	if p.AudioEncoder != "aac" && p.AudioEncoder != "pcm_s16le" {
+		return errors.New("audio encoding supports AAC or PCM 16-bit")
+	}
+	if p.AudioEncoder == "aac" && (p.AudioKbps < 8 || p.AudioKbps > 512) {
+		return errors.New("AAC bitrate must be between 8 and 512 kbit/s per stream")
 	}
 	return nil
 }

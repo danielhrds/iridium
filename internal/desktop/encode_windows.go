@@ -74,7 +74,7 @@ func (v *Preview) resetEncode() {
 		v.encoding.worker.Cancel()
 	}
 	v.encoding.error = ""
-	if v.picker != nil && v.picker.save && v.picker.saveMode == domain.Reencode {
+	if v.picker != nil && v.picker.save && v.picker.saveMode != domain.StreamCopy {
 		C.picker_cancel(v.picker.native)
 	}
 }
@@ -128,6 +128,9 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	duration := domain.Timestamp{Ticks: int64(*s.Metadata.Duration), TimeBase: domain.Rational{Numerator: 1, Denominator: int64(time.Second)}}
 	asset := domain.Asset{ID: "source", Path: s.Path, Duration: &duration}
 	r := domain.ExportRequest{VideoStream: -1, Settings: domain.ExportSettings{Mode: domain.Reencode, Container: v.cuts.format}}
+	if e.mode == domain.Hybrid {
+		r.Settings.Mode = domain.Hybrid
+	}
 	r.Settings.Audio = e.audioOutput
 	if r.Settings.Container == "" {
 		r.Settings.Container = domain.MP4
@@ -231,8 +234,11 @@ func (v *Preview) requestEncodeSave() {
 	if len(s.Plan.Timeline().Segments()) > 1 {
 		suffix = "-joined-encoded."
 	}
+	if s.Plan.Timeline().Mode() == domain.Hybrid {
+		suffix = "-hybrid."
+	}
 	name := strings.TrimSuffix(base, filepath.Ext(base)) + suffix + string(e.format)
-	if !v.beginExportSave(e.format, name, domain.Reencode) {
+	if !v.beginExportSave(e.format, name, s.Plan.Timeline().Mode()) {
 		e.error = "Cannot allocate export file picker."
 	}
 }

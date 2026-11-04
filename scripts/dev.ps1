@@ -138,9 +138,6 @@ try {
         }
         Invoke-Go -Arguments @('vet', '-mod=readonly', $package)
         Invoke-Go -Arguments @('test', '-mod=readonly', '-count=1', '-v', '-timeout=5m', $package)
-        if ($Task -eq 'reencode-check') {
-            Invoke-Go -Arguments @('test', '-mod=readonly', '-count=1', '-v', '-timeout=5m', '-run=^TestReencodePreservesSourceTimeline$', './internal/cut')
-        }
     } elseif ($Task -eq 'check') {
         Invoke-Go -Arguments @('mod', 'verify')
         Invoke-Go -Arguments @('fmt', './...')

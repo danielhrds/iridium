@@ -11,20 +11,20 @@ func routeAudio(graph *strings.Builder, maps []string, output domain.AudioOutput
 	if !output.Mix {
 		return maps
 	}
-	for i, input := range maps[1:] {
+	for i, input := range maps {
 		fmt.Fprintf(graph, ";%saformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=%s[mixin%d]", input, output.SampleRate, output.Layout, i)
 	}
 	graph.WriteByte(';')
-	for i := range maps[1:] {
+	for i := range maps {
 		fmt.Fprintf(graph, "[mixin%d]", i)
 	}
-	count := len(maps) - 1
+	count := len(maps)
 	fmt.Fprintf(graph, "amix=inputs=%d:duration=longest:dropout_transition=0:normalize=0", count)
 	if output.Average && count > 1 {
 		fmt.Fprintf(graph, ",volume=1/%d", count)
 	}
 	fmt.Fprintf(graph, ",apad=whole_len=%d,atrim=end_sample=%d,asetpts=N/SR/TB[amixed]", samples, samples)
-	return []string{maps[0], "[amixed]"}
+	return []string{"[amixed]"}
 }
 
 func (p *ExportPlan) prepareAudioOutput(output domain.AudioOutput, rates []int64) error {

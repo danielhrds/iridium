@@ -126,7 +126,7 @@ func (v *Preview) pickFile() {
 				v.finishProjectPicker(picker.project, picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.status == 1:
 				if picker.save {
-					if picker.saveMode == domain.Reencode {
+					if picker.saveMode != domain.StreamCopy {
 						v.startEncode(C.GoString(C.picker_path(picker.native)))
 					} else {
 						v.startTrim(C.GoString(C.picker_path(picker.native)))
@@ -136,7 +136,7 @@ func (v *Preview) pickFile() {
 				}
 			case picker.status == -1:
 				if picker.save {
-					if picker.saveMode == domain.Reencode {
+					if picker.saveMode != domain.StreamCopy {
 						v.encoding.error = C.GoString(C.picker_error(picker.native))
 					} else {
 						v.trim.error = C.GoString(C.picker_error(picker.native))

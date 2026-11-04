@@ -40,6 +40,7 @@ type Plan struct {
 	externalSamples   [][]audioSamplePlacement
 	audioOutput       domain.AudioOutput
 	mixedSamples      int64
+	mode              domain.ExportMode
 }
 
 func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
@@ -57,7 +58,7 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	if bufferedFrames <= 0 || bufferedFrames > math.MaxInt32 {
 		return Plan{}, errors.New("FFmpeg frame-buffer budget must be between 1 and 2147483647 frames")
 	}
-	if request.Settings.Mode != domain.Reencode {
+	if request.Settings.Mode != domain.Reencode && request.Settings.Mode != domain.Hybrid {
 		return Plan{}, errors.New("re-encode planning requires explicit Re-encode mode")
 	}
 	if err := request.Validate(); err != nil {
@@ -105,6 +106,9 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	if target.Ticks <= 0 {
 		return Plan{}, errors.New("export has no media at FFmpeg microsecond precision")
 	}
+	if request.Settings.Mode == domain.Hybrid && (len(segments) == 0 || target.Ticks > videoEndTicks(segments)) {
+		return Plan{}, errors.New("hybrid export cannot generate black video for an audio tail; use Precise / Re-encode")
+	}
 	cadence, err := planCadence(request.Settings.FrameRate, target.Ticks)
 	if err != nil {
 		return Plan{}, err
@@ -113,6 +117,7 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 		inputPath: path, container: request.Settings.Container,
 		requestedDuration: duration, targetDuration: target,
 		segments: segments, bufferedFrames: bufferedFrames, cadence: cadence,
+		mode: request.Settings.Mode,
 	}
 	if request.Settings.MaxBytes != nil {
 		plan.maxBytes = *request.Settings.MaxBytes
@@ -131,6 +136,10 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 }
 
 func (plan *Plan) configureFilters(request domain.ExportRequest, resolution Resolution, videoBase domain.Rational, tailRate *domain.Rational, fullRange bool) error {
+	if plan.mode == domain.Hybrid {
+		plan.configureAudioFilters(request)
+		return nil
+	}
 	cuts := make([][2]int64, len(plan.segments))
 	for i, segment := range plan.segments {
 		for edge, boundary := range [...]domain.Timestamp{segment.RequestedRange.Start, segment.RequestedRange.End} {
@@ -183,6 +192,7 @@ func (plan Plan) TargetDuration() domain.Timestamp    { return plan.targetDurati
 func (plan Plan) Segments() []Segment                 { return slices.Clone(plan.segments) }
 func (plan Plan) MaxBytes() int64                     { return plan.maxBytes }
 func (plan Plan) AudioOutput() domain.AudioOutput     { return plan.audioOutput }
+func (plan Plan) Mode() domain.ExportMode             { return plan.mode }
 
 func (plan Plan) Cadence() *VideoCadence {
 	if plan.cadence == nil {
@@ -196,22 +206,42 @@ func (plan Plan) FFmpegFilterArguments() []string {
 }
 
 func (plan Plan) filterArguments(threads int) []string {
+	arguments := plan.inputOptions(threads)
+	if threads > 0 {
+		arguments = append(arguments, "-filter_complex_threads", fmt.Sprint(threads))
+	}
+	if plan.filterGraph != "" {
+		arguments = append(arguments, "-filter_complex", plan.filterGraph)
+	}
+	for _, outputMap := range plan.outputMaps {
+		arguments = append(arguments, "-map", outputMap)
+	}
+	if plan.mode == domain.Hybrid {
+		return arguments
+	}
+	return append(arguments, "-fps_mode:v", "passthrough")
+}
+
+func (plan Plan) inputCount() int {
+	count := 0
+	for _, arg := range plan.inputArguments {
+		if arg == "-i" {
+			count++
+		}
+	}
+	return count
+}
+
+func (plan Plan) inputOptions(threads int) []string {
 	arguments := []string{"-copyts", "-start_at_zero", "-filter_buffered_frames", fmt.Sprint(plan.bufferedFrames)}
-	decoderThreads := max(1, threads/max(1, len(plan.segments)))
+	decoderThreads := max(1, threads/max(1, plan.inputCount()))
 	for _, argument := range plan.inputArguments {
 		if argument == "-i" && threads > 0 {
 			arguments = append(arguments, "-threads", fmt.Sprint(decoderThreads))
 		}
 		arguments = append(arguments, argument)
 	}
-	if threads > 0 {
-		arguments = append(arguments, "-filter_complex_threads", fmt.Sprint(threads))
-	}
-	arguments = append(arguments, "-filter_complex", plan.filterGraph)
-	for _, outputMap := range plan.outputMaps {
-		arguments = append(arguments, "-map", outputMap)
-	}
-	return append(arguments, "-fps_mode:v", "passthrough")
+	return arguments
 }
 
 func planSegments(clips []domain.Clip) ([]Segment, error) {
@@ -259,18 +289,8 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Reso
 		if len(audioStreams) == 0 {
 			continue
 		}
-		inputs = append(inputs, "-t", end, "-vn", "-protocol_whitelist", "file", "-i", path)
-		for audio, stream := range audioStreams {
-			fmt.Fprintf(&graph, "[%d:%d]atrim=start=%s:end=%s", input, stream, start, end)
-			if slices.Contains(request.Project.Clips[index].MutedAudio, stream) {
-				graph.WriteString(",volume=0")
-			} else if gain := slices.IndexFunc(request.Project.Clips[index].AudioGains, func(gain domain.AudioGain) bool {
-				return gain.Stream == stream
-			}); gain >= 0 {
-				fmt.Fprintf(&graph, ",volume=%ddB", request.Project.Clips[index].AudioGains[gain].Decibels)
-			}
-			fmt.Fprintf(&graph, ",asettb=AVTB,asetpts=PTS-(%d)+(%d)[aseg%d_%d];", segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index, audio)
-		}
+		inputs = append(inputs, plan.writeSegmentAudio(&graph, request, index, input)...)
+		graph.WriteByte(';')
 		input++
 	}
 	videoEnd := videoEndTicks(segments)
@@ -321,20 +341,9 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Reso
 	if !resolution.Source() {
 		fmt.Fprintf(&graph, ";[vresize]scale=w=%d:h=%d:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=w=%d:h=%d:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1[vout]", resolution.Width, resolution.Height, resolution.Width, resolution.Height)
 	}
-	maps := []string{"[vout]"}
-	end := formatMicroseconds(target)
-	for audio := range audioStreams {
-		graph.WriteByte(';')
-		for index := range segments {
-			fmt.Fprintf(&graph, "[aseg%d_%d]", index, audio)
-		}
-		fmt.Fprintf(&graph, "ainterleave=nb_inputs=%d:duration=longest,aresample=async=1:first_pts=0,apad=whole_dur=%s,atrim=end=%s[aout%d]", len(segments), end, end, audio)
-		maps = append(maps, fmt.Sprintf("[aout%d]", audio))
-	}
-	moreInputs, moreMaps := plan.writeExternalAudio(&graph, request.ExternalAudio, input, end)
+	moreInputs, audioMaps := plan.writeAudioOutputs(&graph, request, input)
 	inputs = append(inputs, moreInputs...)
-	maps = append(maps, moreMaps...)
-	maps = routeAudio(&graph, maps, request.Settings.Audio, plan.mixedSamples)
+	maps := append([]string{"[vout]"}, audioMaps...)
 	return graph.String(), maps, inputs
 }
 

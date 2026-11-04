@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"video-editor/internal/cut"
 	"video-editor/internal/domain"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/ffmpeg"
@@ -36,6 +37,7 @@ type ExportPlan struct {
 	streams       []StreamMapping
 	video         probe.Video
 	videoTimeBase domain.Rational
+	copyVideo     *cut.CopyPlan
 }
 
 type Update struct {
@@ -81,7 +83,11 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range []string{profile.VideoEncoder, "wrapped_avframe", "pcm_s32le"} {
+	encoders := []string{"wrapped_avframe", "pcm_s32le"}
+	if request.Settings.Mode != domain.Hybrid {
+		encoders = append(encoders, profile.VideoEncoder)
+	}
+	for _, name := range encoders {
 		if !hasCapability(report.Capabilities.Encoders, name) {
 			return nil, fmt.Errorf("required encoder %s is unavailable", name)
 		}
@@ -139,16 +145,19 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 				return nil, errors.New("source video is missing its time base")
 			}
 			p.videoTimeBase = *source.TimeBase
-			if source.Video.Width <= 0 || source.Video.Height <= 0 || profile.Resolution.Source() && (source.Video.Width%2 != 0 || source.Video.Height%2 != 0) {
+			if request.Settings.Mode != domain.Hybrid && (source.Video.Width <= 0 || source.Video.Height <= 0 || profile.Resolution.Source() && (source.Video.Width%2 != 0 || source.Video.Height%2 != 0)) {
 				return nil, errors.New("source-sized 4:2:0 output requires even source dimensions; select an output resolution to resize")
 			}
-			if !slices.Contains([]string{"yuv420p", "nv12"}, source.Video.PixelFormat) || source.Video.ColorTransfer == "smpte2084" || source.Video.ColorTransfer == "arib-std-b67" {
+			if request.Settings.Mode != domain.Hybrid && (!slices.Contains([]string{"yuv420p", "nv12"}, source.Video.PixelFormat) || source.Video.ColorTransfer == "smpte2084" || source.Video.ColorTransfer == "arib-std-b67") {
 				return nil, errors.New("initial software profiles support 8-bit 4:2:0 SDR sources")
 			}
-			if profile.VideoEncoder == "libx265" && profile.Resolution.Source() && min(source.Video.Width, source.Video.Height) < 16 {
+			if request.Settings.Mode != domain.Hybrid && profile.VideoEncoder == "libx265" && profile.Resolution.Source() && min(source.Video.Width, source.Video.Height) < 16 {
 				return nil, errors.New("HEVC requires dimensions of at least 16 pixels")
 			}
 			mapping.OutputCodec = profile.videoCodec()
+			if request.Settings.Mode == domain.Hybrid {
+				mapping.OutputCodec = source.Codec
+			}
 		} else if err := describeAudio(&mapping, source.Audio, profile.AudioEncoder, rates, request.Settings.Audio); err != nil {
 			return nil, err
 		}
@@ -159,6 +168,11 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	}
 	if err := p.prepareAudioOutput(request.Settings.Audio, rates); err != nil {
 		return nil, err
+	}
+	if request.Settings.Mode == domain.Hybrid {
+		if err := p.prepareCopiedVideo(ctx, request, *metadata.Duration); err != nil {
+			return nil, err
+		}
 	}
 	if err := p.plan.configureFilters(request, profile.Resolution, p.videoTimeBase, p.frameRateHint(), p.video.ColorRange == "pc"); err != nil {
 		return nil, err
@@ -208,6 +222,9 @@ func sameSource(path string, identity os.FileInfo) bool {
 func Export(parent context.Context, p *ExportPlan, destination string, notify func(Update)) (result Result, err error) {
 	if p == nil {
 		return result, errors.New("prepare software export first")
+	}
+	if p.copyVideo != nil {
+		return p.exportHybrid(parent, destination, notify)
 	}
 	if err := p.checkSource(); err != nil {
 		return result, err
@@ -363,7 +380,6 @@ func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Worksp
 func (p *ExportPlan) outputArguments(profile Profile, pass int, statsPath string) []string {
 	arguments := append(p.plan.filterArguments(p.resources.Threads), profile.videoArguments(p.resources.Threads, pass, p.frameRateHint(), statsPath)...)
 	arguments = append(arguments, profile.audioArguments()...)
-	arguments = append(arguments, "-map_metadata", "-1", "-map_chapters", "-1", "-avoid_negative_ts", "disabled")
 	for _, property := range [][2]string{{"-color_range", p.video.ColorRange}, {"-colorspace", p.video.ColorSpace}, {"-color_primaries", p.video.ColorPrimaries}, {"-color_trc", p.video.ColorTransfer}} {
 		if property[1] != "" && property[1] != "unknown" {
 			arguments = append(arguments, property[0], property[1])
@@ -376,6 +392,11 @@ func (p *ExportPlan) outputArguments(profile Profile, pass int, statsPath string
 		}
 		arguments = append(arguments, "-bsf:v", fmt.Sprintf("%s_metadata=video_full_range_flag=%d", p.profile.videoCodec(), fullRange))
 	}
+	return p.muxArguments(arguments)
+}
+
+func (p *ExportPlan) muxArguments(arguments []string) []string {
+	arguments = append(arguments, "-map_metadata", "-1", "-map_chapters", "-1", "-avoid_negative_ts", "disabled")
 	for _, stream := range p.streams {
 		if stream.Kind == "audio" {
 			arguments = append(arguments, fmt.Sprintf("-ar:%d", stream.OutputIndex), fmt.Sprint(stream.SampleRate), fmt.Sprintf("-ac:%d", stream.OutputIndex), fmt.Sprint(stream.Channels))
@@ -392,7 +413,7 @@ func (p *ExportPlan) outputArguments(profile Profile, pass int, statsPath string
 		format = "matroska"
 	} else {
 		arguments = append(arguments, "-movie_timescale", fmt.Sprint(ffmpegTimeScale))
-		if p.profile.VideoEncoder == "libx265" {
+		if p.plan.mode != domain.Hybrid && p.profile.VideoEncoder == "libx265" {
 			arguments = append(arguments, "-tag:v", "hvc1")
 		}
 	}

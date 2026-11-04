@@ -33,7 +33,7 @@ func (v *Preview) resetTrim() {
 	}
 	v.trim.accept = false
 	v.trim.error = ""
-	if v.picker != nil && v.picker.save && v.picker.saveMode != domain.Reencode {
+	if v.picker != nil && v.picker.save && v.picker.saveMode == domain.StreamCopy {
 		C.picker_cancel(v.picker.native)
 	}
 }
@@ -61,7 +61,7 @@ func (v *Preview) prepareAllRanges() {
 
 func (v *Preview) prepareCopy(all bool) {
 	if v.copyBlockedByAudioEdits(all) {
-		v.trim.error = "Audio edits and mixing require Precise / Re-encode."
+		v.trim.error = "Audio edits and mixing require Hybrid or Precise / Re-encode."
 		return
 	}
 	if v.encoding.worker != nil && v.encoding.worker.Snapshot().Busy {
@@ -180,7 +180,7 @@ func (v *Preview) DrawTrimControls() {
 		imgui.EndDisabled()
 	}
 	if v.copyBlockedByAudioEdits(true) {
-		imgui.TextWrapped("Audio edits and mixing require Precise / Re-encode.")
+		imgui.TextWrapped("Audio edits and mixing require Hybrid or Precise / Re-encode.")
 	}
 	if v.trim.worker != nil {
 		s = v.trim.worker.Snapshot()

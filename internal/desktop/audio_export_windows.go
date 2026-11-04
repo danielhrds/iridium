@@ -6,6 +6,7 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/probe"
+	"video-editor/internal/reencode"
 )
 
 func (v *Preview) drawAudioExportSettings(metadata probe.Metadata) bool {
@@ -75,4 +76,43 @@ func (v *Preview) drawAudioExportSettings(metadata probe.Metadata) bool {
 		imgui.TextDisabled("No audio tracks.")
 	}
 	return changed
+}
+
+func (v *Preview) drawAudioCodecSettings() (changed, manual bool) {
+	e := &v.encoding
+	if selected, ok := choice("Audio codec", e.profile.AudioName(), []string{"AAC", "PCM 16-bit"}); ok {
+		e.profile.AudioEncoder = "aac"
+		if selected == "PCM 16-bit" {
+			e.profile.AudioEncoder = "pcm_s16le"
+		}
+		changed = true
+	}
+	imgui.BeginDisabledV(e.profile.AudioEncoder != "aac")
+	if integerField("Audio kbit/s per stream", &e.profile.AudioKbps) {
+		changed, manual = true, true
+	}
+	imgui.EndDisabled()
+	return
+}
+
+func (v *Preview) drawHybridSettings() {
+	e := &v.encoding
+	imgui.TextWrapped("Copies video without re-encoding; encodes audio edits and mixing. Cuts require verified video boundaries.")
+	if e.fps != 0 || e.limitSize || !e.profile.Resolution.Source() {
+		imgui.TextWrapped("Hybrid requires Source FPS, Source resolution and no size limit.")
+		if imgui.Button("Use Source video settings") {
+			e.fps, e.limitSize, e.customResolution = 0, false, false
+			e.profile.Resolution = reencode.Resolution{}
+			v.encodeSettingsChanged()
+		}
+	}
+	changed, _ := v.drawAudioCodecSettings()
+	if v.drawAudioExportSettings(v.Source().Metadata) {
+		changed = true
+		v.resetCutAnalysis()
+		v.resetTrim()
+	}
+	if changed {
+		v.encodeSettingsChanged()
+	}
 }

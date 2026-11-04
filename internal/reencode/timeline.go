@@ -210,8 +210,8 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 					return result, errors.New("software output changed source color metadata")
 				}
 			}
-		} else if stream.Audio == nil || stream.Audio.SampleRate == nil || *stream.Audio.SampleRate != expected.SampleRate || stream.Audio.Channels != expected.Channels || expected.Layout != "" && stream.Audio.EffectiveLayout() != expected.Layout {
-			return result, fmt.Errorf("software output changed audio #%d format: got %+v, expected %d Hz, %d channels, layout %q", expected.OutputIndex, stream.Audio, expected.SampleRate, expected.Channels, expected.Layout)
+		} else if e := verifyAudioFormat(stream, expected); e != nil {
+			return result, e
 		}
 	}
 	reference, err := openTimeline(referencePath, len(p.streams))
@@ -290,20 +290,8 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 				return result, fmt.Errorf("encoded video frame #%d changed presentation time", actualBounds[0].count)
 			}
 		} else {
-			rate := p.streams[frame.stream].SampleRate
-			if stream.rate != rate {
-				return result, errors.New("decoded output changed audio sample rate")
-			}
-			position, e := domain.RescaleTicks(frame.pts, stream.base, domain.Rational{Numerator: 1, Denominator: rate})
-			if e != nil {
+			if e := verifyAudioFrame(frame, stream, metadata.Streams[frame.stream], p.streams[frame.stream].SampleRate, actualBounds[frame.stream].samples); e != nil {
 				return result, e
-			}
-			tolerance, e := domain.RescaleTicks(1, *metadata.Streams[frame.stream].TimeBase, domain.Rational{Numerator: 1, Denominator: rate})
-			if e != nil {
-				return result, e
-			}
-			if !nearTicks(position, actualBounds[frame.stream].samples, tolerance+1) {
-				return result, fmt.Errorf("encoded audio #%d has discontinuous presentation timing", frame.stream)
 			}
 		}
 		if e := observeDecoded(&actualBounds[frame.stream], frame, stream); e != nil {

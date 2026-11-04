@@ -20,7 +20,7 @@ import (
 
 const (
 	Extension = ".veproj"
-	version   = 7
+	version   = 8
 	maxBytes  = 4 << 20
 )
 

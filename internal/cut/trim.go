@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"video-editor/internal/domain"
-	"video-editor/internal/exportfile"
-	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 )
@@ -255,75 +253,14 @@ type TrimResult struct {
 	Ranges   []JoinedRange
 }
 
-func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, destination string, acceptAdjusted bool, status func(string)) (result TrimResult, err error) {
+func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, destination string, acceptAdjusted bool, status func(string)) (TrimResult, error) {
 	if plan == nil {
-		return result, errors.New("prepare an export first")
+		return TrimResult{}, errors.New("prepare an export first")
 	}
 	if plan.Adjusted && !acceptAdjusted {
-		return result, errors.New("accept the displayed packet-boundary adjustments before exporting")
+		return TrimResult{}, errors.New("accept the displayed packet-boundary adjustments before exporting")
 	}
-	if err = plan.checkSource(); err != nil {
-		return result, err
-	}
-	destination, err = exportfile.ResolveDestination(destination, "."+string(plan.request.Settings.Container))
-	if err != nil {
-		return result, err
-	}
-	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
-	defer cancel()
-	encoder, err := mediatools.DiscoverFFmpeg(ctx, tools.FFmpeg)
-	if err != nil {
-		return result, err
-	}
-	probeTool, err := mediatools.DiscoverFFprobe(ctx, tools.FFprobe)
-	if err != nil {
-		return result, err
-	}
-	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
-	if err != nil {
-		return result, err
-	}
-	defer func() { err = errors.Join(err, workspace.Close()) }()
-	references, err := buildPacketReferences(ctx, probeTool.Path, workspace.Directory(), []*TrimPlan{plan})
-	if err != nil {
-		return result, err
-	}
-	defer func() { err = errors.Join(err, references.Close()) }()
-	if status != nil {
-		status("Copying selected streams...")
-	}
-	container := plan.request.Settings.Container
-	output, err := workspace.Run(ctx, ffmpeg.Request{Executable: encoder.Path, Arguments: plan.arguments(container), OutputName: "trim." + string(container)})
-	if err != nil {
-		return result, err
-	}
-	if status != nil {
-		status("Checking exported packets and playback...")
-	}
-	scanner := copiedPacketScanner{workspace: workspace, ffmpeg: encoder.Path, ffprobe: probeTool.Path}
-	metadata, err := probe.Read(ctx, scanner.ffprobe, output.OutputPath)
-	if err != nil {
-		return result, err
-	}
-	result, err = plan.verifyMetadata(ctx, scanner, output.OutputPath, metadata, references, 0)
-	if err != nil {
-		return TrimResult{}, err
-	}
-	_, err = workspace.Run(ctx, ffmpeg.Request{Executable: encoder.Path, Arguments: []string{"-v", "error", "-xerror", "-err_detect", "explode", "-threads", "2", "-protocol_whitelist", "file", "-i", output.OutputPath, "-map", "0:v", "-map", "0:a?", "-f", "null"}, OutputName: "decode-check.null"})
-	if err != nil {
-		return TrimResult{}, fmt.Errorf("export decoding failed: %w", err)
-	}
-	if err = plan.checkSource(); err != nil {
-		return TrimResult{}, err
-	}
-	if err = ctx.Err(); err != nil {
-		return TrimResult{}, err
-	}
-	if err = exportfile.Publish(output.OutputPath, destination); err != nil {
-		return TrimResult{}, err
-	}
-	result.Path = destination
-	return result, nil
+	return exportVideo(parent, tools, &CopyPlan{trim: plan}, destination, status)
 }
 
 func (p *TrimPlan) arguments(container domain.Container) []string {
@@ -452,7 +389,7 @@ func (p *TrimPlan) verifyMetadata(ctx context.Context, scanner copiedPacketScann
 		return nil
 	}
 	var err error
-	if matroska {
+	if matroska && !scanner.videoOnly {
 		err = probe.ScanPacketHashes(ctx, scanner.ffprobe, path, visit)
 	} else {
 		err = scanner.scan(ctx, path, metadata, visit)

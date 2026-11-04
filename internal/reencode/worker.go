@@ -87,6 +87,9 @@ func (w *Worker) Prepare(request domain.ExportRequest, profile Profile, resource
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
 	w.state = State{Busy: true, Preparing: true, Progress: Update{Stage: "Preparing software export"}}
+	if request.Settings.Mode == domain.Hybrid {
+		w.state.Progress.Stage = "Preparing hybrid export"
+	}
 	w.jobs <- encoderJob{ctx: ctx, request: request, profile: profile, resources: resources}
 	return true
 }
@@ -101,6 +104,9 @@ func (w *Worker) Export(destination string) bool {
 	w.cancel = cancel
 	plan := w.state.Plan
 	w.state = State{Busy: true, Exporting: true, Plan: plan, Progress: Update{Stage: "Starting software export"}}
+	if plan.plan.mode == domain.Hybrid {
+		w.state.Progress.Stage = "Starting hybrid export"
+	}
 	w.jobs <- encoderJob{ctx: ctx, plan: plan, destination: destination}
 	return true
 }
