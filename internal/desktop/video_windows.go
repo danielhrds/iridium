@@ -128,6 +128,7 @@ func (v *Preview) update(skip bool) {
 	v.updateTransport()
 	v.updateSequencePlayback()
 	v.updateSequenceStep()
+	v.syncPreviewAudio()
 	if v.state.Error != "" {
 		v.fail(errors.New(v.state.Error))
 	}
@@ -202,6 +203,9 @@ func (v *Preview) presented() {
 		v.submitted = false
 	}
 	if v.ready && v.state.Loaded && !v.playing {
+		if v.project.startPaused && (v.state.AudioEdit < v.timeline.audioRequest || v.player.Moving()) {
+			return
+		}
 		v.playing = true
 		if v.project.startPaused {
 			v.project.startPaused = false

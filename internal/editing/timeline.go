@@ -62,11 +62,19 @@ func (t *Timeline) refresh() bool {
 	return t.err == nil
 }
 
-func (t *Timeline) replace(first, last int, ranges []domain.TimeRange) {
+func (t *Timeline) fragment(index int, start, end time.Duration) segment {
+	clip := segment{TimeRange: domain.TimeRange{Start: timestamp(start), End: timestamp(end)}}
+	if !t.segments.WholeSource() {
+		clip.muted = t.segments.items[index].muted
+	}
+	return clip
+}
+
+func (t *Timeline) replace(first, last int, ranges []segment) {
 	s := t.segments
 	s.record()
 	if s.WholeSource() {
-		s.items = append(make([]domain.TimeRange, 0, len(ranges)), ranges...)
+		s.items = append(make([]segment, 0, len(ranges)), ranges...)
 	} else {
 		s.items = slices.Replace(s.items, first, last, ranges...)
 	}
@@ -85,9 +93,9 @@ func (t *Timeline) Split(position time.Duration) (right int, changed bool) {
 	if position <= clip.Start || position >= clip.End {
 		return 0, false
 	}
-	t.replace(index, index+1, []domain.TimeRange{
-		{Start: timestamp(clip.SourceStart), End: timestamp(source)},
-		{Start: timestamp(source), End: timestamp(clip.SourceEnd)},
+	t.replace(index, index+1, []segment{
+		t.fragment(index, clip.SourceStart, source),
+		t.fragment(index, source, clip.SourceEnd),
 	})
 	return index + 1, true
 }
@@ -100,14 +108,14 @@ func (t *Timeline) DeleteRange(start, end time.Duration) bool {
 	}
 	first, last := t.Visible(start, end)
 	left, right := t.At(first), t.At(last-1)
-	var kept [2]domain.TimeRange
+	var kept [2]segment
 	n := 0
 	if start > left.Start {
-		kept[n] = domain.TimeRange{Start: timestamp(left.SourceStart), End: timestamp(left.SourceStart + (start - left.Start))}
+		kept[n] = t.fragment(first, left.SourceStart, left.SourceStart+(start-left.Start))
 		n++
 	}
 	if end < right.End {
-		kept[n] = domain.TimeRange{Start: timestamp(right.SourceStart + (end - right.Start)), End: timestamp(right.SourceEnd)}
+		kept[n] = t.fragment(last-1, right.SourceStart+(end-right.Start), right.SourceEnd)
 		n++
 	}
 	t.replace(first, last, kept[:n])
@@ -138,7 +146,7 @@ func (t *Timeline) Trim(index int, start, end time.Duration) bool {
 	if start < lo || end > hi || start >= end || start == clip.SourceStart && end == clip.SourceEnd {
 		return false
 	}
-	t.replace(index, index+1, []domain.TimeRange{{Start: timestamp(start), End: timestamp(end)}})
+	t.replace(index, index+1, []segment{t.fragment(index, start, end)})
 	return true
 }
 

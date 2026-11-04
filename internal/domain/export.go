@@ -107,6 +107,15 @@ func (request ExportRequest) Validate() error {
 
 		seen[index] = true
 	}
+	if request.Settings.Mode == StreamCopy {
+		for _, clip := range request.Project.Clips {
+			for _, stream := range clip.MutedAudio {
+				if seen[stream] {
+					return errors.New("audio mutes require re-encoding")
+				}
+			}
+		}
+	}
 
 	return nil
 }

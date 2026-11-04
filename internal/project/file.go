@@ -13,13 +13,14 @@ import (
 	"strings"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/editing"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/reencode"
 )
 
 const (
 	Extension = ".veproj"
-	version   = 1
+	version   = 2
 	maxBytes  = 4 << 20
 )
 
@@ -30,6 +31,7 @@ type Document struct {
 	Selection domain.TimeRange   `json:"selection"`
 	Selected  int                `json:"selected_clip"`
 	Export    Export             `json:"export"`
+	Audio     editing.AudioMutes `json:"audio_mutes,omitzero"`
 }
 
 type Export struct {
@@ -98,7 +100,7 @@ func Read(path string) (Document, error) {
 	if err := json.Unmarshal(data, &header); err != nil {
 		return Document{}, err
 	}
-	if header.Version != version {
+	if header.Version != 1 && header.Version != version {
 		return Document{}, fmt.Errorf("unsupported project version %d", header.Version)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))

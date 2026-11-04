@@ -40,6 +40,8 @@ type State struct {
 	EOF, Moving                                 bool
 	CompletedMove                               uint64
 	ControlError                                string
+	AudioError                                  string
+	AudioEdit                                   uint64
 }
 
 type Options struct {
@@ -60,6 +62,8 @@ type Player struct {
 	clientMu            sync.Mutex
 	client              *C.video_client
 	transport           transport
+	audioEdit           atomic.Pointer[audioEditRequest]
+	audioEditID         atomic.Uint64
 	ownsLibrary         bool
 }
 
@@ -283,6 +287,7 @@ func (p *Player) worker() {
 	var native C.video_state
 	started, stopping := false, false
 	var controls transportWorker
+	var audio audioWorker
 	for p.context.Err() == nil {
 		if p.stop.Swap(false) {
 			stopping = true
@@ -360,12 +365,26 @@ func (p *Player) worker() {
 		}
 		// Drain earlier events before associating restart/position with a new command.
 		if !stopping && s.Loaded && polled < C.VIDEO_EVENT_BATCH_LIMIT {
+			if !s.Seeking && controls.move.id == 0 {
+				if request := p.audioEdit.Swap(nil); request != nil {
+					s.AudioError = ""
+					changed, err := audio.apply(client, request.edit)
+					if err != nil {
+						s.AudioError = err.Error()
+					}
+					if changed && s.HasPosition && s.Seekable && !s.EOF {
+						p.transport.restorePosition(s.Position)
+					}
+					s.AudioEdit = request.id
+				}
+			}
 			controls.update(p, client, &native, &s)
 		}
 		s.Moving, s.CompletedMove = p.transport.status()
 		p.publish(s)
 		controlsReady := !stopping && s.Loaded && controls.ready(p, s)
-		if p.context.Err() == nil && !p.begin.Load() && !p.resume.Load() && !p.stop.Load() && !controlsReady {
+		audioReady := !stopping && s.Loaded && !s.Seeking && controls.move.id == 0 && p.audioEdit.Load() != nil
+		if p.context.Err() == nil && !p.begin.Load() && !p.resume.Load() && !p.stop.Load() && !controlsReady && !audioReady {
 			if C.video_wait(client, ^C.uint(0)) != 0 {
 				fail(errors.New("libmpv wake event failed"))
 				return

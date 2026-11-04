@@ -261,10 +261,10 @@ func TestRejectedTimelineEditsPreservePendingRedo(t *testing.T) {
 
 func BenchmarkTimelineVisible(b *testing.B) {
 	const count = 100000
-	segments := Segments{items: make([]domain.TimeRange, count)}
+	segments := Segments{items: make([]segment, count)}
 	for index := range count {
 		start := time.Duration(count-index-1) * 2 * time.Second
-		segments.items[index] = domain.TimeRange{Start: timestamp(start), End: timestamp(start + time.Second)}
+		segments.items[index].TimeRange = domain.TimeRange{Start: timestamp(start), End: timestamp(start + time.Second)}
 	}
 	var timeline Timeline
 	timeline.Sync(&segments, 2*count*time.Second)

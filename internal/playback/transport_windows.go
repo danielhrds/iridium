@@ -97,7 +97,7 @@ func (w *transportWorker) update(p *Player, client *C.video_client, native *C.vi
 				p.transport.finishMove(move.id)
 				move = moveRequest{}
 			}
-		} else if w.end > 0 && !setEnd(0) {
+		} else if !move.keepRange && w.end > 0 && !setEnd(0) {
 			p.transport.finishMove(move.id)
 			move = moveRequest{}
 		}

@@ -116,7 +116,7 @@ func (plan *Plan) configureFilters(request domain.ExportRequest, resolution Reso
 			return fmt.Errorf("segment %d contains no video timestamp at the source precision", i+1)
 		}
 	}
-	plan.filterGraph, plan.outputMaps, plan.inputArguments = buildFilterGraph(request.VideoStream, request.AudioStreams, plan.inputPath, plan.segments, plan.cadence, resolution, videoBase, cuts)
+	plan.filterGraph, plan.outputMaps, plan.inputArguments = buildFilterGraph(request, plan.inputPath, plan.segments, plan.cadence, resolution, videoBase, cuts)
 	return nil
 }
 
@@ -214,7 +214,8 @@ func planSegments(clips []domain.Clip) ([]Segment, error) {
 	return segments, nil
 }
 
-func buildFilterGraph(videoStream int, audioStreams []int, path string, segments []Segment, cadence *VideoCadence, resolution Resolution, videoBase domain.Rational, cuts [][2]int64) (string, []string, []string) {
+func buildFilterGraph(request domain.ExportRequest, path string, segments []Segment, cadence *VideoCadence, resolution Resolution, videoBase domain.Rational, cuts [][2]int64) (string, []string, []string) {
+	videoStream, audioStreams := request.VideoStream, request.AudioStreams
 	var graph strings.Builder
 	var inputs []string
 	input := 0
@@ -230,7 +231,11 @@ func buildFilterGraph(videoStream int, audioStreams []int, path string, segments
 		}
 		inputs = append(inputs, "-t", end, "-vn", "-protocol_whitelist", "file", "-i", path)
 		for audio, stream := range audioStreams {
-			fmt.Fprintf(&graph, "[%d:%d]atrim=start=%s:end=%s,asettb=AVTB,asetpts=PTS-(%d)+(%d)[aseg%d_%d];", input, stream, start, end, segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index, audio)
+			fmt.Fprintf(&graph, "[%d:%d]atrim=start=%s:end=%s", input, stream, start, end)
+			if slices.Contains(request.Project.Clips[index].MutedAudio, stream) {
+				graph.WriteString(",volume=0")
+			}
+			fmt.Fprintf(&graph, ",asettb=AVTB,asetpts=PTS-(%d)+(%d)[aseg%d_%d];", segment.InputRange.Start.Ticks, segment.OutputRange.Start.Ticks, index, audio)
 		}
 		input++
 	}

@@ -45,6 +45,8 @@ func TestProjectReopenAndLocate(t *testing.T) {
 			}
 		}
 		v.loadSegment(1)
+		v.segments.list.ToggleAudioMute(-1, 1)
+		v.segments.list.ToggleAudioMute(0, 1)
 		kept, selected = v.segments.list.Ranges(), v.selection.rangeValue.interval
 		v.encoding.initialize()
 		v.encoding.mode, v.encoding.fps, v.cuts.format = domain.Reencode, 30, domain.MKV
@@ -72,7 +74,8 @@ func TestProjectReopenAndLocate(t *testing.T) {
 			return v.project.task == nil && v.controlsAvailable() && v.state.Paused &&
 				v.state.Position == time.Second && !v.state.Moving
 		})
-		if v.Source().Path != original || !slices.Equal(v.segments.list.Ranges(), kept) || v.selection.rangeValue.interval != selected {
+		if v.Source().Path != original || !slices.Equal(v.segments.list.Ranges(), kept) || v.selection.rangeValue.interval != selected ||
+			!v.segments.list.TrackMuted(1) || !v.segments.list.ClipMuted(0, 1) || v.segments.list.ClipMuted(1, 1) {
 			t.Fatalf("reopening did not restore the original edit: %s", v.project.status)
 		}
 	})

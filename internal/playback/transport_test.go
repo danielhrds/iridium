@@ -7,6 +7,28 @@ import (
 	"time"
 )
 
+func TestRestorePositionPreservesRangeAndYieldsToUserSeek(t *testing.T) {
+	var control transport
+	id := control.playRange(time.Second, 3*time.Second)
+	_, active := control.take(true, true)
+	control.finishMove(active.id)
+	control.restorePosition(2 * time.Second)
+	if rangeID, end := control.requestedRange(); rangeID != id || end != 3*time.Second {
+		t.Fatalf("position restore changed the playback range: %d / %s", rangeID, end)
+	}
+	_, restore := control.take(true, true)
+	if !restore.keepRange || restore.position != 2*time.Second {
+		t.Fatalf("position restore was not queued: %+v", restore)
+	}
+	control.finishMove(restore.id)
+	seek := control.seek(4 * time.Second)
+	control.restorePosition(2 * time.Second)
+	_, move := control.take(true, true)
+	if move.id != seek || move.keepRange || move.position != 4*time.Second {
+		t.Fatalf("position restore replaced the user's seek: %+v", move)
+	}
+}
+
 func TestTransportRetainsLatestSeek(t *testing.T) {
 	var control transport
 	first := control.seek(time.Second)

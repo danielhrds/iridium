@@ -173,10 +173,12 @@ func (p *projectLoad) inspect(ctx context.Context, ffprobe string) error {
 	}
 	var video bool
 	audio := make(map[int]bool)
+	var audioStreams []int
 	for _, stream := range p.metadata.Streams {
 		video = video || stream.Video != nil && !stream.Video.AttachedPicture
 		if stream.Audio != nil {
 			audio[stream.Index] = true
+			audioStreams = append(audioStreams, stream.Index)
 		}
 	}
 	if !video {
@@ -191,6 +193,9 @@ func (p *projectLoad) inspect(ctx context.Context, ffprobe string) error {
 	duration := *p.metadata.Duration
 	p.segments, err = editing.RestoreSegments(p.document.Ranges, duration)
 	if err != nil {
+		return err
+	}
+	if err := p.segments.RestoreAudioMutes(p.document.Audio, audioStreams); err != nil {
 		return err
 	}
 	p.selection.updateDuration(duration)
@@ -211,6 +216,7 @@ func (v *Preview) saveProject(path string) {
 	document := project.Document{
 		Source: s.Path, Ranges: v.segments.list.Ranges(), Selection: v.selection.rangeValue.interval,
 		Selected: min(v.segments.selected, v.segments.list.Len()-1),
+		Audio:    v.segments.list.AudioMutes(),
 		Export: project.Export{
 			Container: v.cuts.format, Mode: e.mode, Profile: e.profile, Preset: e.preset, FPS: e.fps,
 			LimitSize: e.limitSize, SizePresetMB: e.sizePresetMB, CustomSizeLimit: e.customSizeLimit, CustomMaxMB: e.customMaxMB,

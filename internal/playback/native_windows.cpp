@@ -51,6 +51,7 @@ struct video_client {
     API(mpv_initialize); API(mpv_set_wakeup_callback); API(mpv_command_async);
     API(mpv_wait_event); API(mpv_get_property);
     API(mpv_terminate_destroy); API(mpv_error_string); API(mpv_observe_property);
+    API(mpv_free_node_contents); API(mpv_set_property_string);
     API(mpv_render_context_create); API(mpv_render_context_set_update_callback);
     API(mpv_render_context_free); API(mpv_render_context_update);
     API(mpv_render_context_render); API(mpv_render_context_report_swap);
@@ -111,6 +112,7 @@ extern "C" video_client *video_client_open(const char *path,char *error,int capa
     LOAD(mpv_initialize); LOAD(mpv_set_wakeup_callback); LOAD(mpv_command_async);
     LOAD(mpv_wait_event); LOAD(mpv_get_property);
     LOAD(mpv_terminate_destroy); LOAD(mpv_error_string); LOAD(mpv_observe_property);
+    LOAD(mpv_free_node_contents); LOAD(mpv_set_property_string);
     LOAD(mpv_render_context_create); LOAD(mpv_render_context_set_update_callback);
     LOAD(mpv_render_context_free); LOAD(mpv_render_context_update);
     LOAD(mpv_render_context_render); LOAD(mpv_render_context_report_swap);
@@ -129,9 +131,19 @@ extern "C" video_client *video_client_open(const char *path,char *error,int capa
 extern "C" int video_option(video_client *c,const char *name,const char *value) {return c->mpv_set_option_string_fn(c->handle,name,value);}
 extern "C" int video_initialize(video_client *c) {
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
-    // Preserve audio-stream coverage without emitting sound during native validation.
-    int muted=c->mpv_set_option_string_fn(c->handle,"mute","yes");
-    if (muted<0) return muted;
+    wchar_t wide[MAX_PATH];
+    DWORD size = GetEnvironmentVariableW(L"VIDEO_EDITOR_TEST_AUDIO_PCM", wide, MAX_PATH);
+    int audio;
+    if (size > 0 && size < MAX_PATH) {
+        char file[4 * MAX_PATH];
+        if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, -1, file, sizeof(file), nullptr, nullptr))
+            return MPV_ERROR_INVALID_PARAMETER;
+        audio = c->mpv_set_option_string_fn(c->handle, "ao", "pcm");
+        if (audio >= 0) audio = c->mpv_set_option_string_fn(c->handle, "ao-pcm-file", file);
+    } else {
+        audio = c->mpv_set_option_string_fn(c->handle, "mute", "yes");
+    }
+    if (audio < 0) return audio;
 #endif
     int result=c->mpv_initialize_fn(c->handle);
     if (result<0) return result;
@@ -157,6 +169,45 @@ extern "C" int video_command(video_client *c,uint64_t request,const char *a,cons
     }
 #endif
     return c->mpv_command_async_fn(c->handle,request,args);
+}
+extern "C" int video_set_property(video_client *c, const char *name, const char *value) {
+    return c->mpv_set_property_string_fn(c->handle, name, value);
+}
+
+extern "C" int video_output_volume(video_client *c, double *volume) {
+    return c->mpv_get_property_fn(c->handle, "volume", MPV_FORMAT_DOUBLE, volume);
+}
+
+extern "C" int video_audio_tracks(video_client *c, video_audio_track *tracks, int capacity) {
+    mpv_node node = {};
+    int result = c->mpv_get_property_fn(c->handle, "track-list", MPV_FORMAT_NODE, &node);
+    if (result < 0) return result;
+    int count = 0;
+    if (node.format == MPV_FORMAT_NODE_ARRAY) {
+        for (int i = 0; i < node.u.list->num; ++i) {
+            const mpv_node &item = node.u.list->values[i];
+            if (item.format != MPV_FORMAT_NODE_MAP) continue;
+            video_audio_track track = {-1, -1, 0};
+            bool audio = false;
+            for (int j = 0; j < item.u.list->num; ++j) {
+                const char *key = item.u.list->keys[j];
+                const mpv_node &value = item.u.list->values[j];
+                if (!strcmp(key, "type") && value.format == MPV_FORMAT_STRING) audio = !strcmp(value.u.string, "audio");
+                if (!strcmp(key, "ff-index") && value.format == MPV_FORMAT_INT64) track.stream = value.u.int64;
+                if (!strcmp(key, "id") && value.format == MPV_FORMAT_INT64) track.id = value.u.int64;
+                if (!strcmp(key, "selected") && value.format == MPV_FORMAT_FLAG) track.selected = value.u.flag;
+            }
+            if (audio && track.id > 0) {
+                if (count == capacity) {
+                    count = MPV_ERROR_UNSUPPORTED;
+                    break;
+                }
+                tracks[count++] = track;
+            }
+        }
+    }
+    c->mpv_free_node_contents_fn(&node);
+    return count;
 }
 extern "C" void video_signal(video_client *c) {SetEvent(c->signal);}
 extern "C" int video_wait(video_client *c,unsigned milliseconds) {return (int)WaitForSingleObject(c->signal,milliseconds);}

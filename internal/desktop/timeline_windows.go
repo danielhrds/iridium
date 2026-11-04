@@ -28,6 +28,11 @@ type timelineControls struct {
 	audioGeneration uint64
 	audioPath       string
 	audioTracks     []timelineAudioTrack
+	audioAligned    bool
+	audioMonitor    int
+	previewAudio    previewAudioRevision
+	audioRequest    uint64
+	audioMenu       audioClipMenu
 }
 
 func (v *Preview) syncTimeline() {
@@ -99,14 +104,21 @@ func (v *Preview) DrawTimeline() {
 		span = u.viewport.span(duration)
 	}
 	imgui.EndDisabled()
+	v.drawAudioMonitor()
+	if v.state.AudioError != "" {
+		imgui.TextWrapped("Audio preview: " + v.state.AudioError)
+	}
 	imgui.Separator()
 	origin := imgui.CursorScreenPos()
 	width := max(1, imgui.ContentRegionAvail().X)
 	labelWidth := imgui.CalcTextSize("V1 Video").X + imgui.FrameHeight()
+	var muteWidth float32
 	if len(u.audioTracks) > 0 {
-		labelWidth = max(labelWidth, min(width/3, imgui.FrameHeight()*12))
+		muteWidth = imgui.CalcTextSize("Muted").X + 10
+		labelWidth = max(labelWidth+muteWidth, min(width/3, imgui.FrameHeight()*12))
 	}
 	left := origin.X + labelWidth
+	muteLeft := left - muteWidth
 	trackWidth := max(1, width-labelWidth)
 	rulerHeight := imgui.FrameHeight() * 1.5
 	markHeight := imgui.FrameHeight()
@@ -151,6 +163,7 @@ func (v *Preview) DrawTimeline() {
 		return left + float32(float64(position-u.viewport.start)/float64(span))*trackWidth
 	}
 	position := u.viewport.position(float64((mouse.X-left)/trackWidth), duration)
+	v.handleTimelineAudio(audio, mouse, muteLeft, left, position, hovered && available && focused, activated)
 	edge, clipIndex := selectionNone, -1
 	if (hovered || activated) && available && focused && mouse.X >= left {
 		radius := imgui.FrameHeight() / 3
@@ -216,7 +229,7 @@ func (v *Preview) DrawTimeline() {
 	if len(u.audioTracks) > 0 {
 		audio.clip(draw.ClipRectMin().Y, draw.ClipRectMax().Y, len(u.audioTracks))
 		if audio.first < audio.last {
-			drawTimelineAudioLabels(draw, u.audioTracks, audio, origin.X, left, origin.X+width)
+			v.drawTimelineAudioLabels(draw, audio, origin.X, muteLeft, left, origin.X+width)
 			audioColor = imgui.ColorU32Col(imgui.ColHeaderHovered)
 		}
 	}
@@ -283,6 +296,7 @@ func (v *Preview) DrawTimeline() {
 		draw.PopClipRect()
 	}
 	v.waveforms.draw(draw, u, audio, left, trackWidth, project)
+	v.drawMutedAudio(draw, audio, left, left+trackWidth, project)
 	if drag := u.trimDrag; drag.edge != selectionNone {
 		at := drag.clip.Start
 		if drag.edge == selectionIn {
@@ -328,6 +342,11 @@ func (v *Preview) DrawTimeline() {
 			index := int((mouse.Y - videoBottom) / audio.height)
 			if index < len(u.audioTracks) && imgui.BeginTooltip() {
 				imgui.TextUnformatted(u.audioTracks[index].detail)
+				if mouse.X >= muteLeft && mouse.X < left {
+					imgui.TextUnformatted("Click to toggle mute for the entire track.")
+				} else if mouse.X >= left {
+					imgui.TextUnformatted("Right-click to mute or unmute the audio clip.")
+				}
 				imgui.EndTooltip()
 			}
 		default:

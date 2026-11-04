@@ -29,6 +29,7 @@ type moveRequest struct {
 	position    time.Duration
 	end         time.Duration
 	approximate bool
+	keepRange   bool
 }
 
 type pauseRequest struct {
@@ -100,6 +101,17 @@ func (t *transport) seekWithPrecision(position time.Duration, approximate bool) 
 	t.move = moveRequest{id: t.sequence * 2, kind: moveSeek, position: position, approximate: approximate}
 	t.moving = true
 	return t.move.id
+}
+
+func (t *transport) restorePosition(position time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.moving {
+		return
+	}
+	t.sequence++
+	t.move = moveRequest{id: t.sequence * 2, kind: moveSeek, position: position, keepRange: true}
+	t.moving = true
 }
 
 func (t *transport) playRange(start, end time.Duration) uint64 {

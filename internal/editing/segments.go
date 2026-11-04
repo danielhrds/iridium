@@ -15,23 +15,45 @@ const historyLimit = 100
 // A nil sequence represents the unedited source. An explicitly empty sequence
 // is a timeline from which all clips were deleted.
 type Segments struct {
-	items        []domain.TimeRange
-	past, future [][]domain.TimeRange
-	total        time.Duration
-	revision     uint64
-	updating     bool
-	updateIndex  int
-	updateSaved  bool
+	items         []segment
+	trackMutes    []int
+	mutedClips    int
+	past, future  []segmentSnapshot
+	total         time.Duration
+	revision      uint64
+	audioRevision uint64
+	updating      bool
+	updateIndex   int
+	updateSaved   bool
 }
 
-func (s *Segments) Len() int                   { return len(s.items) }
-func (s *Segments) WholeSource() bool          { return s.items == nil }
-func (s *Segments) Empty() bool                { return len(s.items) == 0 && !s.WholeSource() }
-func (s *Segments) Duration() time.Duration    { return s.total }
-func (s *Segments) CanUndo() bool              { return len(s.past) > 0 }
-func (s *Segments) CanRedo() bool              { return len(s.future) > 0 }
-func (s *Segments) Ranges() []domain.TimeRange { return slices.Clone(s.items) }
-func (s *Segments) Revision() uint64           { return s.revision }
+type segment struct {
+	domain.TimeRange
+	muted []int
+}
+
+type segmentSnapshot struct {
+	items      []segment
+	trackMutes []int
+}
+
+func (s *Segments) Len() int                { return len(s.items) }
+func (s *Segments) WholeSource() bool       { return s.items == nil }
+func (s *Segments) Empty() bool             { return len(s.items) == 0 && !s.WholeSource() }
+func (s *Segments) Duration() time.Duration { return s.total }
+func (s *Segments) CanUndo() bool           { return len(s.past) > 0 }
+func (s *Segments) CanRedo() bool           { return len(s.future) > 0 }
+func (s *Segments) Ranges() []domain.TimeRange {
+	if s.WholeSource() {
+		return nil
+	}
+	ranges := make([]domain.TimeRange, len(s.items))
+	for index, clip := range s.items {
+		ranges[index] = clip.TimeRange
+	}
+	return ranges
+}
+func (s *Segments) Revision() uint64 { return s.revision }
 func (s *Segments) At(index int) (start, end time.Duration) {
 	r := s.items[index]
 	return time.Duration(r.Start.Ticks), time.Duration(r.End.Ticks)
@@ -42,7 +64,13 @@ func timestamp(value time.Duration) domain.Timestamp {
 }
 
 func RestoreSegments(ranges []domain.TimeRange, duration time.Duration) (Segments, error) {
-	segments := Segments{items: slices.Clone(ranges), revision: 1}
+	segments := Segments{revision: 1}
+	if ranges != nil {
+		segments.items = make([]segment, len(ranges))
+		for index, span := range ranges {
+			segments.items[index].TimeRange = span
+		}
+	}
 	sorted := slices.Clone(ranges)
 	slices.SortFunc(sorted, func(a, b domain.TimeRange) int { return cmp.Compare(a.Start.Ticks, b.Start.Ticks) })
 	var end int64
@@ -88,7 +116,7 @@ func (s *Segments) Add(start, end, duration time.Duration) error {
 		return err
 	}
 	s.record()
-	s.items = append(s.items, r)
+	s.items = append(s.items, segment{TimeRange: r})
 	s.total += end - start
 	return nil
 }
@@ -101,7 +129,7 @@ func (s *Segments) Update(index int, start, end, duration time.Duration) error {
 	if err != nil {
 		return err
 	}
-	if r == s.items[index] {
+	if r == s.items[index].TimeRange {
 		return nil
 	}
 	grouped := s.updating && s.updateIndex == index
@@ -111,7 +139,7 @@ func (s *Segments) Update(index int, start, end, duration time.Duration) error {
 	} else {
 		s.revision++
 	}
-	s.items[index] = r
+	s.items[index].TimeRange = r
 	s.recount()
 	return nil
 }
@@ -151,18 +179,22 @@ func (s *Segments) Move(from, to int) bool {
 }
 
 func (s *Segments) record() {
-	s.EndUpdate()
 	s.revision++
-	s.past = pushHistory(s.past, s.items)
+	s.saveHistory()
+}
+
+func (s *Segments) saveHistory() {
+	s.EndUpdate()
+	s.past = pushHistory(s.past, s)
 	s.future = nil
 }
 
-func pushHistory(history [][]domain.TimeRange, items []domain.TimeRange) [][]domain.TimeRange {
+func pushHistory(history []segmentSnapshot, s *Segments) []segmentSnapshot {
 	if len(history) == historyLimit {
 		copy(history, history[1:])
 		history = history[:historyLimit-1]
 	}
-	return append(history, slices.Clone(items))
+	return append(history, segmentSnapshot{items: slices.Clone(s.items), trackMutes: s.trackMutes})
 }
 
 func (s *Segments) Undo() bool {
@@ -171,11 +203,10 @@ func (s *Segments) Undo() bool {
 		return false
 	}
 	s.revision++
-	s.future = pushHistory(s.future, s.items)
-	s.items = s.past[len(s.past)-1]
-	s.past[len(s.past)-1] = nil
+	s.future = pushHistory(s.future, s)
+	s.restoreSnapshot(s.past[len(s.past)-1])
+	s.past[len(s.past)-1] = segmentSnapshot{}
 	s.past = s.past[:len(s.past)-1]
-	s.recount()
 	return true
 }
 
@@ -185,17 +216,25 @@ func (s *Segments) Redo() bool {
 		return false
 	}
 	s.revision++
-	s.past = pushHistory(s.past, s.items)
-	s.items = s.future[len(s.future)-1]
-	s.future[len(s.future)-1] = nil
+	s.past = pushHistory(s.past, s)
+	s.restoreSnapshot(s.future[len(s.future)-1])
+	s.future[len(s.future)-1] = segmentSnapshot{}
 	s.future = s.future[:len(s.future)-1]
-	s.recount()
 	return true
+}
+
+func (s *Segments) restoreSnapshot(snapshot segmentSnapshot) {
+	s.items, s.trackMutes = snapshot.items, snapshot.trackMutes
+	s.recount()
 }
 
 func (s *Segments) recount() {
 	s.total = 0
+	s.mutedClips = 0
 	for _, r := range s.items {
 		s.total += time.Duration(r.End.Ticks - r.Start.Ticks)
+		if len(r.muted) != 0 {
+			s.mutedClips++
+		}
 	}
 }

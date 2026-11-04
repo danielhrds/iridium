@@ -50,6 +50,17 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 	if got, err := Read(path); err != nil || got.Export.FPS != 60 {
 		t.Fatalf("cancelled save changed existing project: %+v, %v", got, err)
 	}
+	d.Version = 1
+	legacy, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, legacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Read(path); err != nil || got.Version != 1 || got.Audio.Tracks != nil || got.Audio.Clips != nil {
+		t.Fatalf("legacy project did not open without mutes: %+v, %v", got, err)
+	}
 	future := []byte(`{"version":99,"source":"video.mp4"}`)
 	if err := os.WriteFile(path, future, 0600); err != nil {
 		t.Fatal(err)

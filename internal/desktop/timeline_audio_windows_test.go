@@ -54,14 +54,14 @@ func TestTimelineEmbeddedAudioTracks(t *testing.T) {
 		}
 	}
 	v.loadSegment(1)
-	h.step()
-	frame := imgui.FrameHeight()
-	audioTop := u.rulerMax.Y + 5*frame
-	x1, x2 := u.rulerMin.X, u.rulerMax.X
-	seam := (x1 + x2) / 2
-	firstClip := (x1 + seam) / 2
-	secondClip := (seam + x2) / 2
+	var frame, audioTop, x1, firstClip, secondClip float32
 	h.afterDraw = func() {
+		frame = imgui.FrameHeight()
+		audioTop = u.rulerMax.Y + 5*frame
+		x1 = u.rulerMin.X
+		x2 := u.rulerMax.X
+		seam := (x1 + x2) / 2
+		firstClip, secondClip = (x1+seam)/2, (seam+x2)/2
 		for row := range u.audioTracks {
 			y := int(audioTop + (float32(row)+1)*1.5*frame - 4)
 			left, right := smokePixel(int(firstClip), y), smokePixel(int(secondClip), y)
@@ -136,6 +136,28 @@ func TestTimelineEmbeddedAudioTracks(t *testing.T) {
 	if len(w.wanted) != 3 || &w.wanted[0] != requests || w.dataRevision != revision {
 		t.Fatal("zoom or reordering requested new waveform data for the same source tiles")
 	}
+	mouse.position = imgui.Vec2{X: x1 - 10, Y: audioTop + .75*frame}
+	h.step()
+	mouse.down = true
+	h.step()
+	mouse.down = false
+	h.step()
+	if !v.segments.list.TrackMuted(1) || v.segments.list.TrackMuted(2) {
+		t.Fatal("the row mute affected the wrong track")
+	}
+	mouse.position.X = secondClip
+	h.step()
+	pointer := h.input
+	h.input = func() {
+		pointer()
+		imgui.CurrentIO().AddMouseButtonEvent(int32(imgui.MouseButtonRight), true)
+	}
+	h.step()
+	if u.audioMenu.clip != 1 || u.audioMenu.stream != 1 || u.audioMenu.source != u.audioGeneration {
+		t.Fatalf("audio clip menu selected the wrong item: %+v", u.audioMenu)
+	}
+	h.input = nil
+	imgui.CurrentIO().AddMouseButtonEvent(int32(imgui.MouseButtonRight), false)
 	v.Open(silent)
 	h.wait(func() bool {
 		return v.controlsAvailable() && u.audioGeneration == v.Source().Generation && len(u.audioTracks) == 0 && len(w.cache) == 0

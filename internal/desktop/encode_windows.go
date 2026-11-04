@@ -109,6 +109,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 		return domain.ExportRequest{}, errors.New("load valid media before preparing export")
 	}
 	ranges := v.segments.list.Ranges()
+	firstClip := 0
 	if v.segments.list.Empty() {
 		return domain.ExportRequest{}, errors.New("the timeline is empty; keep a range before exporting")
 	}
@@ -119,6 +120,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 			return domain.ExportRequest{}, errors.New("select a kept range")
 		}
 		ranges = ranges[v.segments.selected : v.segments.selected+1]
+		firstClip = v.segments.selected
 	}
 	duration := domain.Timestamp{Ticks: int64(*s.Metadata.Duration), TimeBase: domain.Rational{Numerator: 1, Denominator: int64(time.Second)}}
 	asset := domain.Asset{ID: "source", Path: s.Path, Duration: &duration}
@@ -150,8 +152,17 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 		}
 	}
 	r.Project.Assets = []domain.Asset{asset}
+	hasMutes := v.segments.list.HasAudioMutes()
 	for n, span := range ranges {
-		r.Project.Clips = append(r.Project.Clips, domain.Clip{ID: fmt.Sprint(n), AssetID: asset.ID, Range: span})
+		clip := domain.Clip{ID: fmt.Sprint(n), AssetID: asset.ID, Range: span}
+		if hasMutes {
+			for _, stream := range r.AudioStreams {
+				if v.segments.list.TrackMuted(stream) || v.segments.list.ClipMuted(firstClip+n, stream) {
+					clip.MutedAudio = append(clip.MutedAudio, stream)
+				}
+			}
+		}
+		r.Project.Clips = append(r.Project.Clips, clip)
 	}
 	if err := r.Validate(); err != nil {
 		return r, err
