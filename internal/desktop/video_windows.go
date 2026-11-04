@@ -51,6 +51,7 @@ type Preview struct {
 	seekFinish    uint64
 	sequence      sequencePlayback
 	sequenceStep  sequenceStep
+	importedAudio importedAudioControls
 	selection     selectionControls
 	segments      segmentControls
 	cuts          cutControls
@@ -129,6 +130,7 @@ func (v *Preview) update(skip bool) {
 	v.updateSequencePlayback()
 	v.updateSequenceStep()
 	v.syncPreviewAudio()
+	v.updateImportedAudio(time.Now())
 	if v.state.Error != "" {
 		v.fail(errors.New(v.state.Error))
 	}
@@ -257,13 +259,16 @@ func (v *Preview) Draw() {
 	draw := imgui.WindowDrawList()
 	draw.PushClipRectV(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, true)
 	draw.AddRectFilled(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, 0xff000000)
-	draw.AddImageQuadV(*v.texture, points[0], points[1], points[2], points[3], imgui.Vec2{}, imgui.Vec2{X: 1}, imgui.Vec2{X: 1, Y: 1}, imgui.Vec2{Y: 1}, 0xffffffff)
+	if !v.inAudioTail() {
+		draw.AddImageQuadV(*v.texture, points[0], points[1], points[2], points[3], imgui.Vec2{}, imgui.Vec2{X: 1}, imgui.Vec2{X: 1, Y: 1}, imgui.Vec2{Y: 1}, 0xffffffff)
+	}
 	draw.PopClipRect()
 	imgui.Dummy(size)
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
 	v.cancelProject()
+	v.importedAudio.clear()
 	v.thumbnails.clear()
 	if v.thumbnails.worker != nil {
 		v.thumbnails.worker.close()
@@ -374,7 +379,7 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil {
+		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.importedAudio.retireDone() {
 			return err
 		}
 		if time.Now().After(deadline) {

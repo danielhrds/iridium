@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"video-editor/internal/domain"
 	"video-editor/internal/editing"
@@ -24,6 +25,11 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 		Container: domain.MKV, Mode: domain.Reencode, Profile: reencode.BuiltinProfiles()[1],
 		Preset: 1, FPS: 60, SizePresetMB: 50,
 	}}
+	audio := filepath.Join(dir, "áudio original.wav")
+	if err := os.WriteFile(audio, []byte("original audio"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.ImportedAudio = []domain.AudioReference{{Path: audio, Offset: -time.Second}}
 	ctx := context.Background()
 	for _, ranges := range [][]domain.TimeRange{nil, {}} {
 		d.Ranges = ranges
@@ -38,7 +44,8 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 		}
 		data, err := os.ReadFile(path)
 		var stored Document
-		if err != nil || json.Unmarshal(data, &stored) != nil || stored.Source != filepath.Base(video) {
+		if err != nil || json.Unmarshal(data, &stored) != nil || stored.Source != filepath.Base(video) ||
+			len(stored.ImportedAudio) != 1 || stored.ImportedAudio[0].Path != filepath.Base(audio) || d.ImportedAudio[0].Path != audio {
 			t.Fatalf("project did not store a relative reference: %+v, %v", stored, err)
 		}
 	}
@@ -51,6 +58,7 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 	if got, err := Read(path); err != nil || got.Export.FPS != 60 {
 		t.Fatalf("cancelled save changed existing project: %+v, %v", got, err)
 	}
+	d.ImportedAudio = nil
 	d.Version = 1
 	legacy, err := json.Marshal(d)
 	if err != nil {

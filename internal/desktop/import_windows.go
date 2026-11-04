@@ -34,6 +34,7 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata) {
 	v.resetEncode()
 	v.thumbnails.clear()
 	v.waveforms.clear()
+	v.importedAudio.clear()
 	if metadata == nil {
 		v.source.Load(path)
 	} else {

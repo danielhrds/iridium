@@ -30,9 +30,8 @@ func TestTimelineSequencePlayback(t *testing.T) {
 	h := newPreviewHarness(t, video)
 	h.capture = true
 	v := h.v
-	h.wait(func() bool { return v.controlsAvailable() && v.selection.rangeValue.ready() && !v.state.Paused })
-	v.player.SetPaused(true)
-	h.wait(func() bool { return v.state.Paused })
+	v.project.startPaused = true
+	h.wait(func() bool { return v.controlsAvailable() && v.selection.rangeValue.ready() && v.state.Paused })
 	const firstIn, split, firstOut = 3 * time.Second, 3200 * time.Millisecond, 3450 * time.Millisecond
 	const secondIn, secondOut = 500 * time.Millisecond, 900 * time.Millisecond
 	for _, bounds := range [][2]time.Duration{{firstIn, split}, {split, firstOut}, {secondIn, secondOut}} {

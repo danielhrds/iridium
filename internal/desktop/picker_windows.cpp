@@ -131,6 +131,10 @@ extern "C" int picker_show(file_picker *picker) {
         {L"Video files", L"*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.ts;*.mts;*.m2ts;*.mpg;*.mpeg;*.wmv"},
         {L"All files", L"*.*"}
     };
+    const COMDLG_FILTERSPEC audio_filters[] = {
+        {L"Audio files", L"*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.opus;*.wma;*.aiff;*.aif"},
+        {L"All files", L"*.*"}
+    };
     FILEOPENDIALOGOPTIONS options = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT;
     if (!picker->save) options |= FOS_FILEMUSTEXIST;
     if (picker->project == PROJECT_SAVE) options |= FOS_OVERWRITEPROMPT;
@@ -138,7 +142,7 @@ extern "C" int picker_show(file_picker *picker) {
     const COMDLG_FILTERSPEC output = {picker->mkv ? L"Matroska video" : L"MP4 video", picker->mkv ? L"*.mkv" : L"*.mp4"};
     const COMDLG_FILTERSPEC project = {L"Video editor project", L"*.veproj"};
     const bool project_file = picker->project == PROJECT_OPEN || picker->project == PROJECT_SAVE;
-    const COMDLG_FILTERSPEC *types = filters;
+    const COMDLG_FILTERSPEC *types = picker->project == PROJECT_IMPORT_AUDIO ? audio_filters : filters;
     UINT type_count = 2;
     const wchar_t *extension = nullptr;
     if (project_file) {
@@ -155,6 +159,7 @@ extern "C" int picker_show(file_picker *picker) {
     case PROJECT_OPEN: title = L"Open project"; break;
     case PROJECT_SAVE: title = L"Save project"; break;
     case PROJECT_LOCATE: title = L"Locate project video"; break;
+    case PROJECT_IMPORT_AUDIO: title = L"Import audio"; break;
     default: break;
     }
     if (SUCCEEDED(result)) result = picker->dialog->SetFileTypes(type_count, types);

@@ -55,6 +55,9 @@ func (v *Preview) cutRequest() (cut.Request, bool) {
 }
 
 func (v *Preview) copyBlockedByAudioEdits(all bool) bool {
+	if v.hasImportedAudioInExport(all) {
+		return true
+	}
 	segments := &v.segments.list
 	if segments.WholeSource() {
 		return segments.HasAudioEditsForClip(-1)

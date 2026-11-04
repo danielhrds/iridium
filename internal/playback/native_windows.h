@@ -23,7 +23,7 @@ typedef struct video_state {
 } video_state;
 video_client *video_client_open(const char *path, char *error, int capacity);
 int video_option(video_client *client, const char *name, const char *value);
-int video_initialize(video_client *client);
+int video_initialize(video_client *client, int audio_only);
 int video_command(video_client *client, uint64_t request, const char *a, const char *b, const char *c);
 int video_audio_tracks(video_client *client, video_audio_track *tracks, int capacity);
 int video_set_property(video_client *client, const char *name, const char *value);

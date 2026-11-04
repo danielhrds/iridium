@@ -20,19 +20,20 @@ import (
 
 const (
 	Extension = ".veproj"
-	version   = 3
+	version   = 4
 	maxBytes  = 4 << 20
 )
 
 type Document struct {
-	Version   int                `json:"version"`
-	Source    string             `json:"source"`
-	Ranges    []domain.TimeRange `json:"kept_ranges"`
-	Selection domain.TimeRange   `json:"selection"`
-	Selected  int                `json:"selected_clip"`
-	Export    Export             `json:"export"`
-	Audio     editing.AudioMutes `json:"audio_mutes,omitzero"`
-	Gains     editing.AudioGains `json:"audio_gains,omitzero"`
+	Version       int                     `json:"version"`
+	Source        string                  `json:"source"`
+	Ranges        []domain.TimeRange      `json:"kept_ranges"`
+	Selection     domain.TimeRange        `json:"selection"`
+	Selected      int                     `json:"selected_clip"`
+	Export        Export                  `json:"export"`
+	Audio         editing.AudioMutes      `json:"audio_mutes,omitzero"`
+	Gains         editing.AudioGains      `json:"audio_gains,omitzero"`
+	ImportedAudio []domain.AudioReference `json:"imported_audio,omitempty"`
 }
 
 type Export struct {
@@ -51,10 +52,16 @@ type Export struct {
 }
 
 func (d Document) validate() error {
-	if d.Source == "" || strings.ContainsRune(d.Source, 0) ||
-		(filepath.Separator == '\\' && strings.HasPrefix(filepath.ToSlash(d.Source), "//")) ||
-		(!filepath.IsAbs(d.Source) && !filepath.IsLocal(d.Source)) {
+	if !validMediaReference(d.Source) {
 		return errors.New("project has an invalid video reference")
+	}
+	if len(d.ImportedAudio) > domain.MaxImportedAudio {
+		return fmt.Errorf("project supports at most %d imported audio clips", domain.MaxImportedAudio)
+	}
+	for _, audio := range d.ImportedAudio {
+		if !validMediaReference(audio.Path) {
+			return errors.New("project has an invalid imported audio reference")
+		}
 	}
 	if d.Selected < -1 || d.Selected >= len(d.Ranges) {
 		return errors.New("project has an invalid selected clip")
@@ -71,6 +78,19 @@ func (d Document) validate() error {
 		return errors.New("project has an invalid output frame rate")
 	}
 	return nil
+}
+
+func validMediaReference(path string) bool {
+	return path != "" && !strings.ContainsRune(path, 0) &&
+		(filepath.Separator != '\\' || !strings.HasPrefix(filepath.ToSlash(path), "//")) &&
+		(filepath.IsAbs(path) || filepath.IsLocal(path))
+}
+
+func relativeMediaReference(projectPath, mediaPath string) string {
+	if relative, err := filepath.Rel(filepath.Dir(projectPath), mediaPath); err == nil && filepath.IsLocal(relative) {
+		return relative
+	}
+	return mediaPath
 }
 
 func Read(path string) (Document, error) {
@@ -116,6 +136,11 @@ func Read(path string) (Document, error) {
 	if !filepath.IsAbs(d.Source) {
 		d.Source = filepath.Join(filepath.Dir(path), d.Source)
 	}
+	for i, audio := range d.ImportedAudio {
+		if !filepath.IsAbs(audio.Path) {
+			d.ImportedAudio[i].Path = filepath.Join(filepath.Dir(path), audio.Path)
+		}
+	}
 	return d, nil
 }
 
@@ -133,6 +158,13 @@ func Save(ctx context.Context, path string, d Document) error {
 	d.Source, err = filepath.Abs(d.Source)
 	if err != nil {
 		return err
+	}
+	d.ImportedAudio = slices.Clone(d.ImportedAudio)
+	for i := range d.ImportedAudio {
+		d.ImportedAudio[i].Path, err = filepath.Abs(d.ImportedAudio[i].Path)
+		if err != nil {
+			return err
+		}
 	}
 	if err := d.validate(); err != nil {
 		return err
@@ -152,12 +184,18 @@ func Save(ctx context.Context, path string, d Document) error {
 		if !existing.Mode().IsRegular() || os.SameFile(original, existing) {
 			return errors.New("choose a project file separate from the original video")
 		}
+		for _, audio := range d.ImportedAudio {
+			if info, err := os.Stat(audio.Path); err == nil && os.SameFile(info, existing) {
+				return errors.New("choose a project file separate from the imported audio")
+			}
+		}
 		if _, err := Read(path); err != nil {
 			return fmt.Errorf("refusing to replace an unreadable project: %w", err)
 		}
 	}
-	if relative, err := filepath.Rel(filepath.Dir(path), d.Source); err == nil && filepath.IsLocal(relative) {
-		d.Source = relative
+	d.Source = relativeMediaReference(path, d.Source)
+	for i, audio := range d.ImportedAudio {
+		d.ImportedAudio[i].Path = relativeMediaReference(path, audio.Path)
 	}
 	d.Version = version
 	data, err := json.MarshalIndent(d, "", "  ")

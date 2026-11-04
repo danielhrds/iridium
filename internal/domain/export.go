@@ -54,10 +54,25 @@ func (settings ExportSettings) Validate() error {
 }
 
 type ExportRequest struct {
-	Project      Project        `json:"project"`
-	VideoStream  int            `json:"video_stream"`
-	AudioStreams []int          `json:"audio_streams"`
-	Settings     ExportSettings `json:"settings"`
+	Project       Project        `json:"project"`
+	VideoStream   int            `json:"video_stream"`
+	AudioStreams  []int          `json:"audio_streams"`
+	ExternalAudio []AudioSlice   `json:"external_audio,omitempty"`
+	Settings      ExportSettings `json:"settings"`
+}
+
+func (request ExportRequest) AudioCount() int {
+	return len(request.AudioStreams) + len(request.ExternalAudio)
+}
+
+func (request ExportRequest) VideoSourceID() string {
+	if len(request.Project.Clips) != 0 {
+		return request.Project.Clips[0].AssetID
+	}
+	if len(request.Project.Assets) == 1 {
+		return request.Project.Assets[0].ID
+	}
+	return ""
 }
 
 func (request ExportRequest) Validate() error {
@@ -65,16 +80,27 @@ func (request ExportRequest) Validate() error {
 		return err
 	}
 
-	if len(request.Project.Clips) == 0 {
+	if len(request.Project.Clips) == 0 && (len(request.ExternalAudio) == 0 || len(request.AudioStreams) != 0) {
 		return errors.New("export requires at least one kept clip")
 	}
 
 	if err := request.Settings.Validate(); err != nil {
 		return err
 	}
+	if len(request.ExternalAudio) > MaxImportedAudio {
+		return fmt.Errorf("export supports at most %d imported audio clips", MaxImportedAudio)
+	}
+	for _, audio := range request.ExternalAudio {
+		if err := audio.Validate(); err != nil {
+			return err
+		}
+	}
+	if request.Settings.Mode == StreamCopy && len(request.ExternalAudio) != 0 {
+		return errors.New("imported audio requires Precise / Re-encode")
+	}
 
-	sourceID := request.Project.Clips[0].AssetID
-	for _, clip := range request.Project.Clips[1:] {
+	sourceID := request.VideoSourceID()
+	for _, clip := range request.Project.Clips {
 		if clip.AssetID != sourceID {
 			return errors.New("initial export supports clips from one source asset")
 		}

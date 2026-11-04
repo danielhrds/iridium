@@ -110,7 +110,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	}
 	ranges := v.segments.list.Ranges()
 	firstClip := 0
-	if v.segments.list.Empty() {
+	if v.segments.list.Empty() && (!all || v.importedAudio.end <= 0) {
 		return domain.ExportRequest{}, errors.New("the timeline is empty; keep a range before exporting")
 	}
 	if v.segments.list.WholeSource() {
@@ -147,7 +147,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 		if stream.Video != nil && !stream.Video.AttachedPicture && r.VideoStream < 0 {
 			r.VideoStream = stream.Index
 		}
-		if stream.Audio != nil && !e.excludedAudio[stream.Index] {
+		if stream.Audio != nil && len(ranges) > 0 && !e.excludedAudio[stream.Index] {
 			r.AudioStreams = append(r.AudioStreams, stream.Index)
 		}
 	}
@@ -166,10 +166,16 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 		}
 		r.Project.Clips = append(r.Project.Clips, clip)
 	}
+	start, end := v.exportAudioWindow(all)
+	for _, clip := range v.importedAudio.clips {
+		if audio, ok := clip.Slice(start, end); ok {
+			r.ExternalAudio = append(r.ExternalAudio, audio)
+		}
+	}
 	if err := r.Validate(); err != nil {
 		return r, err
 	}
-	return r, e.profile.ValidateExport(r.Settings, len(r.AudioStreams) > 0)
+	return r, e.profile.ValidateExport(r.Settings, r.AudioCount() > 0)
 }
 
 func (v *Preview) prepareEncode(all bool) {

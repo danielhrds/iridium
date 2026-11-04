@@ -26,13 +26,30 @@ type sequenceStep struct {
 
 func (v *Preview) clearSequencePlayback() {
 	v.sequence, v.sequenceStep = sequencePlayback{}, sequenceStep{}
+	v.importedAudio.tail = audioTail{}
+	v.importedAudio.wasPlaying = false
 }
 
 func (v *Preview) toggleEditorPlayback() {
 	if !v.controlsAvailable() {
 		return
 	}
-	if v.segments.list.WholeSource() {
+	v.syncTimeline()
+	if v.inAudioTail() {
+		now := time.Now()
+		at := v.importedAudio.tail.at(now, v.timelineDuration())
+		if at >= v.timelineDuration() {
+			v.seekTimelineAt(0, true)
+		} else {
+			v.setAudioTail(at, !v.importedAudio.tail.playing(), now)
+		}
+		return
+	}
+	if v.timeline.index.Len() == 0 && v.timelineDuration() > 0 {
+		v.setAudioTail(0, true, time.Now())
+		return
+	}
+	if v.segments.list.WholeSource() && v.timelineDuration() == v.timeline.index.Duration() {
 		v.TogglePlayback()
 		return
 	}
@@ -77,6 +94,7 @@ func (v *Preview) startSequenceClip(clip int, source time.Duration) bool {
 		return false
 	}
 	v.sequence = sequencePlayback{move: id, revision: v.segments.list.Revision(), last: last, end: end}
+	v.importedAudio.tail = audioTail{}
 	v.sequenceStep = sequenceStep{}
 	v.seekResume = false
 	v.trackSeek(id, source)
@@ -108,10 +126,17 @@ func (v *Preview) updateSequencePlayback() {
 	if next < v.timeline.index.Len() && v.startSequenceClip(next, v.timeline.index.At(next).SourceStart) {
 		return
 	}
+	if next == v.timeline.index.Len() && v.timelineDuration() > v.timeline.index.Duration() {
+		v.setAudioTail(v.timeline.index.Duration(), true, time.Now())
+		return
+	}
 	v.sequence = sequencePlayback{revision: p.revision, ended: next == v.timeline.index.Len()}
 }
 
 func (v *Preview) editorTimelinePosition() (time.Duration, bool) {
+	if v.inAudioTail() {
+		return v.importedAudio.tail.at(time.Now(), v.timelineDuration()), true
+	}
 	if v.sequence.ended {
 		return v.timeline.index.Duration(), true
 	}
@@ -124,6 +149,10 @@ func (v *Preview) stepEditor(direction int) {
 		return
 	}
 	v.syncTimeline()
+	if v.inAudioTail() {
+		v.stepAudioTail(direction)
+		return
+	}
 	if v.timeline.index.Len() == 0 {
 		return
 	}
@@ -135,7 +164,7 @@ func (v *Preview) stepEditor(direction int) {
 		}
 		clip, inside = v.timeline.index.Len()-1, true
 	}
-	if v.segments.list.WholeSource() || !inside {
+	if v.segments.list.WholeSource() && v.timelineDuration() == v.timeline.index.Duration() || !inside {
 		v.Step(direction)
 		return
 	}
@@ -158,6 +187,10 @@ func (v *Preview) stepEditor(direction int) {
 func (v *Preview) stepIntoNeighbor(step sequenceStep) {
 	next := step.clip + step.direction
 	if next < 0 || next >= v.timeline.index.Len() {
+		if next >= v.timeline.index.Len() && v.timelineDuration() > v.timeline.index.Duration() {
+			v.setAudioTail(v.timeline.index.Duration(), false, time.Now())
+			return
+		}
 		if v.state.Position == step.origin {
 			return
 		}

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/domain"
 )
 
 type editorLayout struct {
@@ -20,6 +21,7 @@ func (v *Preview) DrawEditor() {
 	}
 	v.syncTimeline()
 	v.drawEditorMenu()
+	v.drawImportAudioDialog()
 	viewport := imgui.MainViewport()
 	compact := viewport.WorkSize().X < imgui.FrameHeight()*34
 	if compact != l.compact {
@@ -132,6 +134,11 @@ func (v *Preview) drawEditorMenu() {
 		if imgui.MenuItemBool("Open Video…") {
 			v.RequestOpen()
 		}
+		imgui.BeginDisabledV(!v.controlsAvailable() || !v.selection.rangeValue.ready() || v.project.task != nil || v.exportBusy() || len(v.importedAudio.clips) == domain.MaxImportedAudio)
+		if imgui.MenuItemBool("Import Audio…") {
+			v.requestProjectPicker(projectImportAudio)
+		}
+		imgui.EndDisabled()
 		v.drawProjectMenu()
 		imgui.EndMenu()
 	}
@@ -225,7 +232,7 @@ func (v *Preview) drawEditorTransport() {
 	}
 	imgui.SameLine()
 	label := "Play"
-	if available && (v.sequence.move != 0 || !v.player.Paused()) {
+	if available && v.timelinePlaying() {
 		label = "Pause"
 	}
 	if imgui.ButtonV(label+"###playback", imgui.Vec2{X: playWidth}) {
@@ -238,13 +245,13 @@ func (v *Preview) drawEditorTransport() {
 	imgui.SameLine()
 	if imgui.ButtonV(">|", imgui.Vec2{X: button}) {
 		v.seekResume = false
-		v.seekTimeline(v.timeline.index.Duration())
+		v.seekTimeline(v.timelineDuration())
 	}
 	imgui.EndDisabled()
 	position, onTimeline := v.editorTimelinePosition()
 	hasPosition := available && (v.state.HasPosition || v.seekFinish != 0 || v.scrubbing)
-	imgui.TextUnformatted("Timeline " + timecode(position, hasPosition && onTimeline) + " / " + timecode(v.timeline.index.Duration(), available && v.timeline.index.Duration() > 0))
-	sourceTime := "Source " + timecode(v.cursorPosition(), hasPosition)
+	imgui.TextUnformatted("Timeline " + timecode(position, hasPosition && onTimeline) + " / " + timecode(v.timelineDuration(), available && v.timelineDuration() > 0))
+	sourceTime := "Source " + timecode(v.cursorPosition(), hasPosition && !v.inAudioTail())
 	sameLineIfFits(sourceTime)
 	imgui.TextUnformatted(sourceTime)
 	if available && v.state.ControlError != "" {

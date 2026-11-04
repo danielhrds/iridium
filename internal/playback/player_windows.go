@@ -48,6 +48,7 @@ type Options struct {
 	MediaPath, LibraryPath string
 	Notify                 func()
 	SharedLibrary          *Library
+	AudioOnly              bool
 }
 
 // Player owns one immutable media request. Client calls run only on its worker.
@@ -272,13 +273,19 @@ func (p *Player) worker() {
 	p.client = client
 	p.clientMu.Unlock()
 	options := [][2]string{{"config", "no"}, {"terminal", "no"}, {"vo", "libmpv"}, {"hwdec", "d3d11va"}, {"video-rotate", "no"}, {"keepaspect", "no"}, {"idle", "yes"}, {"keep-open", "yes"}, {"pause", "yes"}, {"osc", "no"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"access-references", "no"}, {"audio-format", "float"}, {"demuxer-max-bytes", "64MiB"}, {"demuxer-max-back-bytes", "16MiB"}}
+	var audioOnly C.int
+	if p.options.AudioOnly {
+		audioOnly = 1
+		options = append(options, [2]string{"vid", "no"}, [2]string{"aid", "1"}, [2]string{"sid", "no"},
+			[2]string{"audio-display", "no"}, [2]string{"demuxer-max-bytes", "4MiB"}, [2]string{"demuxer-max-back-bytes", "1MiB"})
+	}
 	for _, pair := range options {
 		if err := option(client, pair[0], pair[1]); err != nil {
 			fail(err)
 			return
 		}
 	}
-	if code := C.video_initialize(client); code < 0 {
+	if code := C.video_initialize(client, audioOnly); code < 0 {
 		fail(clientError(client, code))
 		return
 	}

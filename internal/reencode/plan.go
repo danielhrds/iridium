@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"video-editor/internal/domain"
 )
@@ -43,7 +44,7 @@ func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	if err := plan.configureFilters(request, Resolution{}, ffmpegTimeBase()); err != nil {
+	if err := plan.configureFilters(request, Resolution{}, ffmpegTimeBase(), nil, false); err != nil {
 		return Plan{}, err
 	}
 	return plan, nil
@@ -62,11 +63,11 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	if len(request.Project.Clips) > maxSegments {
 		return Plan{}, fmt.Errorf("re-encode planning supports at most %d kept segments", maxSegments)
 	}
-	if len(request.AudioStreams) > maxAudioTracks {
+	if request.AudioCount() > maxAudioTracks {
 		return Plan{}, fmt.Errorf("re-encode planning supports at most %d audio streams", maxAudioTracks)
 	}
 
-	assetID := request.Project.Clips[0].AssetID
+	assetID := request.VideoSourceID()
 	var source domain.Asset
 	for _, asset := range request.Project.Assets {
 		if asset.ID == assetID {
@@ -82,12 +83,26 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	target := segments[len(segments)-1].OutputRange.End
-	cadence, err := planCadence(request.Settings.FrameRate, target.Ticks)
+	target := ffmpegTimestamp(videoEndTicks(segments))
+	duration, err := request.Project.Duration()
 	if err != nil {
 		return Plan{}, err
 	}
-	duration, err := request.Project.Duration()
+	for i := range request.ExternalAudio {
+		end := request.ExternalAudio[i].TimelineEnd()
+		ticks, err := domain.RescaleTicks(int64(end), domain.Rational{Numerator: 1, Denominator: int64(time.Second)}, ffmpegTimeBase())
+		if err != nil {
+			return Plan{}, err
+		}
+		if ticks > target.Ticks {
+			target = ffmpegTimestamp(ticks)
+			duration = domain.Timestamp{Ticks: int64(end), TimeBase: domain.Rational{Numerator: 1, Denominator: int64(time.Second)}}
+		}
+	}
+	if target.Ticks <= 0 {
+		return Plan{}, errors.New("export has no media at FFmpeg microsecond precision")
+	}
+	cadence, err := planCadence(request.Settings.FrameRate, target.Ticks)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -102,7 +117,7 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	return plan, nil
 }
 
-func (plan *Plan) configureFilters(request domain.ExportRequest, resolution Resolution, videoBase domain.Rational) error {
+func (plan *Plan) configureFilters(request domain.ExportRequest, resolution Resolution, videoBase domain.Rational, tailRate *domain.Rational, fullRange bool) error {
 	cuts := make([][2]int64, len(plan.segments))
 	for i, segment := range plan.segments {
 		for edge, boundary := range [...]domain.Timestamp{segment.RequestedRange.Start, segment.RequestedRange.End} {
@@ -116,7 +131,7 @@ func (plan *Plan) configureFilters(request domain.ExportRequest, resolution Reso
 			return fmt.Errorf("segment %d contains no video timestamp at the source precision", i+1)
 		}
 	}
-	plan.filterGraph, plan.outputMaps, plan.inputArguments = buildFilterGraph(request, plan.inputPath, plan.segments, plan.cadence, resolution, videoBase, cuts)
+	plan.filterGraph, plan.outputMaps, plan.inputArguments = plan.buildFilterGraph(request, resolution, videoBase, cuts, tailRate, fullRange)
 	return nil
 }
 
@@ -214,7 +229,8 @@ func planSegments(clips []domain.Clip) ([]Segment, error) {
 	return segments, nil
 }
 
-func buildFilterGraph(request domain.ExportRequest, path string, segments []Segment, cadence *VideoCadence, resolution Resolution, videoBase domain.Rational, cuts [][2]int64) (string, []string, []string) {
+func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Resolution, videoBase domain.Rational, cuts [][2]int64, tailRate *domain.Rational, fullRange bool) (string, []string, []string) {
+	path, segments, cadence := plan.inputPath, plan.segments, plan.cadence
 	videoStream, audioStreams := request.VideoStream, request.AudioStreams
 	var graph strings.Builder
 	var inputs []string
@@ -243,10 +259,41 @@ func buildFilterGraph(request domain.ExportRequest, path string, segments []Segm
 		}
 		input++
 	}
-	for index := range segments {
+	videoEnd := videoEndTicks(segments)
+	target := plan.targetDuration.Ticks
+	videoInputs := len(segments)
+	if target > videoEnd {
+		rate := domain.Rational{Numerator: 30, Denominator: 1}
+		if tailRate != nil && tailRate.Validate() == nil && float64(tailRate.Numerator)/float64(tailRate.Denominator) <= 120 {
+			rate = *tailRate
+		}
+		if len(segments) == 0 {
+			inputs = append(inputs, "-an", "-protocol_whitelist", "file", "-i", path)
+			fmt.Fprintf(&graph, "[%d:%d]null[vseed];", input, videoStream)
+			input++
+		} else {
+			graph.WriteString("[vseg0]split[vfirst][vseed];")
+		}
+		blackLuma := 16
+		if fullRange {
+			blackLuma = 0
+		}
+		fmt.Fprintf(&graph, "[vseed]trim=end_frame=1,lutyuv=y=%d:u=128:v=128,loop=loop=-1:size=1:start=0,settb=AVTB,setpts=%d+N*%d/(%d*TB),trim=end_pts=%d[vblack];",
+			blackLuma, videoEnd, rate.Denominator, rate.Numerator, target)
+		if len(segments) > 0 {
+			graph.WriteString("[vfirst]")
+		}
+		videoInputs++
+	} else {
+		graph.WriteString("[vseg0]")
+	}
+	for index := 1; index < len(segments); index++ {
 		fmt.Fprintf(&graph, "[vseg%d]", index)
 	}
-	fmt.Fprintf(&graph, "interleave=nb_inputs=%d:duration=longest", len(segments))
+	if target > videoEnd {
+		graph.WriteString("[vblack]")
+	}
+	fmt.Fprintf(&graph, "interleave=nb_inputs=%d:duration=longest", videoInputs)
 	videoOutput := "vout"
 	if !resolution.Source() {
 		videoOutput = "vresize"
@@ -261,16 +308,35 @@ func buildFilterGraph(request domain.ExportRequest, path string, segments []Segm
 		fmt.Fprintf(&graph, ";[vresize]scale=w=%d:h=%d:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=w=%d:h=%d:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1[vout]", resolution.Width, resolution.Height, resolution.Width, resolution.Height)
 	}
 	maps := []string{"[vout]"}
+	end := formatMicroseconds(target)
 	for audio := range audioStreams {
 		graph.WriteByte(';')
 		for index := range segments {
 			fmt.Fprintf(&graph, "[aseg%d_%d]", index, audio)
 		}
-		end := formatMicroseconds(segments[len(segments)-1].OutputRange.End.Ticks)
 		fmt.Fprintf(&graph, "ainterleave=nb_inputs=%d:duration=longest,aresample=async=1:first_pts=0,apad=whole_dur=%s,atrim=end=%s[aout%d]", len(segments), end, end, audio)
 		maps = append(maps, fmt.Sprintf("[aout%d]", audio))
 	}
+	for i, audio := range request.ExternalAudio {
+		start := audio.Start.Microseconds()
+		inputs = append(inputs, "-ss", formatMicroseconds(start), "-t", formatMicroseconds((audio.End - audio.Start).Microseconds()), "-vn", "-protocol_whitelist", "file", "-i", audio.Path)
+		fmt.Fprintf(&graph, ";[%d:%d]atrim=start=%s:end=%s,asettb=AVTB,asetpts=PTS-(%d),aresample=async=1:first_pts=0",
+			input, audio.Stream, formatMicroseconds(start), formatMicroseconds(audio.End.Microseconds()), start)
+		if audio.Position > 0 {
+			fmt.Fprintf(&graph, ",adelay=%.9fs:all=1", audio.Position.Seconds())
+		}
+		fmt.Fprintf(&graph, ",apad=whole_dur=%s,atrim=end=%s[external%d]", end, end, i)
+		input++
+		maps = append(maps, fmt.Sprintf("[external%d]", i))
+	}
 	return graph.String(), maps, inputs
+}
+
+func videoEndTicks(segments []Segment) int64 {
+	if len(segments) == 0 {
+		return 0
+	}
+	return segments[len(segments)-1].OutputRange.End.Ticks
 }
 
 func ffmpegTimeBase() domain.Rational {

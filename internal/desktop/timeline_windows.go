@@ -46,15 +46,28 @@ func (v *Preview) syncTimeline() {
 }
 
 func (v *Preview) seekTimeline(position time.Duration) {
-	source, clip, ok := v.timeline.index.SourceTime(position)
-	if !ok || !v.controlsAvailable() {
+	if v.controlsAvailable() {
+		v.seekTimelineAt(position, v.timelinePlaying())
+	}
+}
+
+func (v *Preview) seekTimelineAt(position time.Duration, resume bool) {
+	if position >= v.timeline.index.Duration() && v.timelineDuration() > v.timeline.index.Duration() {
+		v.setAudioTail(position, resume, time.Now())
 		return
 	}
-	v.seekTimelineSource(source, clip, v.sequence.move != 0 || !v.player.Paused())
+	source, clip, ok := v.timeline.index.SourceTime(position)
+	if ok {
+		v.seekTimelineSource(source, clip, resume)
+	}
 }
 
 func (v *Preview) finishTimelineScrub(source time.Duration, clip int) {
 	v.timeline.dragging, v.scrubbing = false, false
+	if v.inAudioTail() && clip < 0 {
+		v.setAudioTail(v.importedAudio.tail.position, v.seekResume, time.Now())
+		return
+	}
 	v.seekTimelineSource(source, clip, v.seekResume)
 }
 
@@ -63,12 +76,12 @@ func (v *Preview) seekTimelineSource(source time.Duration, clip int, resume bool
 		v.seekResume = false
 		return
 	}
-	if v.segments.list.WholeSource() {
+	atEnd := clip >= 0 && source == v.timeline.index.At(clip).SourceEnd
+	if v.segments.list.WholeSource() && v.timelineDuration() == v.timeline.index.Duration() && !v.inAudioTail() {
 		v.Seek(source)
 		return
 	}
 	v.seekResume = false
-	atEnd := clip >= 0 && source == v.timeline.index.At(clip).SourceEnd
 	if resume && clip >= 0 && !atEnd && v.startSequenceClip(clip, source) {
 		return
 	}
@@ -84,7 +97,7 @@ func (v *Preview) DrawTimeline() {
 	v.syncTimeline()
 	u := &v.timeline
 	u.escapeHandled = false
-	duration := u.index.Duration()
+	duration := v.timelineDuration()
 	span := u.viewport.span(duration)
 	available := v.controlsAvailable() && v.state.Seekable && duration > 0 && u.index.Err() == nil
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
@@ -105,6 +118,9 @@ func (v *Preview) DrawTimeline() {
 	}
 	imgui.EndDisabled()
 	v.drawAudioMonitor()
+	if v.importedAudio.previewError != "" {
+		imgui.TextWrapped("Imported audio preview: " + v.importedAudio.previewError)
+	}
 	if v.state.AudioError != "" {
 		imgui.TextWrapped("Audio preview: " + v.state.AudioError)
 	}
@@ -129,7 +145,8 @@ func (v *Preview) DrawTimeline() {
 	trackTop := markTop + markHeight
 	videoBottom := trackTop + trackHeight
 	audio := timelineAudioRows{top: videoBottom, height: imgui.FrameHeight() * 1.5}
-	height := audio.y(len(u.audioTracks)) - origin.Y
+	rowCount := len(u.audioTracks) + len(v.importedAudio.clips)
+	height := audio.y(rowCount) - origin.Y
 	imgui.InvisibleButton("##timeline surface", imgui.Vec2{X: width, Y: height})
 	hovered, active := imgui.IsItemHovered(), imgui.IsItemActive()
 	activated := imgui.IsItemActivated()
@@ -146,7 +163,7 @@ func (v *Preview) DrawTimeline() {
 		io := imgui.CurrentIO()
 		wheel, horizontal := io.MouseWheel(), io.MouseWheelH()
 		if focused && (wheel != 0 || horizontal != 0) {
-			overAudio := mouse.Y >= videoBottom && len(u.audioTracks) > 0
+			overAudio := mouse.Y >= videoBottom && rowCount > 0
 			if overAudio && !io.KeyCtrl() && wheel != 0 && horizontal == 0 && imgui.ScrollMaxY() > 0 {
 				imgui.SetScrollYFloat(max(0, imgui.ScrollY()-wheel*audio.height))
 			} else if available && io.KeyCtrl() {
@@ -184,12 +201,12 @@ func (v *Preview) DrawTimeline() {
 		switch {
 		case mouse.Y < markTop:
 			v.seekTarget = v.cursorPosition()
-			v.seekResume = v.seekResume || v.sequence.move != 0 || !v.player.Paused()
+			v.seekResume = v.seekResume || v.timelinePlaying()
 			v.clearSequencePlayback()
 			v.scrubbing, u.dragging = true, true
 			v.player.SetPaused(true)
 		case mouse.Y < trackTop:
-			u.beginMark(position, edge)
+			u.beginMark(min(position, u.index.Duration()), edge)
 		case clipIndex >= 0:
 			if edge != selectionNone {
 				u.beginTrim(position, clipIndex, edge)
@@ -201,8 +218,8 @@ func (v *Preview) DrawTimeline() {
 			}
 		}
 	}
-	if v.updateTimelineGesture(position, active, available && focused) {
-		duration = u.index.Duration()
+	if v.updateTimelineGesture(min(position, u.index.Duration()), active, available && focused) {
+		duration = v.timelineDuration()
 		span = u.viewport.span(duration)
 	}
 	if edge != selectionNone || u.markDrag.active && u.markDrag.edge != selectionNone || u.trimDrag.edge != selectionNone {
@@ -210,12 +227,19 @@ func (v *Preview) DrawTimeline() {
 	}
 	if u.dragging {
 		source, clip, mapped := u.index.SourceTime(position)
+		tail := position >= u.index.Duration() && duration > u.index.Duration()
 		if available && focused && active && imgui.IsMouseDown(imgui.MouseButtonLeft) {
-			if mapped && source != v.seekTarget && imgui.IsMouseDragging(imgui.MouseButtonLeft) {
+			if tail {
+				v.importedAudio.tail = audioTail{active: true, position: position}
+			} else if mapped && (v.inAudioTail() || source != v.seekTarget && imgui.IsMouseDragging(imgui.MouseButtonLeft)) {
+				v.importedAudio.tail = audioTail{}
 				if id := v.player.SeekApproximate(source); id != 0 {
 					v.trackSeek(id, source)
 				}
 			}
+		} else if available && focused && tail && imgui.IsMouseReleased(imgui.MouseButtonLeft) {
+			v.importedAudio.tail = audioTail{active: true, position: position}
+			v.finishTimelineScrub(0, -1)
 		} else if available && focused && mapped && imgui.IsMouseReleased(imgui.MouseButtonLeft) {
 			v.finishTimelineScrub(source, clip)
 		} else {
@@ -299,6 +323,7 @@ func (v *Preview) DrawTimeline() {
 	}
 	v.waveforms.draw(draw, u, audio, left, trackWidth, project)
 	v.drawMutedAudio(draw, audio, left, left+trackWidth, project)
+	v.drawImportedAudioClips(draw, audio, left, left+trackWidth, project)
 	if drag := u.trimDrag; drag.edge != selectionNone {
 		at := drag.clip.Start
 		if drag.edge == selectionIn {
@@ -359,7 +384,7 @@ func (v *Preview) DrawTimeline() {
 	}
 	if u.index.Err() != nil {
 		imgui.TextWrapped(u.index.Err().Error())
-	} else if v.segments.list.Empty() {
+	} else if v.segments.list.Empty() && duration == 0 {
 		imgui.TextDisabled("Timeline is empty. Add a selection or undo the deletion.")
 	} else if available && !onTimeline {
 		imgui.TextDisabled("The source preview is outside the kept clips.")

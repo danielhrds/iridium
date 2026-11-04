@@ -32,6 +32,7 @@ type ExportPlan struct {
 	resources     Resources
 	tools         mediatools.Paths
 	identity      os.FileInfo
+	external      map[string]os.FileInfo
 	streams       []StreamMapping
 	video         probe.Video
 	videoTimeBase domain.Rational
@@ -57,7 +58,7 @@ func (p *ExportPlan) Profile() Profile         { return p.profile }
 func (p *ExportPlan) Streams() []StreamMapping { return slices.Clone(p.streams) }
 
 func Prepare(parent context.Context, tools mediatools.Paths, request domain.ExportRequest, profile Profile, resources Resources) (*ExportPlan, error) {
-	if err := profile.ValidateExport(request.Settings, len(request.AudioStreams) > 0); err != nil {
+	if err := profile.ValidateExport(request.Settings, request.AudioCount() > 0); err != nil {
 		return nil, err
 	}
 	if resources.Threads < 1 || resources.Threads > 256 {
@@ -106,7 +107,7 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	}
 	p := &ExportPlan{plan: plan, profile: profile, resources: resources, tools: mediatools.Paths{FFmpeg: report.FFmpeg.Path, FFprobe: report.FFprobe.Path}, identity: identity}
 	var rates []int64
-	if len(request.AudioStreams) > 0 {
+	if request.AudioCount() > 0 {
 		if !hasCapability(report.Capabilities.Encoders, profile.AudioEncoder) {
 			return nil, fmt.Errorf("required %s audio encoder is unavailable", profile.AudioName())
 		}
@@ -148,24 +149,15 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 				return nil, errors.New("HEVC requires dimensions of at least 16 pixels")
 			}
 			mapping.OutputCodec = profile.videoCodec()
-		} else {
-			if source.Audio == nil || source.Audio.SampleRate == nil || source.Audio.Channels <= 0 {
-				return nil, fmt.Errorf("source audio #%d has incomplete format information", index)
-			}
-			if profile.AudioEncoder == "aac" && !slices.Contains(rates, *source.Audio.SampleRate) {
-				return nil, fmt.Errorf("AAC cannot preserve source #%d sample rate %d; resampling requires an explicit setting", index, *source.Audio.SampleRate)
-			}
-			if source.Audio.Channels > 2 && source.Audio.ChannelLayout == "" {
-				return nil, fmt.Errorf("source audio #%d needs an identified channel layout", index)
-			}
-			mapping.OutputCodec = profile.AudioEncoder
-			mapping.SampleRate = *source.Audio.SampleRate
-			mapping.Channels = source.Audio.Channels
-			mapping.Layout = source.Audio.ChannelLayout
+		} else if err := describeAudio(&mapping, source.Audio, profile.AudioEncoder, rates); err != nil {
+			return nil, err
 		}
 		p.streams = append(p.streams, mapping)
 	}
-	if err := p.plan.configureFilters(request, profile.Resolution, p.videoTimeBase); err != nil {
+	if err := p.prepareExternalAudio(ctx, &request, rates); err != nil {
+		return nil, err
+	}
+	if err := p.plan.configureFilters(request, profile.Resolution, p.videoTimeBase, p.frameRateHint(), p.video.ColorRange == "pc"); err != nil {
 		return nil, err
 	}
 	if err := p.checkSource(); err != nil {
@@ -194,11 +186,20 @@ func hasCapability(values []mediatools.Capability, name string) bool {
 }
 
 func (p *ExportPlan) checkSource() error {
-	current, err := os.Stat(p.plan.InputPath())
-	if err != nil || !os.SameFile(p.identity, current) || current.Size() != p.identity.Size() || !current.ModTime().Equal(p.identity.ModTime()) {
+	if !sameSource(p.plan.InputPath(), p.identity) {
 		return errors.New("source changed since preparing software export")
 	}
+	for path, identity := range p.external {
+		if !sameSource(path, identity) {
+			return fmt.Errorf("imported audio changed since preparing software export: %s", path)
+		}
+	}
 	return nil
+}
+
+func sameSource(path string, identity os.FileInfo) bool {
+	current, err := os.Stat(path)
+	return err == nil && os.SameFile(identity, current) && current.Size() == identity.Size() && current.ModTime().Equal(identity.ModTime())
 }
 
 func Export(parent context.Context, p *ExportPlan, destination string, notify func(Update)) (result Result, err error) {

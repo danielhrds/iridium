@@ -75,6 +75,7 @@ func (w *Worker) Prepare(request domain.ExportRequest, profile Profile, resource
 		}
 	}
 	request.AudioStreams = slices.Clone(request.AudioStreams)
+	request.ExternalAudio = slices.Clone(request.ExternalAudio)
 	if request.Settings.FrameRate != nil {
 		fps := *request.Settings.FrameRate
 		request.Settings.FrameRate = &fps

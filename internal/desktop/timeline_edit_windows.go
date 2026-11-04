@@ -142,7 +142,7 @@ func (v *Preview) handleTimelineShortcuts() {
 	case pressed(imgui.KeyEscape) && !u.escapeHandled:
 		u.mark = timelineMark{}
 	case pressed(imgui.KeyS):
-		if position, _, ok := u.index.TimelineTime(v.cursorPosition()); ok {
+		if position, ok := v.editorTimelinePosition(); ok && !v.inAudioTail() {
 			if right, changed := u.index.Split(position); changed {
 				v.loadSegment(right)
 				v.syncTimeline()
@@ -182,5 +182,7 @@ func (v *Preview) deleteTimelineSelection() {
 			v.loadSegment(index)
 			v.Seek(source)
 		}
+	} else if v.timelineDuration() > 0 {
+		v.seekTimelineAt(selection.start, false)
 	}
 }

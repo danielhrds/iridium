@@ -27,9 +27,10 @@ import (
 type projectAction C.project_picker_mode
 
 const (
-	projectOpen   projectAction = C.PROJECT_OPEN
-	projectSave   projectAction = C.PROJECT_SAVE
-	projectLocate projectAction = C.PROJECT_LOCATE
+	projectOpen        projectAction = C.PROJECT_OPEN
+	projectSave        projectAction = C.PROJECT_SAVE
+	projectLocate      projectAction = C.PROJECT_LOCATE
+	projectImportAudio projectAction = C.PROJECT_IMPORT_AUDIO
 )
 
 type projectLoad struct {
@@ -37,11 +38,13 @@ type projectLoad struct {
 	metadata  probe.Metadata
 	segments  editing.Segments
 	selection rangeSelection
+	imported  []domain.ImportedAudio
 }
 
 type projectResult struct {
 	path    string
 	load    *projectLoad
+	audio   *domain.ImportedAudio
 	missing bool
 	err     error
 }
@@ -75,6 +78,10 @@ func (v *Preview) requestProjectPicker(action projectAction) {
 		return
 	}
 	name := ""
+	if action == projectImportAudio {
+		v.syncTimeline()
+		v.importedAudio.pendingOffset, _ = v.editorTimelinePosition()
+	}
 	if action == projectSave {
 		path := v.project.path
 		if path == "" {
@@ -107,6 +114,8 @@ func (v *Preview) finishProjectPicker(action projectAction, status int, path, di
 		}
 	case projectSave:
 		v.saveProject(path)
+	case projectImportAudio:
+		v.inspectImportedAudio(path)
 	}
 }
 
@@ -201,6 +210,9 @@ func (p *projectLoad) inspect(ctx context.Context, ffprobe string) error {
 	if err := p.segments.RestoreAudioGains(p.document.Gains, audioStreams); err != nil {
 		return err
 	}
+	if p.imported, err = loadImportedAudio(ctx, binary.Path, p.document.ImportedAudio); err != nil {
+		return err
+	}
 	p.selection.updateDuration(duration)
 	selection := p.document.Selection
 	in, out := time.Duration(selection.Start.Ticks), time.Duration(selection.End.Ticks)
@@ -218,9 +230,10 @@ func (v *Preview) saveProject(path string) {
 	s, e := v.Source(), &v.encoding
 	document := project.Document{
 		Source: s.Path, Ranges: v.segments.list.Ranges(), Selection: v.selection.rangeValue.interval,
-		Selected: min(v.segments.selected, v.segments.list.Len()-1),
-		Audio:    v.segments.list.AudioMutes(),
-		Gains:    v.segments.list.AudioGains(),
+		Selected:      min(v.segments.selected, v.segments.list.Len()-1),
+		Audio:         v.segments.list.AudioMutes(),
+		Gains:         v.segments.list.AudioGains(),
+		ImportedAudio: v.importedAudio.references(),
 		Export: project.Export{
 			Container: v.cuts.format, Mode: e.mode, Profile: e.profile, Preset: e.preset, FPS: e.fps,
 			LimitSize: e.limitSize, SizePresetMB: e.sizePresetMB, CustomSizeLimit: e.customSizeLimit, CustomMaxMB: e.customMaxMB,
@@ -263,6 +276,13 @@ func (v *Preview) updateProject() {
 			p.missing = &result
 			p.status = "Video missing: " + result.load.document.Source
 			v.requestProjectPicker(projectLocate)
+		case result.audio != nil:
+			if v.exportBusy() {
+				p.status = "Wait for the current export before importing audio."
+			} else {
+				v.importedAudio.draft = result.audio
+				p.status = ""
+			}
 		case result.load == nil:
 			p.path, p.status = result.path, "Project saved."
 		case v.exportBusy():
@@ -281,6 +301,9 @@ func (v *Preview) restoreProject(p *projectLoad) {
 	v.project.startPaused = true
 	v.segments.list, v.segments.selected = p.segments, p.document.Selected
 	v.selection.rangeValue = p.selection
+	for _, audio := range p.imported {
+		v.addImportedAudio(audio)
+	}
 	settings, e := p.document.Export, &v.encoding
 	v.cuts.format, e.mode = settings.Container, settings.Mode
 	e.profile, e.preset, e.fps = settings.Profile, settings.Preset, settings.FPS

@@ -226,6 +226,9 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 	if count == 0 {
 		imgui.TextDisabled("No embedded audio streams.")
 	}
+	for _, clip := range v.importedAudio.clips {
+		imgui.TextUnformatted("Imported: " + clip.name)
+	}
 	if manual {
 		e.preset = -1
 		e.profile.Name = "Custom"
@@ -275,6 +278,9 @@ func (v *Preview) DrawEncodeControls() {
 	label := "Prepare selected range"
 	if wholeVideo {
 		label = "Prepare whole video"
+		if v.hasImportedAudioInExport(true) {
+			label = "Prepare entire timeline"
+		}
 	}
 	imgui.BeginDisabledV(!focused || v.exportBusy() || validation != nil || !wholeVideo && v.segments.selected < 0)
 	if imgui.Button(label) {
@@ -283,7 +289,11 @@ func (v *Preview) DrawEncodeControls() {
 	imgui.EndDisabled()
 	if !wholeVideo {
 		imgui.BeginDisabledV(!focused || v.exportBusy() || validation != nil)
-		if imgui.Button("Prepare all kept ranges") {
+		label := "Prepare all kept ranges"
+		if v.hasImportedAudioInExport(true) {
+			label = "Prepare entire timeline"
+		}
+		if imgui.Button(label) {
 			v.prepareEncode(true)
 		}
 		imgui.EndDisabled()

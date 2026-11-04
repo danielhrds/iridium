@@ -103,10 +103,16 @@ func (v *Preview) DrawSegments() {
 			v.followSelectionEdge(selectionIn)
 		}
 	}
+	v.syncTimeline()
+	outputDuration := timecode(v.timelineDuration(), available)
 	if u.list.WholeSource() {
-		imgui.TextUnformatted("Whole video · Output: " + timecode(v.selection.rangeValue.duration, available))
+		label := "Whole video"
+		if len(v.importedAudio.clips) > 0 {
+			label = "Whole timeline"
+		}
+		imgui.TextUnformatted(label + " · Output: " + outputDuration)
 	} else {
-		imgui.TextUnformatted(fmt.Sprintf("Kept ranges: %d · Output: %s", u.list.Len(), timecode(u.list.Duration(), available)))
+		imgui.TextUnformatted(fmt.Sprintf("Kept ranges: %d · Output: %s", u.list.Len(), outputDuration))
 	}
 	if available && (u.validationRevision != u.list.Revision() || u.validationDuration != v.selection.rangeValue.duration) {
 		u.validationDuration, u.validation = v.selection.rangeValue.duration, ""
@@ -125,7 +131,9 @@ func (v *Preview) DrawSegments() {
 		imgui.PopTextWrapPos()
 	}
 	if u.list.Len() == 0 {
-		if u.list.WholeSource() {
+		if len(v.importedAudio.clips) > 0 {
+			imgui.TextWrapped("Imported audio uses timeline positions. Export the entire timeline to include the audio tail.")
+		} else if u.list.WholeSource() {
 			imgui.TextWrapped("Operations use the whole video. Add a selection to keep only part of it.")
 		} else {
 			imgui.TextWrapped("Timeline is empty. Add a selection or undo the deletion.")

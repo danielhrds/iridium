@@ -104,7 +104,7 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		var timeout C.uint
 		if redraw == 0 {
 			timeout = C.host_wait_timeout()
-			if preview.repeatingTransportKey() {
+			if preview.repeatingTransportKey() || preview.importedAudio.tail.playing() {
 				timeout = 50
 			}
 		}
