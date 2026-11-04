@@ -61,6 +61,7 @@ type Preview struct {
 	thumbnails    thumbnailControls
 	waveforms     waveformControls
 	layout        editorLayout
+	crop          cropControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -102,6 +103,7 @@ func (v *Preview) releaseVideo() {
 }
 func (v *Preview) update(skip bool) {
 	if skip {
+		v.crop.drag = cropGesture{}
 		v.thumbnails.hide()
 		v.waveforms.hide()
 	}
@@ -220,6 +222,9 @@ func (v *Preview) presented() {
 	}
 }
 func (v *Preview) Draw() {
+	if !v.controlsAvailable() {
+		v.crop.drag = cropGesture{}
+	}
 	if v.retiring || v.pendingPath != "" {
 		imgui.TextUnformatted("Loading video...")
 		return
@@ -254,7 +259,8 @@ func (v *Preview) Draw() {
 	}
 	points := [4]imgui.Vec2{}
 	for i, p := range corners {
-		points[i] = imgui.Vec2{X: origin.X + float32(p.X), Y: origin.Y + float32(p.Y)}
+		corners[i] = videoPoint{float64(origin.X) + p.X, float64(origin.Y) + p.Y}
+		points[i] = imgui.Vec2{X: float32(corners[i].X), Y: float32(corners[i].Y)}
 	}
 	draw := imgui.WindowDrawList()
 	draw.PushClipRectV(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, true)
@@ -262,8 +268,13 @@ func (v *Preview) Draw() {
 	if !v.inAudioTail() {
 		draw.AddImageQuadV(*v.texture, points[0], points[1], points[2], points[3], imgui.Vec2{}, imgui.Vec2{X: 1}, imgui.Vec2{X: 1, Y: 1}, imgui.Vec2{Y: 1}, 0xffffffff)
 	}
+	if v.crop.enabled && !v.inAudioTail() {
+		v.drawCropOverlay(draw, projectSource(corners, v.width, v.height), size)
+	} else {
+		v.crop.drag = cropGesture{}
+		imgui.Dummy(size)
+	}
 	draw.PopClipRect()
-	imgui.Dummy(size)
 }
 func (v *Preview) close() (err error) {
 	v.closing = true

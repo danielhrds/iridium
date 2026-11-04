@@ -50,6 +50,7 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata) {
 	v.seekPosition = 0
 	v.seekTarget = 0
 	v.timeline = timelineControls{}
+	v.crop = cropControls{}
 	v.selection = selectionControls{}
 	v.segments = segmentControls{}
 	if v.player != nil {

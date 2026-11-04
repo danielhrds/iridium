@@ -77,16 +77,22 @@ func (v *Preview) DrawEditor() {
 		imgui.InternalDockBuilderFinish(dock)
 		l.rebuild = false
 	}
+	previewDrawn := false
 	if l.showPreview {
 		if imgui.BeginV("Preview", &l.showPreview, imgui.WindowFlagsNoScrollbar|imgui.WindowFlagsNoScrollWithMouse) {
+			v.drawCropControls()
 			reserve := imgui.FrameHeightWithSpacing() + imgui.TextLineHeightWithSpacing()*2
 			if imgui.BeginChildStrV("##video image", imgui.Vec2{Y: max(1, imgui.ContentRegionAvail().Y-reserve)}, 0, imgui.WindowFlagsNoScrollbar|imgui.WindowFlagsNoScrollWithMouse) {
 				v.Draw()
+				previewDrawn = true
 			}
 			imgui.EndChild()
 			v.drawEditorTransport()
 		}
 		imgui.End()
+	}
+	if !previewDrawn {
+		v.crop.drag = cropGesture{}
 	}
 	timelineDrawn := false
 	if l.showTimeline {
