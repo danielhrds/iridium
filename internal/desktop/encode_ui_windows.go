@@ -42,6 +42,7 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 	source := v.Source()
 	if e.audioGeneration != source.Generation {
 		e.excludedAudio = make(map[int]bool)
+		e.excludedImportedAudio = nil
 		e.audioGeneration = source.Generation
 	}
 	imgui.BeginDisabledV(!focused || v.exportBusy())
@@ -207,27 +208,10 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 		manual = true
 	}
 	imgui.EndDisabled()
-	imgui.TextUnformatted("Export audio streams (kept separate):")
-	count := 0
-	for _, stream := range source.Metadata.Streams {
-		if stream.Audio == nil {
-			continue
-		}
-		count++
-		selected := !e.excludedAudio[stream.Index]
-		if imgui.Checkbox(streamDescription(stream), &selected) {
-			if e.excludedAudio == nil {
-				e.excludedAudio = make(map[int]bool)
-			}
-			e.excludedAudio[stream.Index] = !selected
-			changed = true
-		}
-	}
-	if count == 0 {
-		imgui.TextDisabled("No embedded audio streams.")
-	}
-	for _, track := range v.importedAudio.tracks {
-		imgui.TextUnformatted("Imported: " + track.name)
+	if v.drawAudioExportSettings(source.Metadata) {
+		v.resetCutAnalysis()
+		v.resetTrim()
+		changed = true
 	}
 	if manual {
 		e.preset = -1
@@ -333,7 +317,11 @@ func (v *Preview) DrawEncodeControls() {
 	}
 	imgui.TextUnformatted(profile.VideoName() + " / " + audio + " · CPU")
 	for _, stream := range state.Plan.Streams() {
-		imgui.TextUnformatted(fmt.Sprintf("Source %s #%d -> output #%d (%s)", stream.Kind, stream.SourceIndex, stream.OutputIndex, stream.OutputCodec))
+		if stream.Kind == "audio" && plan.AudioOutput().Mix {
+			imgui.TextUnformatted(fmt.Sprintf("Mixed audio · %d Hz · %s (%s)", stream.SampleRate, stream.Layout, stream.OutputCodec))
+		} else {
+			imgui.TextUnformatted(fmt.Sprintf("Source %s #%d -> output #%d (%s)", stream.Kind, stream.SourceIndex, stream.OutputIndex, stream.OutputCodec))
+		}
 	}
 	imgui.BeginDisabledV(!focused)
 	if imgui.Button("Export re-encoded video...") {

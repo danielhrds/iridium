@@ -65,6 +65,21 @@ func TestInvalidExport(t *testing.T) {
 		{"unknown format", "container", func(r *ExportRequest) { r.Settings.Container = "avi" }},
 		{"copy plus FPS", "stream copy", func(r *ExportRequest) { r.Settings.FrameRate = &Rational{60, 1} }},
 		{"copy plus size", "stream copy", func(r *ExportRequest) { r.Settings.MaxBytes = new(int64(50_000_000)) }},
+		{"copy plus mix", "mixing requires", func(r *ExportRequest) { r.Settings.Audio = AudioOutput{Mix: true, SampleRate: 48000, Layout: "stereo"} }},
+		{"invalid mix format", "mono or stereo", func(r *ExportRequest) {
+			r.Settings.Mode = Reencode
+			r.Settings.Audio = AudioOutput{Mix: true, SampleRate: 48000, Layout: "unknown"}
+		}},
+		{"invalid mix rate", "44100 or 48000", func(r *ExportRequest) {
+			r.Settings.Mode = Reencode
+			r.Settings.Audio = AudioOutput{Mix: true, SampleRate: 1, Layout: "mono"}
+		}},
+		{"empty mix", "at least one audio", func(r *ExportRequest) {
+			r.Settings.Mode = Reencode
+			r.AudioStreams = nil
+			r.Settings.Audio = AudioOutput{Mix: true, SampleRate: 48000, Layout: "stereo"}
+		}},
+		{"inactive mix format", "mixed output", func(r *ExportRequest) { r.Settings.Audio = AudioOutput{SampleRate: 48000} }},
 		{"invalid FPS", "frame rate", func(r *ExportRequest) { r.Settings.FrameRate = &Rational{60, 0} }},
 		{"negative FPS", "frame rate", func(r *ExportRequest) { r.Settings.FrameRate = &Rational{-30, 1} }},
 		{"invalid size", "positive byte", func(r *ExportRequest) { r.Settings.MaxBytes = new(int64(0)) }},

@@ -149,12 +149,15 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 				return nil, errors.New("HEVC requires dimensions of at least 16 pixels")
 			}
 			mapping.OutputCodec = profile.videoCodec()
-		} else if err := describeAudio(&mapping, source.Audio, profile.AudioEncoder, rates); err != nil {
+		} else if err := describeAudio(&mapping, source.Audio, profile.AudioEncoder, rates, request.Settings.Audio); err != nil {
 			return nil, err
 		}
 		p.streams = append(p.streams, mapping)
 	}
 	if err := p.prepareExternalAudio(ctx, &request, rates, metadata); err != nil {
+		return nil, err
+	}
+	if err := p.prepareAudioOutput(request.Settings.Audio, rates); err != nil {
 		return nil, err
 	}
 	if err := p.plan.configureFilters(request, profile.Resolution, p.videoTimeBase, p.frameRateHint(), p.video.ColorRange == "pc"); err != nil {

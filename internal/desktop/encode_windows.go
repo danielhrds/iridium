@@ -30,6 +30,8 @@ type encodeControls struct {
 	customResolution                   bool
 	customSize                         [2]int32
 	excludedAudio                      map[int]bool
+	excludedImportedAudio              map[uint64]bool
+	audioOutput                        domain.AudioOutput
 	audioGeneration                    uint64
 	settingsRevision, preparedSettings uint64
 	source, segments                   uint64
@@ -103,6 +105,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	e := &v.encoding
 	if e.audioGeneration != s.Generation {
 		e.excludedAudio = nil
+		e.excludedImportedAudio = nil
 		e.audioGeneration = s.Generation
 	}
 	if s.Loading || s.Error != "" || s.Metadata.Duration == nil || !v.controlsAvailable() {
@@ -125,6 +128,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	duration := domain.Timestamp{Ticks: int64(*s.Metadata.Duration), TimeBase: domain.Rational{Numerator: 1, Denominator: int64(time.Second)}}
 	asset := domain.Asset{ID: "source", Path: s.Path, Duration: &duration}
 	r := domain.ExportRequest{VideoStream: -1, Settings: domain.ExportSettings{Mode: domain.Reencode, Container: v.cuts.format}}
+	r.Settings.Audio = e.audioOutput
 	if r.Settings.Container == "" {
 		r.Settings.Container = domain.MP4
 	}
@@ -168,7 +172,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	}
 	start, end := v.exportAudioWindow(all)
 	for _, clip := range v.importedAudio.clips {
-		if clip.Detached && e.excludedAudio[clip.Stream] {
+		if e.excludedImportedAudio[clip.Track] {
 			continue
 		}
 		if audio, ok := clip.Slice(start, end); ok {

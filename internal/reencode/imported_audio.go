@@ -13,20 +13,29 @@ import (
 	"video-editor/internal/probe"
 )
 
-type audioSamplePlacement struct{ start, end int64 }
+type audioSamplePlacement struct{ start, end, rate int64 }
 
-func describeAudio(mapping *StreamMapping, audio *probe.Audio, encoder string, rates []int64) error {
+func describeAudio(mapping *StreamMapping, audio *probe.Audio, encoder string, rates []int64, output domain.AudioOutput) error {
 	if audio == nil || audio.SampleRate == nil || audio.Channels <= 0 {
 		return fmt.Errorf("source audio #%d has incomplete format information", mapping.SourceIndex)
 	}
-	if encoder == "aac" && !slices.Contains(rates, *audio.SampleRate) {
-		return fmt.Errorf("AAC cannot preserve source #%d sample rate %d; resampling requires an explicit setting", mapping.SourceIndex, *audio.SampleRate)
+	if !output.Mix {
+		if err := validateAudioRate(*audio.SampleRate, encoder, rates); err != nil {
+			return fmt.Errorf("source audio #%d: %w; select a mixed output to resample explicitly", mapping.SourceIndex, err)
+		}
 	}
 	if audio.Channels > 2 && audio.ChannelLayout == "" {
 		return fmt.Errorf("source audio #%d needs an identified channel layout", mapping.SourceIndex)
 	}
 	mapping.OutputCodec = encoder
 	mapping.SampleRate, mapping.Channels, mapping.Layout = *audio.SampleRate, audio.Channels, audio.EffectiveLayout()
+	return nil
+}
+
+func validateAudioRate(rate int64, encoder string, rates []int64) error {
+	if encoder == "aac" && !slices.Contains(rates, rate) {
+		return fmt.Errorf("AAC does not support sample rate %d Hz", rate)
+	}
 	return nil
 }
 
@@ -70,24 +79,28 @@ func (p *ExportPlan) prepareExternalAudio(ctx context.Context, request *domain.E
 		index := slices.IndexFunc(metadata.Streams, func(s probe.Stream) bool { return s.Index == input.Stream })
 		stream := metadata.Streams[index]
 		mapping := StreamMapping{SourceIndex: stream.Index, OutputIndex: len(p.streams), Kind: stream.Type, SourceCodec: stream.Codec, Title: filepath.Base(input.Path), Language: stream.Language}
-		if err := describeAudio(&mapping, stream.Audio, p.profile.AudioEncoder, rates); err != nil {
+		if err := describeAudio(&mapping, stream.Audio, p.profile.AudioEncoder, rates, request.Settings.Audio); err != nil {
 			return fmt.Errorf("%s: %w", input.Path, err)
 		}
 		p.streams = append(p.streams, mapping)
+		placementRate := mapping.SampleRate
+		if request.Settings.Audio.Mix {
+			placementRate = request.Settings.Audio.SampleRate
+		}
 		var samples []audioSamplePlacement
 		for _, clip := range group {
-			start, err := domain.RescaleTicks(int64(clip.Position), domain.Rational{Numerator: 1, Denominator: int64(time.Second)}, domain.Rational{Numerator: 1, Denominator: mapping.SampleRate})
+			start, err := domain.RescaleTicks(int64(clip.Position), domain.Rational{Numerator: 1, Denominator: int64(time.Second)}, domain.Rational{Numerator: 1, Denominator: placementRate})
 			if err != nil {
 				return err
 			}
-			end, err := domain.RescaleTicks(int64(clip.TimelineEnd()), domain.Rational{Numerator: 1, Denominator: int64(time.Second)}, domain.Rational{Numerator: 1, Denominator: mapping.SampleRate})
+			end, err := domain.RescaleTicks(int64(clip.TimelineEnd()), domain.Rational{Numerator: 1, Denominator: int64(time.Second)}, domain.Rational{Numerator: 1, Denominator: placementRate})
 			if err != nil {
 				return err
 			}
 			if end <= start {
-				return fmt.Errorf("imported audio fragment contains no sample at %d Hz", mapping.SampleRate)
+				return fmt.Errorf("imported audio fragment contains no sample at %d Hz", placementRate)
 			}
-			samples = append(samples, audioSamplePlacement{start: start, end: end})
+			samples = append(samples, audioSamplePlacement{start: start, end: end, rate: placementRate})
 		}
 		p.plan.externalSamples = append(p.plan.externalSamples, samples)
 	}
@@ -102,7 +115,11 @@ func (plan *Plan) writeExternalAudio(graph *strings.Builder, clips []domain.Audi
 		for index, audio := range group {
 			start := audio.Start.Microseconds()
 			inputs = append(inputs, "-ss", formatMicroseconds(start), "-t", formatMicroseconds((audio.End - audio.Start).Microseconds()), "-vn", "-protocol_whitelist", "file", "-i", audio.Path)
-			fmt.Fprintf(graph, ";[%d:%d]atrim=start=%s:end=%s,asettb=AVTB,asetpts=PTS-(%d),aresample=async=1:first_pts=0", input, audio.Stream, formatMicroseconds(start), formatMicroseconds(audio.End.Microseconds()), start)
+			fmt.Fprintf(graph, ";[%d:%d]atrim=start=%s:end=%s,asettb=AVTB,asetpts=PTS-(%d),aresample=", input, audio.Stream, formatMicroseconds(start), formatMicroseconds(audio.End.Microseconds()), start)
+			if track < len(plan.externalSamples) {
+				fmt.Fprintf(graph, "%d:", plan.externalSamples[track][index].rate)
+			}
+			graph.WriteString("async=1:first_pts=0")
 			if audio.Muted {
 				graph.WriteString(",volume=0")
 			} else if audio.GainDB != 0 {

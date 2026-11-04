@@ -38,6 +38,8 @@ type Plan struct {
 	cadence           *VideoCadence
 	maxBytes          int64
 	externalSamples   [][]audioSamplePlacement
+	audioOutput       domain.AudioOutput
+	mixedSamples      int64
 }
 
 func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
@@ -115,6 +117,16 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	if request.Settings.MaxBytes != nil {
 		plan.maxBytes = *request.Settings.MaxBytes
 	}
+	plan.audioOutput = request.Settings.Audio
+	if plan.audioOutput.Mix {
+		plan.mixedSamples, err = domain.RescaleTicks(target.Ticks, target.TimeBase, domain.Rational{Numerator: 1, Denominator: plan.audioOutput.SampleRate})
+		if err != nil {
+			return Plan{}, err
+		}
+		if plan.mixedSamples <= 0 {
+			return Plan{}, errors.New("mixed output contains no audio sample at the selected sample rate")
+		}
+	}
 	return plan, nil
 }
 
@@ -170,6 +182,7 @@ func (plan Plan) RequestedDuration() domain.Timestamp { return plan.requestedDur
 func (plan Plan) TargetDuration() domain.Timestamp    { return plan.targetDuration }
 func (plan Plan) Segments() []Segment                 { return slices.Clone(plan.segments) }
 func (plan Plan) MaxBytes() int64                     { return plan.maxBytes }
+func (plan Plan) AudioOutput() domain.AudioOutput     { return plan.audioOutput }
 
 func (plan Plan) Cadence() *VideoCadence {
 	if plan.cadence == nil {
@@ -321,6 +334,7 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, resolution Reso
 	moreInputs, moreMaps := plan.writeExternalAudio(&graph, request.ExternalAudio, input, end)
 	inputs = append(inputs, moreInputs...)
 	maps = append(maps, moreMaps...)
+	maps = routeAudio(&graph, maps, request.Settings.Audio, plan.mixedSamples)
 	return graph.String(), maps, inputs
 }
 

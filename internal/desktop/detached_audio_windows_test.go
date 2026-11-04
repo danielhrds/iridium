@@ -34,10 +34,15 @@ func TestSourceAudioDetachment(t *testing.T) {
 			return v.controlsAvailable() && v.selection.rangeValue.ready() && len(v.timeline.audioTracks) == 2 && v.state.DefaultAudioStream == 1
 		})
 		v.segments.list.SetAudioGainDB(-1, 2, -9)
+		v.encoding.audioGeneration = v.Source().Generation
+		v.encoding.excludedAudio = map[int]bool{2: true}
 		before := v.state.Position
 		v.detachSourceAudio(-1, 2)
 		if len(v.importedAudio.clips) != 1 || !v.segments.list.AudioDetached(-1, 2) || v.importedAudio.clips[0].Stream != 2 || v.importedAudio.clips[0].GainDB != -9 {
 			t.Fatalf("wrong detachment: %+v", v.importedAudio.clips)
+		}
+		if !v.encoding.excludedImportedAudio[v.importedAudio.clips[0].Track] {
+			t.Fatal("detachment re-enabled excluded source audio")
 		}
 		v.undoSegments(false)
 		if v.segments.list.HasDetachedAudio() || len(v.importedAudio.clips) != 0 || v.state.Position != before {
@@ -67,6 +72,7 @@ func TestSourceAudioDetachment(t *testing.T) {
 			t.Fatal("detached audio could not move or trim")
 		}
 		v.encoding.initialize()
+		v.encoding.excludedAudio, v.encoding.excludedImportedAudio = nil, nil
 		v.encoding.profile.AudioEncoder, v.encoding.profile.Speed = "pcm_s16le", "ultrafast"
 		v.cuts.format = domain.MKV
 		r, err := v.encodeRequest(true)
@@ -92,12 +98,22 @@ func TestSourceAudioDetachment(t *testing.T) {
 		if timelineStereoPeak(t, mic, 0, 0) != 0 || timelineStereoPeak(t, mic, 2, 1) != 0 {
 			t.Fatal("detached track contains the other stream or audio outside its range")
 		}
+		mix := domain.AudioOutput{Mix: true, SampleRate: 44100, Layout: "mono", Average: true}
+		v.encoding.audioOutput = mix
+		v.encoding.excludedImportedAudio = map[uint64]bool{clip.Track: true}
+		r, err = v.encodeRequest(true)
+		if err != nil || r.Settings.Audio != mix || len(r.ExternalAudio) != 0 || len(r.AudioStreams) != 1 || r.AudioStreams[0] != 1 || !v.copyBlockedByAudioEdits(true) {
+			t.Fatalf("audio output selection changed: %+v, %v", r, err)
+		}
 		v.saveProject(project)
 		h.wait(func() bool { return v.project.task == nil && v.project.path == project })
 		v.openProject(project, "", nil)
 		h.wait(func() bool { return v.controlsAvailable() && v.project.task == nil && len(v.importedAudio.clips) == 1 })
 		if v.importedAudio.clips[0] != clip || !v.segments.list.AudioDetached(-1, 2) {
 			t.Fatal("project lost the detached source stream or its edits")
+		}
+		if v.encoding.audioOutput != mix || !v.encoding.excludedImportedAudio[clip.Track] {
+			t.Fatal("project lost audio output settings or track selection")
 		}
 	}) {
 		return

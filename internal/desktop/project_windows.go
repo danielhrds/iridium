@@ -251,6 +251,7 @@ func (v *Preview) saveProject(path string) {
 			Container: v.cuts.format, Mode: e.mode, Profile: e.profile, Preset: e.preset, FPS: e.fps,
 			LimitSize: e.limitSize, SizePresetMB: e.sizePresetMB, CustomSizeLimit: e.customSizeLimit, CustomMaxMB: e.customMaxMB,
 			CustomResolution: e.customResolution, CustomSize: e.customSize,
+			AudioOutput: e.audioOutput,
 		},
 	}
 	if document.Export.Mode == "" {
@@ -263,6 +264,11 @@ func (v *Preview) saveProject(path string) {
 		for _, stream := range s.Metadata.Streams {
 			if stream.Audio != nil && e.excludedAudio[stream.Index] {
 				document.Export.ExcludedAudio = append(document.Export.ExcludedAudio, stream.Index)
+			}
+		}
+		for _, track := range v.importedAudio.tracks {
+			if e.excludedImportedAudio[track.id] {
+				document.Export.ExcludedImportedAudio = append(document.Export.ExcludedImportedAudio, track.id)
 			}
 		}
 	}
@@ -317,6 +323,11 @@ func (v *Preview) restoreProject(p *projectLoad) {
 	settings, e := p.document.Export, &v.encoding
 	v.cuts.format, e.mode = settings.Container, settings.Mode
 	e.profile, e.preset, e.fps = settings.Profile, settings.Preset, settings.FPS
+	e.audioOutput = settings.AudioOutput
+	e.excludedImportedAudio = make(map[uint64]bool, len(settings.ExcludedImportedAudio))
+	for _, track := range settings.ExcludedImportedAudio {
+		e.excludedImportedAudio[track] = true
+	}
 	e.limitSize, e.sizePresetMB = settings.LimitSize, settings.SizePresetMB
 	e.customSizeLimit, e.customMaxMB = settings.CustomSizeLimit, settings.CustomMaxMB
 	e.customResolution, e.customSize = settings.CustomResolution, settings.CustomSize

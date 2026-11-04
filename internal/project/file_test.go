@@ -109,3 +109,44 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 		t.Fatalf("unsupported project changed: %s, %v", got, err)
 	}
 }
+
+func TestProjectAudioOutputSettings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mix"+Extension)
+	d := Document{Source: filepath.Join(dir, "video.mkv"), Selected: -1, Export: Export{
+		Container: domain.MKV, Mode: domain.Reencode, Profile: reencode.BuiltinProfiles()[1], Preset: 1, SizePresetMB: 50,
+		AudioOutput: domain.AudioOutput{Mix: true, SampleRate: 44100, Layout: "mono", Average: true}, ExcludedImportedAudio: []uint64{3},
+	}, ImportedAudio: []domain.AudioReference{{Path: filepath.Join(dir, "audio.wav"), ID: 3, Track: 3, SourceStream: 0}}}
+	for _, media := range []string{d.Source, d.ImportedAudio[0].Path} {
+		if err := os.WriteFile(media, []byte("original media"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Save(context.Background(), path, d); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(path)
+	if err != nil || !reflect.DeepEqual(got.Export, d.Export) {
+		t.Fatalf("routing settings changed: %+v, %v", got.Export, err)
+	}
+	d.Export.ExcludedImportedAudio = []uint64{99}
+	if err := Save(context.Background(), path, d); err == nil {
+		t.Fatal("accepted an unknown excluded track")
+	}
+	d.Version = 6
+	d.Export.AudioOutput = domain.AudioOutput{}
+	d.Export.ExcludedImportedAudio = nil
+	d.Export.ExcludedAudio = []int{2}
+	d.ImportedAudio[0].Detached, d.ImportedAudio[0].SourceStream = true, 2
+	data, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = Read(path)
+	if err != nil || got.Export.AudioOutput != (domain.AudioOutput{}) || !reflect.DeepEqual(got.Export.ExcludedImportedAudio, []uint64{3}) {
+		t.Fatalf("legacy routing changed: %+v, %v", got.Export, err)
+	}
+}

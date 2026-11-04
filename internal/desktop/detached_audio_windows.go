@@ -32,6 +32,14 @@ func (v *Preview) detachSourceAudio(clip, stream int) {
 		v.importedAudio.errorText = err.Error()
 		return
 	}
+	for _, id := range added {
+		if audio, found := v.segments.list.ImportedClip(id); found && v.encoding.audioGeneration == source.Generation && v.encoding.excludedAudio[audio.Stream] {
+			if v.encoding.excludedImportedAudio == nil {
+				v.encoding.excludedImportedAudio = make(map[uint64]bool)
+			}
+			v.encoding.excludedImportedAudio[audio.Track] = true
+		}
+	}
 	v.syncTimeline()
 	v.selectImportedClip(added[0])
 	v.audioEditChanged()

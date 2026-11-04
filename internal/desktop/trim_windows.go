@@ -61,7 +61,7 @@ func (v *Preview) prepareAllRanges() {
 
 func (v *Preview) prepareCopy(all bool) {
 	if v.copyBlockedByAudioEdits(all) {
-		v.trim.error = "Imported audio, gain and mute changes require Precise / Re-encode."
+		v.trim.error = "Audio edits and mixing require Precise / Re-encode."
 		return
 	}
 	if v.encoding.worker != nil && v.encoding.worker.Snapshot().Busy {
@@ -180,7 +180,7 @@ func (v *Preview) DrawTrimControls() {
 		imgui.EndDisabled()
 	}
 	if v.copyBlockedByAudioEdits(true) {
-		imgui.TextWrapped("Imported audio, gain and mute changes require Precise / Re-encode.")
+		imgui.TextWrapped("Audio edits and mixing require Precise / Re-encode.")
 	}
 	if v.trim.worker != nil {
 		s = v.trim.worker.Snapshot()

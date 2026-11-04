@@ -23,11 +23,18 @@ type ExportSettings struct {
 	Mode      ExportMode `json:"mode"`
 	Container Container  `json:"container"`
 	// A nil frame rate preserves source cadence, including VFR.
-	FrameRate *Rational `json:"frame_rate,omitempty"`
-	MaxBytes  *int64    `json:"max_bytes,omitempty"`
+	FrameRate *Rational   `json:"frame_rate,omitempty"`
+	MaxBytes  *int64      `json:"max_bytes,omitempty"`
+	Audio     AudioOutput `json:"audio,omitzero"`
 }
 
 func (settings ExportSettings) Validate() error {
+	if err := settings.Audio.Validate(); err != nil {
+		return err
+	}
+	if settings.Mode == StreamCopy && settings.Audio.Mix {
+		return errors.New("audio mixing requires Precise / Re-encode")
+	}
 	if settings.Mode != StreamCopy && settings.Mode != Reencode {
 		return fmt.Errorf("unknown export mode %q", settings.Mode)
 	}
@@ -94,6 +101,9 @@ func (request ExportRequest) Validate() error {
 
 	if err := request.Settings.Validate(); err != nil {
 		return err
+	}
+	if request.Settings.Audio.Mix && request.AudioCount() == 0 {
+		return errors.New("select at least one audio track to mix")
 	}
 	if len(request.ExternalAudio) > MaxImportedAudioClips {
 		return fmt.Errorf("export supports at most %d imported audio fragments", MaxImportedAudioClips)

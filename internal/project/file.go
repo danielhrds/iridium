@@ -20,7 +20,7 @@ import (
 
 const (
 	Extension = ".veproj"
-	version   = 6
+	version   = 7
 	maxBytes  = 4 << 20
 )
 
@@ -38,18 +38,20 @@ type Document struct {
 }
 
 type Export struct {
-	Container        domain.Container  `json:"container"`
-	Mode             domain.ExportMode `json:"mode"`
-	Profile          reencode.Profile  `json:"profile"`
-	Preset           int               `json:"preset"`
-	FPS              int64             `json:"fps"`
-	LimitSize        bool              `json:"limit_size"`
-	SizePresetMB     int               `json:"size_preset_mb"`
-	CustomSizeLimit  bool              `json:"custom_size_limit"`
-	CustomMaxMB      string            `json:"custom_max_mb"`
-	CustomResolution bool              `json:"custom_resolution"`
-	CustomSize       [2]int32          `json:"custom_size"`
-	ExcludedAudio    []int             `json:"excluded_audio"`
+	Container             domain.Container   `json:"container"`
+	Mode                  domain.ExportMode  `json:"mode"`
+	Profile               reencode.Profile   `json:"profile"`
+	Preset                int                `json:"preset"`
+	FPS                   int64              `json:"fps"`
+	LimitSize             bool               `json:"limit_size"`
+	SizePresetMB          int                `json:"size_preset_mb"`
+	CustomSizeLimit       bool               `json:"custom_size_limit"`
+	CustomMaxMB           string             `json:"custom_max_mb"`
+	CustomResolution      bool               `json:"custom_resolution"`
+	CustomSize            [2]int32           `json:"custom_size"`
+	ExcludedAudio         []int              `json:"excluded_audio"`
+	ExcludedImportedAudio []uint64           `json:"excluded_imported_audio,omitempty"`
+	AudioOutput           domain.AudioOutput `json:"audio_output,omitzero"`
 }
 
 func (d Document) validate() error {
@@ -90,6 +92,16 @@ func (d Document) validate() error {
 		return errors.New("project has an invalid selected clip")
 	}
 	e := d.Export
+	if err := e.AudioOutput.Validate(); err != nil {
+		return err
+	}
+	excluded := make(map[uint64]bool, len(e.ExcludedImportedAudio))
+	for _, track := range e.ExcludedImportedAudio {
+		if _, found := tracks[track]; track == 0 || !found || excluded[track] {
+			return errors.New("project contains an invalid or duplicated excluded audio track")
+		}
+		excluded[track] = true
+	}
 	if err := (domain.ExportSettings{Container: e.Container, Mode: e.Mode}).Validate(); err != nil {
 		return err
 	}
@@ -156,6 +168,15 @@ func Read(path string) (Document, error) {
 	if d.Version < 6 {
 		for i := range d.ImportedAudio {
 			d.ImportedAudio[i].SourceStream = -1
+		}
+	}
+	if d.Version < 7 {
+		seen := make(map[uint64]bool)
+		for _, audio := range d.ImportedAudio {
+			if audio.Detached && slices.Contains(d.Export.ExcludedAudio, audio.SourceStream) && !seen[audio.Track] {
+				d.Export.ExcludedImportedAudio = append(d.Export.ExcludedImportedAudio, audio.Track)
+				seen[audio.Track] = true
+			}
 		}
 	}
 	if err := d.validate(); err != nil {
