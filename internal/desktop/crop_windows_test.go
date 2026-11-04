@@ -10,6 +10,7 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/ffmpeg"
+	"video-editor/internal/videogeometry"
 )
 
 func TestInteractiveCropOverlay(t *testing.T) {
@@ -50,19 +51,17 @@ func TestInteractiveCropOverlay(t *testing.T) {
 			if v.width != 320 || v.height != 180 || v.state.Aspect <= float64(v.width)/float64(v.height) || path == rotated.OutputPath && v.state.Rotation%180 == 0 {
 				t.Fatalf("source geometry changed: %+v", v.state)
 			}
-			projection := func() videoProjection {
-				corners, ok := fitVideo(float64(h.size.X), float64(h.size.Y), v.state.Aspect, v.state.Rotation)
+			projection := func() videogeometry.Projection {
+				viewport := videogeometry.Rect{Left: float64(h.origin.X), Top: float64(h.origin.Y), Right: float64(h.origin.X + h.size.X), Bottom: float64(h.origin.Y + h.size.Y)}
+				source := videogeometry.Source{Width: v.width, Height: v.height, PixelAspect: v.state.Aspect * float64(v.height) / float64(v.width), RotationCW: v.state.Rotation}
+				projection, ok := videogeometry.Project(source, videogeometry.Transform{}, viewport, viewport)
 				if !ok {
 					t.Fatal("native preview has no projection")
 				}
-				for i := range corners {
-					corners[i].X += float64(h.origin.X)
-					corners[i].Y += float64(h.origin.Y)
-				}
-				return projectSource(corners, v.width, v.height)
+				return projection
 			}
-			point := func(source videoPoint) imgui.Vec2 {
-				p := projection().at(source)
+			point := func(source videogeometry.Point) imgui.Vec2 {
+				p := projection().ToScreen(source)
 				return imgui.Vec2{X: float32(p.X), Y: float32(p.Y)}
 			}
 			start := cropRect{40, 25, 240, 130}
@@ -82,7 +81,7 @@ func TestInteractiveCropOverlay(t *testing.T) {
 				v.crop.area = start
 				handle := start.handles()[i]
 				press(point(handle))
-				mouse.position = point(videoPoint{handle.X + 12, handle.Y + 7})
+				mouse.position = point(videogeometry.Point{X: handle.X + 12, Y: handle.Y + 7})
 				h.step()
 				release()
 				if v.crop.area != want {
@@ -90,26 +89,26 @@ func TestInteractiveCropOverlay(t *testing.T) {
 				}
 			}
 			v.crop.area = start
-			press(point(videoPoint{140, 80}))
-			mouse.position = point(videoPoint{500, -500})
+			press(point(videogeometry.Point{X: 140, Y: 80}))
+			mouse.position = point(videogeometry.Point{X: 500, Y: -500})
 			h.step()
 			release()
 			if v.crop.area != (cropRect{120, 0, 320, 105}) {
 				t.Fatal("movement did not clamp to source bounds")
 			}
 			v.crop.area = start
-			press(point(videoPoint{140, 80}))
-			mouse.position = point(videoPoint{160, 100})
+			press(point(videogeometry.Point{X: 140, Y: 80}))
+			mouse.position = point(videogeometry.Point{X: 160, Y: 100})
 			h.step()
 			selectionKey(h, imgui.KeyEscape)
 			release()
 			if v.crop.area != start {
 				t.Fatal("Escape did not restore the starting selection")
 			}
-			press(point(videoPoint{140, 80}))
+			press(point(videogeometry.Point{X: 140, Y: 80}))
 			smokeFocus(false)
 			h.step()
-			mouse.position = point(videoPoint{160, 100})
+			mouse.position = point(videogeometry.Point{X: 160, Y: 100})
 			h.step()
 			if v.crop.drag.edge != 0 || v.crop.area != start {
 				t.Fatal("focus loss kept the crop gesture active")
@@ -126,9 +125,9 @@ func TestInteractiveCropOverlay(t *testing.T) {
 			release()
 			h.afterDraw = func() {
 				for _, sample := range []struct {
-					source videoPoint
+					source videogeometry.Point
 					inside bool
-				}{{videoPoint{140, 80}, true}, {videoPoint{20, 15}, false}} {
+				}{{videogeometry.Point{X: 140, Y: 80}, true}, {videogeometry.Point{X: 20, Y: 15}, false}} {
 					p := point(sample.source)
 					value := smokePixel(int(p.X), int(p.Y)) & 0xff
 					if sample.inside && value < 240 || !sample.inside && (value < 80 || value > 120) {
@@ -143,8 +142,8 @@ func TestInteractiveCropOverlay(t *testing.T) {
 			}
 			v.player.SetPaused(false)
 			h.wait(func() bool { return !v.state.Paused && v.frames > frames+2 })
-			press(point(videoPoint{140, 80}))
-			mouse.position = point(videoPoint{150, 90})
+			press(point(videogeometry.Point{X: 140, Y: 80}))
+			mouse.position = point(videogeometry.Point{X: 150, Y: 90})
 			h.step()
 			release()
 			if v.state.Paused || v.crop.area != (cropRect{50, 35, 250, 140}) {

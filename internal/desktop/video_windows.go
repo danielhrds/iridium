@@ -13,6 +13,7 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/playback"
 	"video-editor/internal/source"
+	"video-editor/internal/videogeometry"
 )
 
 type VideoOptions struct {
@@ -253,23 +254,26 @@ func (v *Preview) Draw() {
 	if aspect <= 0 {
 		aspect = float64(v.width) / float64(v.height)
 	}
-	corners, ok := fitVideo(float64(size.X), float64(size.Y), aspect, v.state.Rotation)
+	draw := imgui.WindowDrawList()
+	clipMin, clipMax := draw.ClipRectMin(), draw.ClipRectMax()
+	viewport := videogeometry.Rect{Left: float64(origin.X), Top: float64(origin.Y), Right: float64(origin.X + size.X), Bottom: float64(origin.Y + size.Y)}
+	clip := videogeometry.Rect{Left: float64(clipMin.X), Top: float64(clipMin.Y), Right: float64(clipMax.X), Bottom: float64(clipMax.Y)}
+	source := videogeometry.Source{Width: v.width, Height: v.height, PixelAspect: aspect * float64(v.height) / float64(v.width), RotationCW: v.state.Rotation}
+	projection, ok := videogeometry.Project(source, videogeometry.Transform{}, viewport, clip)
 	if !ok {
 		return
 	}
 	points := [4]imgui.Vec2{}
-	for i, p := range corners {
-		corners[i] = videoPoint{float64(origin.X) + p.X, float64(origin.Y) + p.Y}
-		points[i] = imgui.Vec2{X: float32(corners[i].X), Y: float32(corners[i].Y)}
+	for i, p := range projection.Corners(source.Bounds()) {
+		points[i] = imgui.Vec2{X: float32(p.X), Y: float32(p.Y)}
 	}
-	draw := imgui.WindowDrawList()
 	draw.PushClipRectV(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, true)
 	draw.AddRectFilled(origin, imgui.Vec2{X: origin.X + size.X, Y: origin.Y + size.Y}, 0xff000000)
 	if !v.inAudioTail() {
 		draw.AddImageQuadV(*v.texture, points[0], points[1], points[2], points[3], imgui.Vec2{}, imgui.Vec2{X: 1}, imgui.Vec2{X: 1, Y: 1}, imgui.Vec2{Y: 1}, 0xffffffff)
 	}
 	if v.crop.enabled && !v.inAudioTail() {
-		v.drawCropOverlay(draw, projectSource(corners, v.width, v.height), size)
+		v.drawCropOverlay(draw, projection, size)
 	} else {
 		v.crop.drag = cropGesture{}
 		imgui.Dummy(size)
