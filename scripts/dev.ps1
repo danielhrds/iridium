@@ -132,12 +132,12 @@ try {
                     Write-Output "Optional recording checks not configured: $fixture. Synthetic media tests remain required."
                 }
             }
-            $package = './internal/cut'
+            $testPackages = @('./internal/cut')
         } else {
-            $package = './internal/reencode'
+            $testPackages = @('./internal/reencode', './internal/exportqueue', './internal/encodercaps', './internal/ffmpeg')
         }
-        Invoke-Go -Arguments @('vet', '-mod=readonly', $package)
-        Invoke-Go -Arguments @('test', '-mod=readonly', '-count=1', '-v', '-timeout=5m', $package)
+        Invoke-Go -Arguments (@('vet', '-mod=readonly') + $testPackages)
+        Invoke-Go -Arguments (@('test', '-mod=readonly', '-count=1', '-v', '-timeout=5m') + $testPackages)
     } elseif ($Task -eq 'check') {
         Invoke-Go -Arguments @('mod', 'verify')
         Invoke-Go -Arguments @('fmt', './...')

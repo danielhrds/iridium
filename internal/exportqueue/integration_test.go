@@ -7,14 +7,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"video-editor/internal/cut"
 	"video-editor/internal/domain"
+	"video-editor/internal/encodercaps"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 	"video-editor/internal/reencode"
@@ -51,14 +54,74 @@ func TestQueueCancelAndRetryIntegration(t *testing.T) {
 	input.Profile.Resolution = reencode.Resolution{Width: 1280, Height: 720}
 	input.Profile.Speed = "fast"
 	input.Request.Settings.FrameRate = &domain.Rational{Numerator: 60, Denominator: 1}
+	original, err := os.ReadFile(input.Request.Project.Assets[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run(input.Profile.VideoEncoder, func(t *testing.T) { testQueueEncoderLifecycle(t, tools, input, original) })
+	if runtime.GOOS == "windows" {
+		report, err := encodercaps.Detect(ctx, tools, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, support := range report.Encoders {
+			if !support.Hardware {
+				continue
+			}
+			t.Run(support.Name, func(t *testing.T) {
+				if !support.Available {
+					t.Skip(strings.Split(support.Reason, "\n")[0])
+				}
+				gpu := input
+				gpu.Profile.VideoEncoder, gpu.Profile.Speed, gpu.Profile.RateControl, gpu.Profile.VideoKbps = support.Name, "balanced", reencode.AverageBitrate, 6000
+				testQueueEncoderLifecycle(t, tools, gpu, original)
+			})
+		}
+	}
+	got, err := os.ReadFile(input.Request.Project.Assets[0].Path)
+	if err != nil || sha256.Sum256(got) != sha256.Sum256(original) {
+		t.Fatalf("queue lifecycle changed the source: %v", err)
+	}
+}
+
+func queueRow(t *testing.T, m *Manager, id uint64) Row {
+	t.Helper()
+	for _, row := range m.Rows() {
+		if row.ID == id {
+			return row
+		}
+	}
+	t.Fatalf("queue lost job %d", id)
+	return Row{}
+}
+
+func testQueueEncoderLifecycle(t *testing.T, tools mediatools.Paths, input Input, source []byte) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	dir := t.TempDir()
+	input.Destination = filepath.Join(dir, "output.mp4")
 	wake := make(chan struct{}, 1)
 	var m *Manager
 	var cancelFirst sync.Once
+	var closeActive sync.Once
+	var active atomic.Int32
+	started := make(chan string, 16)
 	m = newManager(Options{Wake: func() { signal(wake) }}, func(ctx context.Context, input Input, prepared *preparedCopy, update func(reencode.Update)) error {
+		if active.Add(1) != 1 {
+			t.Error("more than one real export was active")
+		}
+		defer active.Add(-1)
+		started <- filepath.Base(input.Destination)
 		return execute(ctx, tools, reencode.Resources{BufferedFrames: 64, Threads: 2}, input, prepared, func(progress reencode.Update) {
 			update(progress)
-			if progress.OutputTime > 0 && strings.HasPrefix(progress.Stage, "Encoding ") {
-				cancelFirst.Do(func() { m.Cancel(m.Snapshot().RunningID) })
+			if progress.OutputTime > 0 && strings.HasPrefix(progress.Stage, "Encoding ") || progress.Stage == "Checking encoded timeline" {
+				switch filepath.Base(input.Destination) {
+				case "output.mp4":
+					cancelFirst.Do(func() { t.Log("Cancelling at", progress.Stage); m.Cancel(m.Snapshot().RunningID) })
+				case "shutdown.mp4":
+					closeActive.Do(func() { t.Log("Closing at", progress.Stage); m.Close() })
+				}
 			}
 		})
 	})
@@ -68,10 +131,24 @@ func TestQueueCancelAndRetryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cpu := input
+	cpu.Profile = reencode.BuiltinProfiles()[1]
+	cpu.Profile.Speed = "veryfast"
+	cpu.Destination = filepath.Join(dir, "following-cpu.mp4")
+	cpuID, err := m.Add(cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skipped := input
+	skipped.Destination = filepath.Join(dir, "skipped.mp4")
+	skippedID, err := m.Add(skipped)
+	if err != nil || !m.Cancel(skippedID) {
+		t.Fatalf("cancel pending job: %v", err)
+	}
 	m.Start()
 	awaitQueue(t, wake, func() bool { state := m.Snapshot(); return !state.Enabled && state.RunningID == 0 })
-	if rows := m.Rows(); rows[0].State != Cancelled {
-		t.Fatalf("export did not cancel after encoding progress: %+v", rows)
+	if queueRow(t, m, id).State != Cancelled || queueRow(t, m, skippedID).State != Cancelled || queueRow(t, m, cpuID).State != Completed || active.Load() != 0 {
+		t.Fatalf("cancellation reached another job or slot remained active: %+v", m.Rows())
 	}
 	if _, err := os.Stat(input.Destination); !os.IsNotExist(err) {
 		t.Fatalf("cancelled output was published: %v", err)
@@ -86,13 +163,31 @@ func TestQueueCancelAndRetryIntegration(t *testing.T) {
 	}
 	m.Start()
 	awaitQueue(t, wake, func() bool { state := m.Snapshot(); return !state.Enabled && state.RunningID == 0 })
-	if rows := m.Rows(); rows[0].State != Completed {
-		t.Fatal(rows)
+	if queueRow(t, m, id).State != Completed || active.Load() != 0 {
+		t.Fatal(m.Rows())
+	}
+	encoder, _ := encodercaps.Lookup(input.Profile.VideoEncoder)
+	metadata, err := probe.Read(ctx, tools.FFprobe, input.Destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metadata.Streams) != 2 || metadata.Streams[0].Codec != encoder.Codec || metadata.Streams[0].Video == nil || metadata.Streams[0].Video.AverageFrameRate == nil || *metadata.Streams[0].Video.AverageFrameRate != *input.Request.Settings.FrameRate || metadata.Streams[1].Codec != "aac" {
+		t.Fatalf("retry changed codec, FPS or audio: %+v", metadata.Streams)
 	}
 	if output, err := exec.CommandContext(ctx, tools.FFmpeg, "-v", "error", "-xerror", "-nostdin", "-i", input.Destination, "-f", "null", "-").CombinedOutput(); err != nil {
 		t.Fatalf("decode retry: %v; %s", err, output)
 	}
 	assertQueueWorkspacesRemoved(t, filepath.Dir(input.Destination))
+	var order []string
+	for len(started) > 0 {
+		order = append(order, <-started)
+	}
+	if !reflect.DeepEqual(order, []string{"output.mp4", "following-cpu.mp4", "output.mp4"}) {
+		t.Fatalf("jobs overlapped, ran out of order or a cancelled pending job ran: %v", order)
+	}
+	if _, err := os.Stat(skipped.Destination); !os.IsNotExist(err) {
+		t.Fatalf("cancelled pending output: %v", err)
+	}
 	blocked := input
 	blocked.Destination = filepath.Join(filepath.Dir(input.Destination), "existing.mp4")
 	if err := os.WriteFile(blocked.Destination, []byte("preserve existing output"), 0600); err != nil {
@@ -104,21 +199,91 @@ func TestQueueCancelAndRetryIntegration(t *testing.T) {
 	}
 	m.Start()
 	awaitQueue(t, wake, func() bool { return !m.Snapshot().Enabled })
-	if rows := m.Rows(); rows[1].State != Failed || !strings.Contains(rows[1].Error, "destination") {
-		t.Fatal(rows)
+	if row := queueRow(t, m, failed); row.State != Failed || !strings.Contains(row.Error, "destination") {
+		t.Fatal(row)
 	}
-	if _, err := m.Retry(failed); err != nil {
+	failed, err = m.Retry(failed)
+	if err != nil {
 		t.Fatal(err)
 	}
 	m.Start()
 	awaitQueue(t, wake, func() bool { return !m.Snapshot().Enabled })
-	if rows := m.Rows(); rows[1].State != Failed || rows[1].Error == "" {
-		t.Fatal(rows)
+	if row := queueRow(t, m, failed); row.State != Failed || row.Error == "" {
+		t.Fatal(row)
 	}
 	contents, _ := os.ReadFile(blocked.Destination)
 	if string(contents) != "preserve existing output" {
 		t.Fatal("retry replaced an existing destination")
 	}
+	broken := input
+	broken.Request = input.Request.Clone()
+	broken.Request.Project.Assets[0].Path = filepath.Join(dir, "repairable-source.mp4")
+	broken.Destination = filepath.Join(dir, "repaired.mp4")
+	if err := os.WriteFile(broken.Request.Project.Assets[0].Path, []byte("invalid test media"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	brokenID, err := m.Add(broken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpu.Destination = filepath.Join(dir, "after-failure.mp4")
+	cpuID, err = m.Add(cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Start()
+	awaitQueue(t, wake, func() bool { return !m.Snapshot().Enabled && m.Snapshot().RunningID == 0 })
+	if row := queueRow(t, m, brokenID); row.State != Failed || row.Error == "" || queueRow(t, m, cpuID).State != Completed {
+		t.Fatalf("failure blocked the following job or lost its diagnostic: %+v", m.Rows())
+	}
+	if _, err := os.Stat(broken.Destination); !os.IsNotExist(err) {
+		t.Fatalf("failed output published: %v", err)
+	}
+	assertQueueWorkspacesRemoved(t, dir)
+	if err := os.WriteFile(broken.Request.Project.Assets[0].Path, source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	brokenID, err = m.Retry(brokenID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, _ := m.CopyInput(brokenID); !reflect.DeepEqual(snapshot, broken) {
+		t.Fatal("failed retry changed encoder or edits")
+	}
+	m.Start()
+	awaitQueue(t, wake, func() bool { return !m.Snapshot().Enabled && m.Snapshot().RunningID == 0 })
+	if queueRow(t, m, brokenID).State != Completed {
+		t.Fatal(m.Rows())
+	}
+	if output, err := exec.CommandContext(ctx, tools.FFmpeg, "-v", "error", "-xerror", "-nostdin", "-i", broken.Destination, "-f", "null", "-").CombinedOutput(); err != nil {
+		t.Fatalf("decode repaired retry: %v; %s", err, output)
+	}
+	shutdown := input
+	shutdown.Destination = filepath.Join(dir, "shutdown.mp4")
+	shutdownID, err := m.Add(shutdown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpu.Destination = filepath.Join(dir, "after-close.mp4")
+	cpuID, err = m.Add(cpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Start()
+	select {
+	case <-m.Done():
+	case <-time.After(30 * time.Second):
+		t.Fatal("queue did not finish active shutdown")
+	}
+	if !m.Snapshot().Closed || m.Snapshot().RunningID != 0 || active.Load() != 0 || queueRow(t, m, shutdownID).State != Cancelled || queueRow(t, m, cpuID).State != Pending {
+		t.Fatalf("shutdown released or lost active work: %+v", m.Rows())
+	}
+	for _, path := range []string{shutdown.Destination, cpu.Destination} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("shutdown published output %q: %v", path, err)
+		}
+	}
+	assertQueueWorkspacesRemoved(t, dir)
 }
 
 func assertQueueWorkspacesRemoved(t *testing.T, directory string) {
