@@ -145,6 +145,33 @@ func TestJobExportModes(t *testing.T) {
 	}
 }
 
+func TestJobSizeLimitRequiresSupportedEncoder(t *testing.T) {
+	for _, encoder := range []string{"h264_nvenc", "hevc_nvenc", "av1_nvenc", "h264_amf", "hevc_amf", "av1_amf"} {
+		t.Run(encoder, func(t *testing.T) {
+			input := editedInput(t.TempDir())
+			input.Profile.VideoEncoder, input.Profile.Speed = encoder, "balanced"
+			if _, err := exportqueue.NewJob(1, input); !errors.Is(err, reencode.ErrSizeLimitEncoder) {
+				t.Fatalf("GPU limit was not rejected before enqueue: %v", err)
+			}
+			if input.Profile.VideoEncoder != encoder {
+				t.Fatal("invalid job was silently converted")
+			}
+			cpu, ok := input.Profile.SizeLimitEncoder()
+			if !ok {
+				cpu = "libx264"
+			}
+			input.Profile.VideoEncoder, input.Profile.Speed = cpu, "medium"
+			job, err := exportqueue.NewJob(1, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(job.CopyInput(), input) {
+				t.Fatal("size-controlled job did not capture the chosen CPU settings")
+			}
+		})
+	}
+}
+
 func TestInvalidJobInput(t *testing.T) {
 	directory := t.TempDir()
 	for _, test := range []struct {

@@ -32,6 +32,7 @@ const (
 type Encoder struct {
 	Name, Codec, Backend string
 	Hardware             bool
+	SupportsSizeLimit    bool
 }
 
 type Support struct {
@@ -46,8 +47,8 @@ type Report struct {
 }
 
 var supportedEncoders = [...]Encoder{
-	{Name: "libx264", Codec: "h264", Backend: "CPU"},
-	{Name: "libx265", Codec: "hevc", Backend: "CPU"},
+	{Name: "libx264", Codec: "h264", Backend: "CPU", SupportsSizeLimit: true},
+	{Name: "libx265", Codec: "hevc", Backend: "CPU", SupportsSizeLimit: true},
 	{Name: "h264_nvenc", Codec: "h264", Backend: "NVIDIA NVENC", Hardware: true},
 	{Name: "hevc_nvenc", Codec: "hevc", Backend: "NVIDIA NVENC", Hardware: true},
 	{Name: "av1_nvenc", Codec: "av1", Backend: "NVIDIA NVENC", Hardware: true},
@@ -59,6 +60,15 @@ var supportedEncoders = [...]Encoder{
 func Lookup(name string) (Encoder, bool) {
 	for _, encoder := range supportedEncoders {
 		if encoder.Name == name {
+			return encoder, true
+		}
+	}
+	return Encoder{}, false
+}
+
+func SizeLimitEncoder(codec string) (Encoder, bool) {
+	for _, encoder := range supportedEncoders {
+		if encoder.Codec == codec && encoder.SupportsSizeLimit {
 			return encoder, true
 		}
 	}

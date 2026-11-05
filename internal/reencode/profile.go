@@ -13,6 +13,8 @@ import (
 
 type RateControl string
 
+var ErrSizeLimitEncoder = errors.New("maximum file size requires a supported CPU encoder; select CPU / H.264 or CPU / HEVC")
+
 const (
 	Quality        RateControl = "quality"
 	AverageBitrate RateControl = "average_bitrate"
@@ -141,8 +143,11 @@ func (p Profile) ValidateExport(settings domain.ExportSettings, audio bool) erro
 			return err
 		}
 	} else {
-		if p.Hardware() && settings.MaxBytes != nil {
-			return errors.New("maximum file size requires CPU encoding; select a CPU encoder")
+		if settings.MaxBytes != nil {
+			encoder, _ := encodercaps.Lookup(p.VideoEncoder)
+			if !encoder.SupportsSizeLimit {
+				return ErrSizeLimitEncoder
+			}
 		}
 		if err := p.validate(settings.MaxBytes == nil); err != nil {
 			return err
@@ -184,6 +189,11 @@ func (p Profile) VideoName() string {
 func (p Profile) Hardware() bool {
 	encoder, _ := encodercaps.Lookup(p.VideoEncoder)
 	return encoder.Hardware
+}
+
+func (p Profile) SizeLimitEncoder() (string, bool) {
+	encoder, ok := encodercaps.SizeLimitEncoder(p.videoCodec())
+	return encoder.Name, ok
 }
 func (p Profile) Backend() string {
 	encoder, _ := encodercaps.Lookup(p.VideoEncoder)

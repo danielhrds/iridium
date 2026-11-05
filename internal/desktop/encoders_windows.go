@@ -13,6 +13,9 @@ import (
 )
 
 type encoderSupportRow struct{ label, status, details string }
+
+var cpuEncoders = [...]string{"libx264", "libx265"}
+
 type encoderSupportControls struct {
 	worker    *encodercaps.Worker
 	revision  uint64
@@ -67,7 +70,7 @@ func (v *Preview) drawVideoEncoder() bool {
 	imgui.SetNextItemWidth(-1)
 	changed := false
 	if imgui.BeginCombo("##Video encoder", e.profile.Backend()+" / "+e.profile.VideoName()) {
-		choices := []string{"libx264", "libx265"}
+		choices := append([]string(nil), cpuEncoders[:]...)
 		for _, encoder := range v.encoders.available {
 			if encoder.Hardware {
 				choices = append(choices, encoder.Name)
@@ -92,6 +95,27 @@ func (v *Preview) drawVideoEncoder() bool {
 		imgui.TextDisabled("Check Encoder support above to find compatible GPU encoders.")
 	}
 	return changed
+}
+
+func (v *Preview) drawSizeLimitEncoder() bool {
+	e := &v.encoding
+	imgui.TextWrapped("Maximum file size uses verified two-pass CPU encoding. GPU bitrate and QP do not enforce a hard size limit.")
+	if name, ok := e.profile.SizeLimitEncoder(); ok {
+		if imgui.Button("Use CPU / " + e.profile.VideoName() + " for size limit") {
+			e.selectEncoder(name)
+			return true
+		}
+		return false
+	}
+	imgui.TextWrapped("This codec has no verified CPU size-limit path. Choose the output codec:")
+	for _, name := range cpuEncoders {
+		profile := reencode.Profile{VideoEncoder: name}
+		if imgui.Button("Use CPU / " + profile.VideoName() + " for size limit") {
+			e.selectEncoder(name)
+			return true
+		}
+	}
+	return false
 }
 
 func (v *Preview) checkEncoders(refresh bool) {

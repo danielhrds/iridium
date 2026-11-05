@@ -58,7 +58,7 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 	rateControls := []string{qualityMode, "Average bitrate", "Maximum file size"}
 	if e.profile.Hardware() {
 		qualityMode = "Constant QP"
-		rateControls = []string{qualityMode, "Average bitrate"}
+		rateControls = []string{qualityMode, "Average bitrate", "Maximum file size"}
 	}
 	mode := qualityMode
 	if e.limitSize {
@@ -110,7 +110,9 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 	}
 	if e.limitSize {
 		if e.profile.Hardware() {
-			imgui.TextWrapped("Maximum file size requires a CPU encoder. Select CPU above, or change rate control.")
+			if v.drawSizeLimitEncoder() {
+				changed, manual = true, true
+			}
 		}
 		name := fmt.Sprintf("%d MB", e.sizePresetMB)
 		if e.customSizeLimit {

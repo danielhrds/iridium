@@ -3,7 +3,10 @@
 package desktop
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -13,6 +16,109 @@ import (
 	"video-editor/internal/exportqueue"
 	"video-editor/internal/reencode"
 )
+
+func TestSizeLimitEncoderNativeWorkflow(t *testing.T) {
+	for _, test := range []struct {
+		gpu, cpu string
+		reopen   bool
+	}{
+		{"h264_amf", "libx264", false}, {"hevc_nvenc", "libx265", false},
+		{"av1_amf", "libx264", true}, {"av1_nvenc", "libx265", false},
+	} {
+		t.Run(test.gpu+"/"+test.cpu, func(t *testing.T) {
+			h := selectionHarness(t)
+			v := h.v
+			h.after = func() { drawJoinTestWindow(v) }
+			v.setExportMode(domain.Reencode)
+			e := &v.encoding
+			e.initialize()
+			e.selectEncoder(test.gpu)
+			e.profile.Resolution = reencode.Resolution{Width: 320, Height: 180}
+			e.profile.AudioKbps = 128
+			e.fps = 30
+			e.customSizeLimit, e.customMaxMB = true, "0.5"
+			v.cuts.format = domain.MKV
+			v.crop.turns, v.crop.flipH = 1, true
+			activateJoinControl(h, "##Rate control", nil)
+			selectionKey(h, imgui.KeyHome)
+			selectionKey(h, imgui.KeyDownArrow)
+			selectionKey(h, imgui.KeyDownArrow)
+			selectionKey(h, imgui.KeyEnter)
+			if !e.limitSize || e.profile.VideoEncoder != test.gpu {
+				t.Fatal("selecting maximum size silently changed the encoder")
+			}
+			if test.reopen {
+				path := filepath.Join(t.TempDir(), "gpu size limit.veproj")
+				profile := e.profile
+				v.saveProject(path)
+				h.wait(func() bool { return v.project.task == nil })
+				if v.project.path != path {
+					t.Fatalf("save: %s", v.project.status)
+				}
+				v.openProject(path, "", nil)
+				h.wait(func() bool { return v.project.task == nil && v.controlsAvailable() && !v.Source().Loading })
+				if e.profile != profile || !e.limitSize || e.customMaxMB != "0.5" {
+					t.Fatalf("project silently changed size-limit settings: %s", v.project.status)
+				}
+			}
+			before, err := v.encodeRequest(true)
+			if !errors.Is(err, reencode.ErrSizeLimitEncoder) {
+				t.Fatalf("GPU size-limit guidance hidden by detection: %v", err)
+			}
+			v.prepareEncode(true)
+			v.requestQueueEncode(true)
+			if e.worker != nil || v.picker != nil || v.queue.manager != nil {
+				t.Fatal("incompatible export started background work or a save dialog")
+			}
+			cpu := reencode.Profile{VideoEncoder: test.cpu}
+			activateJoinControl(h, "Use CPU / "+cpu.VideoName()+" for size limit", nil)
+			after, err := v.encodeRequest(true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.profile.VideoEncoder != test.cpu || !reflect.DeepEqual(before, after) || e.profile.AudioKbps != 128 || e.profile.Resolution != (reencode.Resolution{Width: 320, Height: 180}) {
+				t.Fatal("explicit CPU selection lost export settings or edits")
+			}
+			v.prepareEncode(true)
+			h.wait(func() bool { return e.worker != nil && !e.worker.Snapshot().Busy })
+			if s := e.worker.Snapshot(); s.Error != "" || s.Plan == nil || s.Plan.Profile().VideoEncoder != test.cpu || s.Plan.Timeline().MaxBytes() != 500_000 {
+				t.Fatalf("size-limited CPU prepare: %+v", s)
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "direct.mkv")
+			v.startEncode(path)
+			h.waitFor(20*time.Second, func() bool { return !e.worker.Snapshot().Busy })
+			if s := e.worker.Snapshot(); s.Error != "" || s.Result.Path != path || s.Result.Bytes <= 0 || s.Result.Bytes > 500_000 {
+				t.Fatalf("direct size-controlled export: %+v", s)
+			}
+			v.options.QueuePath = filepath.Join(dir, "queue.json")
+			m := v.ensureQueue()
+			h.wait(func() bool { return m.Snapshot().Loaded })
+			v.requestQueueEncode(true)
+			if v.picker == nil || v.picker.queue == nil {
+				t.Fatal("size-controlled queue save dialog did not open")
+			}
+			captured := v.picker.queue
+			v.cancelPicker()
+			h.wait(func() bool { v.pickFile(); return v.picker == nil })
+			path = filepath.Join(dir, "queued.mkv")
+			v.finishQueuePicker(captured, 1, path, "")
+			e.selectEncoder(test.gpu)
+			v.encodeSettingsChanged()
+			if input, ok := m.CopyInput(1); !ok || input.Profile.VideoEncoder != test.cpu || *input.Request.Settings.MaxBytes != 500_000 {
+				t.Fatal("editing the current encoder changed the queued CPU export")
+			}
+			m.Start()
+			h.waitFor(20*time.Second, func() bool { return !m.Snapshot().Enabled && m.Snapshot().RunningID == 0 })
+			if rows := m.Rows(); len(rows) != 1 || rows[0].State != exportqueue.Completed {
+				t.Fatalf("queued size-controlled export: %+v", rows)
+			}
+			if info, err := os.Stat(path); err != nil || info.Size() <= 0 || info.Size() > 500_000 {
+				t.Fatalf("queued maximum byte count: %v; %v", info, err)
+			}
+		})
+	}
+}
 
 func TestHardwareEncodeNativeWorkflow(t *testing.T) {
 	h := selectionHarness(t)

@@ -1,6 +1,7 @@
 package reencode
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -41,8 +42,27 @@ func TestHardwareProfiles(t *testing.T) {
 				}
 			}
 			settings := domain.ExportSettings{Mode: domain.Reencode, Container: domain.MP4, MaxBytes: new(int64(20_000_000))}
-			if err := p.ValidateExport(settings, true); err == nil || !strings.Contains(err.Error(), "CPU") {
+			before := p
+			if err := p.ValidateExport(settings, true); !errors.Is(err, ErrSizeLimitEncoder) || !strings.Contains(err.Error(), "CPU") {
 				t.Fatalf("GPU size limit: %v", err)
+			}
+			if p != before {
+				t.Fatal("size-limit validation changed the selected encoder")
+			}
+			name, ok := p.SizeLimitEncoder()
+			if p.videoCodec() == "av1" {
+				if ok {
+					t.Fatal("AV1 silently changed codecs for the size limit")
+				}
+			} else {
+				cpu := p
+				cpu.VideoEncoder, cpu.Speed = name, "medium"
+				if !ok || cpu.Hardware() || cpu.videoCodec() != p.videoCodec() {
+					t.Fatal("CPU alternative changed codecs")
+				}
+				if err := cpu.ValidateExport(settings, true); err != nil {
+					t.Fatal(err)
+				}
 			}
 			settings.Mode, settings.MaxBytes = domain.Hybrid, nil
 			if err := p.ValidateExport(settings, true); err != nil {

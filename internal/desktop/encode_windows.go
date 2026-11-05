@@ -210,10 +210,13 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	if err := r.Validate(); err != nil {
 		return r, err
 	}
+	if err := e.profile.ValidateExport(r.Settings, r.AudioCount() > 0); err != nil {
+		return r, err
+	}
 	if r.Settings.Mode == domain.Reencode && e.profile.Hardware() && !v.encoders.supports(e.profile.VideoEncoder) {
 		return r, errors.New("check Encoder support and choose an available GPU encoder, or select CPU")
 	}
-	return r, e.profile.ValidateExport(r.Settings, r.AudioCount() > 0)
+	return r, nil
 }
 
 func (v *Preview) prepareEncode(all bool) {
