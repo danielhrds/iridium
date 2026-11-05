@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,46 @@ func TestImportProfileNativeConflict(t *testing.T) {
 	}
 }
 
+func TestInvalidProfileImportPreservesLibrary(t *testing.T) {
+	dir := t.TempDir()
+	w := nativePreferences(t, filepath.Join(dir, "settings.json"))
+	h := newPreviewHarnessOptions(t, VideoOptions{preferences: w})
+	v := h.v
+	original := preferences.ExportProfile{Name: "Review", Export: preferences.Defaults().Export, Collision: exportfile.Skip}
+	if err := v.addExportProfile(original); err != nil {
+		t.Fatal(err)
+	}
+	before := w.Snapshot()
+	shared := original
+	shared.Export.Mode, shared.Export.FPS = domain.Reencode, 60
+	path := filepath.Join(dir, "invalid.veprofile")
+	if err := preferences.WriteProfile(context.Background(), path, shared); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := strings.Replace(string(data), `"profile": {`, `"profile": {"directory": "foreign folder",`, 1)
+	if invalid == string(data) {
+		t.Fatal("could not add the unsupported property to the fixture")
+	}
+	if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
+		t.Fatal(err)
+	}
+	transfer := &profileTransfer{}
+	transfer.transfer(context.Background(), path)
+	v.finishProfileTransfer(1, transfer, "")
+	if !strings.Contains(v.profiles.status, `unknown field "directory"`) || v.profiles.imported != nil {
+		t.Fatalf("invalid profile was not rejected before name resolution: %+v", v.profiles)
+	}
+	after := w.Snapshot()
+	if after.Revision != before.Revision || !after.Config.Equal(before.Config) ||
+		v.exportPreferences() != before.Config.Export || v.destination.settings != before.Config.Destination {
+		t.Fatal("invalid import changed the library or active settings")
+	}
+}
+
 func TestSendToStartupLoadsProfile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	primary := nativePreferences(t, path)
@@ -92,6 +133,42 @@ func TestSendToStartupLoadsProfile(t *testing.T) {
 	}
 	if state := reader.Snapshot(); !state.Config.Equal(config) || state.Revision != 0 || state.Error == "" {
 		t.Fatal("opening with a profile changed the saved preferences or acquired the writer lock")
+	}
+}
+
+func TestSendToStartupWithMissingProfile(t *testing.T) {
+	fixture := filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "long-gop-60.mp4")
+	if _, err := os.Stat(fixture); os.IsNotExist(err) {
+		t.Skip("media fixtures unavailable")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	video := silentTransportVideo(t, fixture)
+	dir := t.TempDir()
+	w := nativePreferences(t, filepath.Join(dir, "settings.json"))
+	config := preferences.Defaults()
+	config.Export.Mode, config.Export.FPS = domain.Reencode, 24
+	config.Destination = preferences.Destination{Directory: dir, Collision: exportfile.Ask}
+	config.Appearance.Properties = preferences.PropertiesHidden
+	config.Profiles = []preferences.ExportProfile{{Name: "Other profile", Export: config.Export, Collision: exportfile.Skip}}
+	if !w.Submit(config) {
+		t.Fatal("could not seed the saved preferences")
+	}
+	before := w.Snapshot()
+	const missing = "Removed profile"
+	h := newPreviewHarnessOptions(t, VideoOptions{MediaPath: video, preferences: w, StartupProfile: missing})
+	h.editor = true
+	v := h.v
+	h.wait(func() bool { return v.controlsAvailable() && !v.Source().Loading && v.Source().Path == video })
+	if !strings.Contains(v.importError, missing) || !v.layout.showInspector {
+		t.Fatal("the unavailable profile was not reported on launch")
+	}
+	if v.exportPreferences() != config.Export || v.destination.settings != config.Destination ||
+		v.encoding.worker != nil || v.trim.worker != nil {
+		t.Fatal("launch did not retain the active preferences or started an export")
+	}
+	if after := w.Snapshot(); after.Revision != before.Revision || !after.Config.Equal(config) {
+		t.Fatal("launch with a missing profile changed the saved preferences")
 	}
 }
 
