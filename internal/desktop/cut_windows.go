@@ -133,6 +133,7 @@ func (v *Preview) DrawCutAnalysis() {
 	}
 	imgui.NewLine()
 	imgui.EndDisabled()
+	v.drawEncoderSupport(focused)
 	if v.encoding.mode == domain.Reencode || v.encoding.mode == domain.Hybrid {
 		v.DrawEncodeControls()
 		return

@@ -66,6 +66,7 @@ type Preview struct {
 	crop          cropControls
 	frame         frameControls
 	queue         queueControls
+	encoders      encoderSupportControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -289,6 +290,9 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	if v.encoders.worker != nil {
+		v.encoders.worker.Close()
+	}
 	if v.queue.manager != nil {
 		v.queue.manager.Close()
 	}
@@ -414,11 +418,19 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && queueDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.importedAudio.retireDone() {
+		encoderSupportDone := v.encoders.worker == nil
+		if !encoderSupportDone {
+			select {
+			case <-v.encoders.worker.Done():
+				encoderSupportDone = true
+			default:
+			}
+		}
+		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && queueDone && encoderSupportDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.importedAudio.retireDone() {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, queue done: %t, thumbnails done: %t, waveforms done: %t, picker done: %t, project done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, queueDone, thumbnailsDone, waveformDone == nil, v.picker == nil, v.project.task == nil))
+			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, queue done: %t, encoder check done: %t, thumbnails done: %t, waveforms done: %t, picker done: %t, project done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, queueDone, encoderSupportDone, thumbnailsDone, waveformDone == nil, v.picker == nil, v.project.task == nil))
 		}
 		C.host_events(10)
 	}

@@ -51,6 +51,18 @@ func DiscoverFFmpeg(ctx context.Context, explicit string) (Binary, error) {
 	return discoverBinary(ctx, "ffmpeg", explicit)
 }
 
+func Encoders(ctx context.Context, ffmpeg string) ([]Capability, error) {
+	output, err := query(ctx, ffmpeg, "-hide_banner", "-encoders")
+	if err != nil {
+		return nil, err
+	}
+	encoders, err := parseCapabilities(string(output), "Encoders:", 6)
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg at %q: unsupported encoder response: %w", ffmpeg, err)
+	}
+	return encoders, nil
+}
+
 func discoverBinary(ctx context.Context, name, explicit string) (Binary, error) {
 	executable, err := os.Executable()
 	if err != nil {
