@@ -19,6 +19,7 @@ import (
 type VideoOptions struct {
 	MediaPath, LibraryPath, FFprobePath, FFmpegPath string
 	ThumbnailCacheCapacity                          int
+	QueuePath                                       string
 }
 
 type Preview struct {
@@ -64,12 +65,16 @@ type Preview struct {
 	layout        editorLayout
 	crop          cropControls
 	frame         frameControls
+	queue         queueControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
 	v := &Preview{}
 	if options != nil {
 		v.options = *options
+		if options.QueuePath != "" {
+			v.ensureQueue()
+		}
 		v.library = playback.NewLibrary(options.LibraryPath)
 		v.source = source.New(options.FFprobePath, func() { C.host_wake() })
 		if options.MediaPath != "" {
@@ -284,6 +289,9 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	if v.queue.manager != nil {
+		v.queue.manager.Close()
+	}
 	v.cancelFrameExport(true)
 	v.cancelProject()
 	v.importedAudio.clear()
@@ -398,11 +406,19 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.importedAudio.retireDone() {
+		queueDone := v.queue.manager == nil
+		if !queueDone {
+			select {
+			case <-v.queue.manager.Done():
+				queueDone = true
+			default:
+			}
+		}
+		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && queueDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.importedAudio.retireDone() {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, thumbnails done: %t, waveforms done: %t, picker done: %t, project done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, thumbnailsDone, waveformDone == nil, v.picker == nil, v.project.task == nil))
+			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, queue done: %t, thumbnails done: %t, waveforms done: %t, picker done: %t, project done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, queueDone, thumbnailsDone, waveformDone == nil, v.picker == nil, v.project.task == nil))
 		}
 		C.host_events(10)
 	}

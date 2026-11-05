@@ -33,7 +33,7 @@ func (v *Preview) resetTrim() {
 	}
 	v.trim.accept = false
 	v.trim.error = ""
-	if v.picker != nil && v.picker.save && v.picker.saveMode == domain.StreamCopy {
+	if v.picker != nil && v.picker.save && v.picker.queue == nil && v.picker.saveMode == domain.StreamCopy {
 		C.picker_cancel(v.picker.native)
 	}
 }
@@ -60,6 +60,9 @@ func (v *Preview) prepareAllRanges() {
 }
 
 func (v *Preview) prepareCopy(all bool) {
+	if v.queueActive() {
+		return
+	}
 	if v.imageEditsActive() {
 		v.trim.error = "Image edits require Precise / Re-encode."
 		return
@@ -115,7 +118,7 @@ func (v *Preview) prepareCopy(all bool) {
 }
 
 func (v *Preview) requestTrimSave() {
-	if v.trim.worker == nil || v.picker != nil || v.wantDialog || v.closing {
+	if v.trim.worker == nil || v.picker != nil || v.wantDialog || v.closing || v.queueActive() {
 		return
 	}
 	s := v.trim.worker.Snapshot()
@@ -135,7 +138,7 @@ func (v *Preview) requestTrimSave() {
 
 func (v *Preview) startTrim(destination string) {
 	v.syncTrim()
-	if v.trim.worker != nil && !v.closing && (v.encoding.worker == nil || !v.encoding.worker.Snapshot().Busy) {
+	if v.trim.worker != nil && !v.closing && !v.queueActive() && (v.encoding.worker == nil || !v.encoding.worker.Snapshot().Busy) {
 		v.trim.worker.Export(destination, v.trim.accept)
 	}
 }
@@ -166,7 +169,7 @@ func (v *Preview) DrawTrimControls() {
 	metadataReady := !source.Loading && source.Error == "" && len(source.Metadata.Streams) > 0
 	wholeVideo := v.segments.list.WholeSource()
 	selected := v.segments.selected >= 0 && v.segments.selected < v.segments.list.Len()
-	available := v.controlsAvailable() && (selected || wholeVideo) && metadataReady && !s.Busy && focused
+	available := v.controlsAvailable() && (selected || wholeVideo) && metadataReady && !s.Busy && focused && !v.queueActive()
 	label := "Prepare selected range"
 	if wholeVideo {
 		label = "Prepare whole video"
@@ -177,7 +180,7 @@ func (v *Preview) DrawTrimControls() {
 	}
 	imgui.EndDisabled()
 	if !wholeVideo {
-		imgui.BeginDisabledV(!v.controlsAvailable() || v.segments.list.Len() < 2 || !metadataReady || s.Busy || !focused || v.copyBlockedByAudioEdits(true) || v.imageEditsActive())
+		imgui.BeginDisabledV(!v.controlsAvailable() || v.segments.list.Len() < 2 || !metadataReady || s.Busy || !focused || v.queueActive() || v.copyBlockedByAudioEdits(true) || v.imageEditsActive())
 		if imgui.Button("Prepare all kept ranges") && focused {
 			v.prepareAllRanges()
 		}
@@ -272,8 +275,13 @@ func (v *Preview) DrawTrimControls() {
 	if wholeVideo {
 		label = "Export whole video..."
 	}
+	imgui.BeginDisabledV(v.queueActive())
 	if imgui.Button(label) && focused {
 		v.requestTrimSave()
+	}
+	imgui.EndDisabled()
+	if imgui.Button("Add prepared export to queue...") && focused {
+		v.requestQueueCopy()
 	}
 	imgui.EndDisabled()
 	if wholeVideo {
@@ -293,8 +301,13 @@ func (v *Preview) drawPreparedJoin(plan *cut.JoinPlan, focused bool) {
 		imgui.Checkbox("Accept packet bounds and spacing", &v.trim.accept)
 	}
 	imgui.BeginDisabledV(plan.Adjusted && !v.trim.accept)
+	imgui.BeginDisabledV(v.queueActive())
 	if imgui.Button("Export kept ranges...") && focused {
 		v.requestTrimSave()
+	}
+	imgui.EndDisabled()
+	if imgui.Button("Add prepared export to queue...") && focused {
+		v.requestQueueCopy()
 	}
 	imgui.EndDisabled()
 	for n, r := range plan.Ranges() {

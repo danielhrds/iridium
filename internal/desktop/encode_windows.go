@@ -74,7 +74,7 @@ func (v *Preview) resetEncode() {
 		v.encoding.worker.Cancel()
 	}
 	v.encoding.error = ""
-	if v.picker != nil && v.picker.save && v.picker.saveMode != domain.StreamCopy {
+	if v.picker != nil && v.picker.save && v.picker.queue == nil && v.picker.saveMode != domain.StreamCopy {
 		C.picker_cancel(v.picker.native)
 	}
 }
@@ -190,7 +190,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 }
 
 func (v *Preview) prepareEncode(all bool) {
-	if v.closing || v.exportBusy() {
+	if v.closing || v.exportBusy() || v.queueActive() {
 		return
 	}
 	e := &v.encoding
@@ -223,7 +223,7 @@ func (v *Preview) prepareEncode(all bool) {
 func (v *Preview) requestEncodeSave() {
 	v.syncEncode()
 	e := &v.encoding
-	if e.worker == nil || v.closing || v.picker != nil || v.wantDialog {
+	if e.worker == nil || v.closing || v.picker != nil || v.wantDialog || v.queueActive() {
 		return
 	}
 	s := e.worker.Snapshot()
@@ -246,7 +246,7 @@ func (v *Preview) requestEncodeSave() {
 
 func (v *Preview) startEncode(destination string) {
 	v.syncEncode()
-	if !v.closing && v.encoding.worker != nil && (v.trim.worker == nil || !v.trim.worker.Snapshot().Busy) {
+	if !v.closing && !v.queueActive() && v.encoding.worker != nil && (v.trim.worker == nil || !v.trim.worker.Snapshot().Busy) {
 		v.encoding.worker.Export(destination)
 	}
 }

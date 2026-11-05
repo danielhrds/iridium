@@ -1,0 +1,395 @@
+package exportqueue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+
+	"video-editor/internal/cut"
+	"video-editor/internal/mediatools"
+	"video-editor/internal/reencode"
+)
+
+const MaxJobs = 64
+
+type Options struct {
+	Path      string
+	Tools     mediatools.Paths
+	Resources reencode.Resources
+	Wake      func()
+}
+
+type Snapshot struct {
+	Loaded, Enabled, Closed bool
+	Count                   int
+	RunningID, Revision     uint64
+	Progress                reencode.Update
+	StorageError            string
+}
+
+type Row struct {
+	Status
+	Destination string
+}
+
+type Manager struct {
+	mu                sync.Mutex
+	state             Snapshot
+	jobs              []*Job
+	prepared          map[uint64]*preparedCopy
+	nextID            uint64
+	options           Options
+	ctx               context.Context
+	cancel            context.CancelFunc
+	runWake, saveWake chan struct{}
+	runDone, done     chan struct{}
+	execute           func(context.Context, Input, *preparedCopy, func(reencode.Update)) error
+}
+
+func New(options Options) *Manager { return newManager(options, nil) }
+
+func newManager(options Options, executor func(context.Context, Input, *preparedCopy, func(reencode.Update)) error) *Manager {
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &Manager{
+		options: options, ctx: ctx, cancel: cancel, nextID: 1,
+		prepared: make(map[uint64]*preparedCopy),
+		runWake:  make(chan struct{}, 1), saveWake: make(chan struct{}, 1),
+		runDone: make(chan struct{}), done: make(chan struct{}),
+	}
+	if executor == nil {
+		executor = func(ctx context.Context, input Input, prepared *preparedCopy, update func(reencode.Update)) error {
+			return execute(ctx, options.Tools, options.Resources, input, prepared, update)
+		}
+	}
+	m.execute = executor
+	go m.run()
+	go m.persist()
+	return m
+}
+
+func signal(channel chan struct{}) {
+	select {
+	case channel <- struct{}{}:
+	default:
+	}
+}
+func (m *Manager) wake() {
+	if m.options.Wake != nil {
+		m.options.Wake()
+	}
+}
+func (m *Manager) changed() {
+	m.state.Revision++
+	m.state.Count = len(m.jobs)
+	signal(m.saveWake)
+	signal(m.runWake)
+}
+func (m *Manager) Snapshot() Snapshot    { m.mu.Lock(); defer m.mu.Unlock(); return m.state }
+func (m *Manager) Done() <-chan struct{} { return m.done }
+func (m *Manager) Rows() []Row {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := make([]Row, len(m.jobs))
+	for i, job := range m.jobs {
+		rows[i] = Row{Status: job.Status(), Destination: job.input.Destination}
+	}
+	return rows
+}
+func (m *Manager) CopyInput(id uint64) (Input, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, job := range m.jobs {
+		if job.Status().ID == id {
+			return job.CopyInput(), true
+		}
+	}
+	return Input{}, false
+}
+
+func (m *Manager) Add(input Input) (uint64, error) { return m.add(input, nil) }
+func (m *Manager) AddPreparedCopy(input Input, trim *cut.TrimPlan, join *cut.JoinPlan) (uint64, error) {
+	if (trim == nil) == (join == nil) {
+		return 0, errors.New("one prepared stream-copy plan is required")
+	}
+	request := CopyRequest(input)
+	var err error
+	if trim != nil {
+		input.CopyReview, err = trim.ReviewKey(request)
+	} else {
+		input.CopyReview, err = join.ReviewKey(request)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return m.add(input, &preparedCopy{trim: trim, join: join})
+}
+
+func (m *Manager) add(input Input, prepared *preparedCopy) (uint64, error) {
+	defer m.wake()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.state.Loaded || m.state.Closed {
+		return 0, errors.New("export queue is unavailable")
+	}
+	if len(m.jobs) >= MaxJobs || m.nextID == math.MaxUint64 {
+		return 0, errors.New("export queue is full; remove finished jobs")
+	}
+	job, err := NewJob(m.nextID, input)
+	if err != nil {
+		return 0, err
+	}
+	for _, existing := range m.jobs {
+		a, b := filepath.Clean(existing.input.Destination), filepath.Clean(job.input.Destination)
+		if a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b) {
+			return 0, errors.New("destination is already used by a queued job")
+		}
+	}
+	m.jobs = append(m.jobs, job)
+	if prepared != nil {
+		m.prepared[m.nextID] = prepared
+	}
+	id := m.nextID
+	m.nextID++
+	m.changed()
+	return id, nil
+}
+
+func (m *Manager) Start() {
+	defer m.wake()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.state.Loaded && !m.state.Closed {
+		m.state.Enabled = true
+		signal(m.runWake)
+	}
+}
+func (m *Manager) Pause() { m.mu.Lock(); m.state.Enabled = false; m.mu.Unlock(); m.wake() }
+func (m *Manager) Move(id uint64, direction int) bool {
+	defer m.wake()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.state.Closed || direction != -1 && direction != 1 {
+		return false
+	}
+	for i, job := range m.jobs {
+		if status := job.Status(); status.ID == id && status.State == Pending {
+			for j := i + direction; j >= 0 && j < len(m.jobs); j += direction {
+				if m.jobs[j].Status().State == Pending {
+					m.jobs[i], m.jobs[j] = m.jobs[j], m.jobs[i]
+					m.changed()
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+func (m *Manager) Remove(id uint64) bool {
+	defer m.wake()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.state.Closed {
+		return false
+	}
+	for i, job := range m.jobs {
+		status := job.Status()
+		if status.ID == id && status.State != Running {
+			if status.State == Pending {
+				_ = job.Cancel()
+			}
+			m.jobs = slices.Delete(m.jobs, i, i+1)
+			delete(m.prepared, id)
+			m.changed()
+			return true
+		}
+	}
+	return false
+}
+func (m *Manager) ClearFinished() {
+	defer m.wake()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.state.Closed {
+		return
+	}
+	before := len(m.jobs)
+	m.jobs = slices.DeleteFunc(m.jobs, func(job *Job) bool { state := job.Status().State; return state != Pending && state != Running })
+	if len(m.jobs) != before {
+		m.changed()
+	}
+}
+func (m *Manager) Close() {
+	m.mu.Lock()
+	m.state.Closed = true
+	m.state.Enabled = false
+	m.mu.Unlock()
+	m.cancel()
+	signal(m.runWake)
+}
+
+func (m *Manager) run() {
+	defer func() { close(m.runDone); signal(m.saveWake) }()
+	for {
+		m.mu.Lock()
+		var next *Job
+		if m.state.Enabled && m.state.Loaded && !m.state.Closed {
+			for _, job := range m.jobs {
+				if job.Status().State == Pending {
+					next = job
+					break
+				}
+			}
+			if next == nil {
+				m.state.Enabled = false
+			}
+		}
+		if next == nil {
+			closed := m.state.Closed
+			m.mu.Unlock()
+			m.wake()
+			if closed {
+				return
+			}
+			<-m.runWake
+			continue
+		}
+		_ = next.Start()
+		id := next.Status().ID
+		m.state.RunningID = id
+		m.state.Progress = reencode.Update{Stage: "Preparing export"}
+		prepared := m.prepared[id]
+		m.changed()
+		m.mu.Unlock()
+		m.wake()
+		err := m.execute(m.ctx, next.input, prepared, func(update reencode.Update) { m.mu.Lock(); m.state.Progress = update; m.mu.Unlock(); m.wake() })
+		m.mu.Lock()
+		switch {
+		case err == nil:
+			_ = next.Complete()
+		case errors.Is(err, context.Canceled):
+			_ = next.Cancel()
+		default:
+			_ = next.Fail(err)
+		}
+		delete(m.prepared, id)
+		m.state.RunningID = 0
+		m.state.Progress = reencode.Update{}
+		m.changed()
+		m.mu.Unlock()
+		m.wake()
+	}
+}
+
+func restore(saved document) ([]*Job, error) {
+	jobs := make([]*Job, 0, len(saved.Jobs))
+	seen := make(map[uint64]bool)
+	for _, record := range saved.Jobs {
+		s := record.Status
+		if seen[s.ID] || s.ID >= saved.NextID || !filepath.IsAbs(record.Input.Destination) {
+			return nil, errors.New("saved queue has invalid job identities or paths")
+		}
+		for _, asset := range record.Input.Request.Project.Assets {
+			if !filepath.IsAbs(asset.Path) {
+				return nil, errors.New("saved queue has a relative media path")
+			}
+		}
+		for _, audio := range record.Input.Request.ExternalAudio {
+			if !filepath.IsAbs(audio.Path) {
+				return nil, errors.New("saved queue has a relative audio path")
+			}
+		}
+		job, err := NewJob(s.ID, record.Input)
+		if err != nil {
+			return nil, fmt.Errorf("saved job %d: %w", s.ID, err)
+		}
+		switch s.State {
+		case Pending, Completed, Cancelled:
+			if s.Error != "" {
+				return nil, errors.New("saved queue has an unexpected diagnostic")
+			}
+		case Failed:
+			if strings.TrimSpace(s.Error) == "" {
+				return nil, errors.New("saved queue has a missing diagnostic")
+			}
+		case Running:
+			s.State, s.Error = Failed, "Interrupted before completion; output was not confirmed."
+		default:
+			return nil, errors.New("saved queue has an invalid job state")
+		}
+		job.status = s
+		jobs = append(jobs, job)
+		seen[s.ID] = true
+	}
+	return jobs, nil
+}
+
+func (m *Manager) persist() {
+	defer close(m.done)
+	storage, saved, err := openStore(m.options.Path)
+	var jobs []*Job
+	if err == nil {
+		jobs, err = restore(saved)
+	}
+	if err != nil {
+		if storage != nil && storage.lock != nil {
+			storage.lock.Close()
+		}
+		storage = &store{}
+		saved.NextID = 1
+	}
+	defer func() {
+		if storage.lock != nil {
+			storage.lock.Close()
+		}
+	}()
+	m.mu.Lock()
+	m.jobs = jobs
+	m.nextID = saved.NextID
+	m.state.Loaded = true
+	if err != nil {
+		m.state.StorageError = "Queue persistence unavailable: " + err.Error()
+	}
+	m.changed()
+	m.mu.Unlock()
+	m.wake()
+	for {
+		<-m.saveWake
+		m.mu.Lock()
+		doc := document{Version: storeVersion, NextID: m.nextID, Jobs: make([]record, len(m.jobs))}
+		revision := m.state.Revision
+		for i, job := range m.jobs {
+			doc.Jobs[i] = record{Input: job.input, Status: job.Status()}
+		}
+		m.mu.Unlock()
+		writeErr := storage.write(doc)
+		m.mu.Lock()
+		previous := m.state.StorageError
+		if writeErr != nil {
+			m.state.StorageError = "Cannot save export queue: " + writeErr.Error()
+		} else if err == nil {
+			m.state.StorageError = ""
+		}
+		changed := previous != m.state.StorageError
+		m.mu.Unlock()
+		if changed {
+			m.wake()
+		}
+		select {
+		case <-m.runDone:
+			m.mu.Lock()
+			current := m.state.Revision
+			m.mu.Unlock()
+			if current == revision {
+				return
+			}
+			signal(m.saveWake)
+		default:
+		}
+	}
+}

@@ -44,6 +44,11 @@ func (v *Preview) DrawEditor() {
 			v.undoSegments(true)
 		}
 		imgui.EndDisabled()
+		imgui.SameLine()
+		if imgui.Button("Queue") {
+			v.queue.visible = true
+			v.ensureQueue()
+		}
 		if compact {
 			imgui.SameLine()
 			if imgui.Button("Properties") {
@@ -129,6 +134,7 @@ func (v *Preview) DrawEditor() {
 		}
 		imgui.End()
 	}
+	v.drawQueue()
 	v.HandleTransportShortcuts()
 	v.handleTimelineShortcuts()
 }
@@ -154,6 +160,7 @@ func (v *Preview) drawEditorMenu() {
 		imgui.Checkbox("Preview", &v.layout.showPreview)
 		imgui.Checkbox("Timeline", &v.layout.showTimeline)
 		imgui.Checkbox("Properties", &v.layout.showInspector)
+		imgui.Checkbox("Export queue", &v.queue.visible)
 		if imgui.MenuItemBool("Restore default layout") {
 			v.layout.showPreview, v.layout.showTimeline = true, true
 			v.layout.showInspector, v.layout.rebuild = !v.layout.compact, true

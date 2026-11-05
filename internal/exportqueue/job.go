@@ -1,6 +1,8 @@
 package exportqueue
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -24,9 +26,11 @@ const (
 var ErrInvalidTransition = errors.New("invalid export job transition")
 
 type Input struct {
-	Request     domain.ExportRequest
-	Profile     reencode.Profile
-	Destination string
+	Request         domain.ExportRequest
+	Profile         reencode.Profile
+	Destination     string
+	CopyReview      string
+	CopyWholeSource bool
 }
 
 type Status struct {
@@ -49,11 +53,36 @@ func NewJob(id uint64, input Input) (*Job, error) {
 		return nil, fmt.Errorf("export request: %w", err)
 	}
 	if input.Request.Settings.Mode == domain.StreamCopy {
+		if input.CopyWholeSource {
+			clips := input.Request.Project.Clips
+			if len(clips) != 1 || clips[0].Range.Start.Ticks != 0 {
+				return nil, errors.New("whole-source copy requires the complete source range")
+			}
+			for _, asset := range input.Request.Project.Assets {
+				if asset.ID == input.Request.VideoSourceID() {
+					if asset.Duration == nil {
+						return nil, errors.New("whole-source copy needs the source duration")
+					}
+					equal, err := clips[0].Range.End.Compare(*asset.Duration)
+					if err != nil || equal != 0 {
+						return nil, errors.New("whole-source copy requires the complete source range")
+					}
+				}
+			}
+		}
 		if !input.Profile.Resolution.Source() {
 			return nil, errors.New("stream copy requires Source resolution")
 		}
+		if input.CopyReview != "" {
+			if key, err := hex.DecodeString(input.CopyReview); err != nil || len(key) != sha256.Size {
+				return nil, errors.New("invalid packet-boundary review")
+			}
+		}
 	} else if err := input.Profile.ValidateExport(input.Request.Settings, input.Request.AudioCount() > 0); err != nil {
 		return nil, fmt.Errorf("export profile: %w", err)
+	}
+	if input.Request.Settings.Mode != domain.StreamCopy && (input.CopyReview != "" || input.CopyWholeSource) {
+		return nil, errors.New("packet-boundary review requires stream copy")
 	}
 	var err error
 	input.Destination, err = absolutePath(input.Destination)

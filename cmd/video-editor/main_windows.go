@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"video-editor/internal/desktop"
+	"video-editor/internal/exportqueue"
 )
 
 func main() {
@@ -19,6 +20,12 @@ func main() {
 		os.Exit(2)
 	}
 	options := desktop.VideoOptions{LibraryPath: *library, FFprobePath: *ffprobe, FFmpegPath: *ffmpeg, ThumbnailCacheCapacity: *thumbnailCache}
+	queuePath, err := exportqueue.DefaultStorePath()
+	if err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+	options.QueuePath = queuePath
 	if flag.NArg() == 1 {
 		options.MediaPath = flag.Arg(0)
 	}

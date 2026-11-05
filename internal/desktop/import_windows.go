@@ -83,6 +83,7 @@ type filePicker struct {
 	saveMode domain.ExportMode
 	project  projectAction
 	frame    bool
+	queue    *queuedExport
 }
 
 func (v *Preview) startPicker(picker *filePicker) bool {
@@ -125,6 +126,8 @@ func (v *Preview) pickFile() {
 			v.picker = nil
 			switch {
 			case v.closing:
+			case picker.queue != nil:
+				v.finishQueuePicker(picker.queue, picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.frame:
 				v.finishFramePicker(picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.project != 0:

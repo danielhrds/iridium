@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"time"
 
 	"video-editor/internal/domain"
@@ -21,6 +22,7 @@ type JoinedRange struct {
 
 // JoinPlan captures ordered ranges from one source, including whole audio packets.
 type JoinPlan struct {
+	request   Request
 	parts     []*TrimPlan
 	durations []time.Duration
 	duration  time.Duration
@@ -45,7 +47,10 @@ func PrepareJoin(ctx context.Context, tools mediatools.Paths, request Request) (
 			return nil, fmt.Errorf("these streams cannot be joined by the supported stream-copy path; export ranges separately: %w", err)
 		}
 	}
-	p := &JoinPlan{parts: parts, count: len(request.Ranges)}
+	request.Path = parts[0].request.Path
+	request.Ranges = slices.Clone(request.Ranges)
+	request.AudioStreams = slices.Clone(request.AudioStreams)
+	p := &JoinPlan{request: request, parts: parts, count: len(request.Ranges)}
 	for _, part := range parts {
 		start, end := part.start, part.end
 		for _, stream := range part.streams {
