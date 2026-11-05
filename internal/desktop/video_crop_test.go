@@ -25,9 +25,27 @@ func TestCropSourceProjectionAndHandles(t *testing.T) {
 			}
 			for _, r := range []cropRect{area, fullCrop(width, height)} {
 				for i, source := range r.handles() {
-					if got := hitCrop(projection.ToScreen(source), r, projection, 6); got != cropHandleEdges[i] {
+					center := projection.ToScreen(source)
+					if got := hitCrop(center, r, projection, 6); got != cropHandleEdges[i] {
 						t.Errorf("rotation %d, area %+v, handle %d: %d, want %d", rotation, r, i, got, cropHandleEdges[i])
 					}
+					imageCenter := projection.ToScreen(videogeometry.Point{X: width / 2, Y: height / 2})
+					dx, dy := center.X-imageCenter.X, center.Y-imageCenter.Y
+					length := math.Hypot(dx, dy)
+					outer := videogeometry.Point{X: center.X + 3*dx/length, Y: center.Y + 3*dy/length}
+					if viewport.Contains(outer) && hitCrop(outer, r, projection, 6) != cropHandleEdges[i] {
+						t.Errorf("rotation %d, area %+v, handle %d lost its visible outer hit area", rotation, r, i)
+					}
+				}
+			}
+			clipped, ok := videogeometry.Project(videogeometry.Source{Width: width, Height: height, PixelAspect: aspect * height / width, RotationCW: rotation}, videogeometry.Transform{}, viewport, videogeometry.Rect{Right: viewport.Right / 2, Bottom: viewport.Bottom})
+			if !ok {
+				t.Fatal("clipped source projection failed")
+			}
+			for _, source := range fullCrop(width, height).handles() {
+				point := clipped.ToScreen(source)
+				if !clipped.Hit(point) && hitCrop(point, fullCrop(width, height), clipped, 6) != 0 {
+					t.Fatal("a clipped handle acquired crop input")
 				}
 			}
 			if got := hitCrop(projection.ToScreen(videogeometry.Point{X: 500, Y: 400}), area, projection, 6); got != cropMove {

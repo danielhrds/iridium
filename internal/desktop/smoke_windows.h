@@ -27,6 +27,17 @@ void smoke_window(int action, int width, int height);
 uint32_t smoke_pixel(int x, int y);
 int smoke_drop(const char *first, const char *second);
 int smoke_focus(int focused);
+void smoke_dpi(unsigned dpi);
+void smoke_mouse(int x, int y, int down);
+int smoke_has_capture(void);
+int smoke_lose_capture(void);
+typedef struct smoke_monitor {
+    int left, top, right, bottom;
+    float scale;
+} smoke_monitor;
+int smoke_monitors(smoke_monitor *monitors, int capacity);
+int smoke_preview_bounds(float bounds[8]);
+int smoke_place_window(int x, int y, int width, int height);
 #ifdef __cplusplus
 }
 #endif

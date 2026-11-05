@@ -34,18 +34,18 @@ const (
 var cropHandleEdges = [8]cropHandle{cropLeft | cropTop, cropTop, cropRight | cropTop, cropRight, cropRight | cropBottom, cropBottom, cropLeft | cropBottom, cropLeft}
 
 func hitCrop(mouse videogeometry.Point, r cropRect, projection videogeometry.Projection, radius float64) cropHandle {
-	if !projection.Hit(mouse) {
-		return 0
-	}
 	best, distance := cropHandle(0), radius*radius
 	for i, source := range r.handles() {
 		p := projection.ToScreen(source)
+		if !projection.Hit(p) {
+			continue
+		}
 		dx, dy := p.X-mouse.X, p.Y-mouse.Y
 		if squared := dx*dx + dy*dy; squared <= distance {
 			best, distance = cropHandleEdges[i], squared
 		}
 	}
-	if best == 0 && r.bounds().Contains(projection.ToSource(mouse)) {
+	if best == 0 && projection.Hit(mouse) && r.bounds().Contains(projection.ToSource(mouse)) {
 		return cropMove
 	}
 	return best

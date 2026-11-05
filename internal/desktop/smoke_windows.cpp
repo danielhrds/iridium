@@ -10,6 +10,65 @@
 #include <string.h>
 #include "mpv/client.h"
 #include "mpv/render_d3d11.h"
+#include "imgui_impl_win32.h"
+#include "imgui_internal.h"
+
+extern "C" int smoke_preview_bounds(float bounds[8]) {
+    ImGuiWindow *parent=ImGui::FindWindowByName("Preview");
+    if (!parent) return 0;
+    ImGuiID child=parent->GetID("##video image");
+    for (ImGuiWindow *window : parent->DC.ChildWindows) {
+        if (window->ChildId != child || !window->Active) continue;
+        bounds[0]=window->DC.CursorStartPos.x; bounds[1]=window->DC.CursorStartPos.y;
+        bounds[2]=window->WorkRect.Max.x; bounds[3]=window->WorkRect.Max.y;
+        bounds[4]=window->InnerClipRect.Min.x; bounds[5]=window->InnerClipRect.Min.y;
+        bounds[6]=window->InnerClipRect.Max.x; bounds[7]=window->InnerClipRect.Max.y;
+        return 1;
+    }
+    return 0;
+}
+
+extern "C" void smoke_dpi(unsigned dpi) {
+    HWND window=(HWND)host_window_handle();
+    RECT bounds; GetWindowRect(window, &bounds);
+    SendMessageW(window, WM_DPICHANGED, MAKELONG(dpi, dpi), (LPARAM)&bounds);
+}
+extern "C" void smoke_mouse(int x, int y, int down) {
+    HWND window=(HWND)host_window_handle();
+    SendMessageW(window, WM_MOUSEMOVE, down == 1 ? MK_LBUTTON : 0, MAKELPARAM(x, y));
+    if (down >= 0) SendMessageW(window, down ? WM_LBUTTONDOWN : WM_LBUTTONUP, down ? MK_LBUTTON : 0, MAKELPARAM(x, y));
+}
+extern "C" int smoke_has_capture() { return GetCapture() == (HWND)host_window_handle(); }
+extern "C" int smoke_lose_capture() {
+    HWND owner=(HWND)host_window_handle();
+    HWND other=CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!other) return 0;
+    SetCapture(other);
+    bool captured=GetCapture() == other;
+    DestroyWindow(other);
+    return captured && GetFocus() == owner;
+}
+namespace {
+struct monitor_list { smoke_monitor *items; int capacity, count; };
+BOOL CALLBACK read_monitor(HMONITOR monitor, HDC, LPRECT bounds, LPARAM data) {
+    auto list=(monitor_list *)data;
+    if (list->count < list->capacity) {
+        list->items[list->count]={bounds->left, bounds->top, bounds->right, bounds->bottom, ImGui_ImplWin32_GetDpiScaleForMonitor(monitor)};
+    }
+    ++list->count;
+    return TRUE;
+}
+}
+extern "C" int smoke_monitors(smoke_monitor *monitors, int capacity) {
+    monitor_list list={monitors, capacity, 0};
+    return EnumDisplayMonitors(nullptr, nullptr, read_monitor, (LPARAM)&list) ? list.count : 0;
+}
+extern "C" int smoke_place_window(int x, int y, int width, int height) {
+    HWND window=(HWND)host_window_handle();
+    RECT bounds={x, y, x+width, y+height};
+    return SetWindowPos(window, nullptr, x, y, width, height, SWP_NOZORDER|SWP_NOACTIVATE) &&
+        MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) == MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST);
+}
 
 extern "C" int smoke_focus(int focused) {
     static HWND other;

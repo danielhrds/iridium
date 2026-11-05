@@ -105,6 +105,12 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     switch (message) {
     case WM_SETFOCUS: focused=true; return 0;
     case WM_KILLFOCUS: focused=false; return 0;
+    case WM_CAPTURECHANGED:
+        if (platform_ready && (HWND)lparam != hwnd) {
+            for (int button=0; button<ImGuiMouseButton_COUNT; ++button)
+                ImGui::GetIO().AddMouseButtonEvent(button, false);
+        }
+        return 0;
     case WM_APP + 1: wake_pending.store(false); return 0;
     case WM_ENTERSIZEMOVE: SetTimer(hwnd, 1, 16, nullptr); return 0;
     case WM_EXITSIZEMOVE: KillTimer(hwnd, 1); return 0;

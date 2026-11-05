@@ -17,6 +17,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"unsafe"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/videogeometry"
 )
 
 func smokeError() error { return errors.New(C.GoString(C.smoke_error())) }
@@ -66,6 +68,38 @@ func smokePresentDrawn() error {
 }
 func smokeWindow(action, w, h int) { C.smoke_window(C.int(action), C.int(w), C.int(h)) }
 func smokePixel(x, y int) uint32   { return uint32(C.smoke_pixel(C.int(x), C.int(y))) }
+func smokeDPI(dpi int)             { C.smoke_dpi(C.uint(dpi)) }
+func smokeMouse(x, y, down int)    { C.smoke_mouse(C.int(x), C.int(y), C.int(down)) }
+func smokeHasCapture() bool        { return C.smoke_has_capture() != 0 }
+func smokeLoseCapture() bool       { return C.smoke_lose_capture() != 0 }
+
+type smokeMonitor struct {
+	Bounds image.Rectangle
+	Scale  float32
+}
+
+func smokeMonitors() []smokeMonitor {
+	count := int(C.smoke_monitors(nil, 0))
+	if count == 0 {
+		return nil
+	}
+	native := make([]C.smoke_monitor, count)
+	count = min(count, int(C.smoke_monitors(&native[0], C.int(count))))
+	monitors := make([]smokeMonitor, count)
+	for i, monitor := range native[:count] {
+		monitors[i] = smokeMonitor{image.Rect(int(monitor.left), int(monitor.top), int(monitor.right), int(monitor.bottom)), float32(monitor.scale)}
+	}
+	return monitors
+}
+func smokePlaceWindow(bounds image.Rectangle) bool {
+	return C.smoke_place_window(C.int(bounds.Min.X), C.int(bounds.Min.Y), C.int(bounds.Dx()), C.int(bounds.Dy())) != 0
+}
+func smokePreviewBounds() (videogeometry.Rect, videogeometry.Rect, bool) {
+	var bounds [8]C.float
+	ok := C.smoke_preview_bounds(&bounds[0]) != 0
+	return videogeometry.Rect{Left: float64(bounds[0]), Top: float64(bounds[1]), Right: float64(bounds[2]), Bottom: float64(bounds[3])},
+		videogeometry.Rect{Left: float64(bounds[4]), Top: float64(bounds[5]), Right: float64(bounds[6]), Bottom: float64(bounds[7])}, ok
+}
 func smokeTexture(w, h int, pixels []byte) (*imgui.TextureRef, error) {
 	var data *C.uchar
 	if len(pixels) > 0 {
