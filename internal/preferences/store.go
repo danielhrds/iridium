@@ -46,7 +46,6 @@ func openStore(path string) (*store, Config, string, bool) {
 	s.lock, err = lockStore(absolute + ".lock")
 	if err != nil {
 		s.blocked = fmt.Errorf("preferences are in use or unavailable: %w", err)
-		return s, defaults, "", false
 	}
 	info, err := os.Lstat(absolute)
 	if errors.Is(err, os.ErrNotExist) {
@@ -60,7 +59,7 @@ func openStore(path string) (*store, Config, string, bool) {
 		s.blocked = errors.New("preferences must be a regular file")
 		return s, defaults, "", false
 	}
-	file, err := os.Open(absolute)
+	file, err := openSettings(absolute)
 	if err != nil {
 		s.blocked = err
 		return s, defaults, "", false
@@ -87,6 +86,9 @@ func openStore(path string) (*store, Config, string, bool) {
 		return s, defaults, ErrNewerVersion.Error(), false
 	}
 	if err != nil {
+		if s.lock == nil {
+			return s, defaults, err.Error(), false
+		}
 		backup, backupErr := s.backup()
 		if backupErr != nil {
 			s.blocked = errors.Join(err, backupErr)
@@ -94,7 +96,7 @@ func openStore(path string) (*store, Config, string, bool) {
 		}
 		return s, defaults, "Invalid preferences were preserved at " + backup + ". Defaults restored.", true
 	}
-	return s, config, "", migrated
+	return s, config, "", migrated && s.lock != nil
 }
 
 func (s *store) unchanged() error {

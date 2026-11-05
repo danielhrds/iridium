@@ -22,13 +22,19 @@ func (v *Preview) DrawEditor() {
 	if !l.initialized || compact != l.compact {
 		if !l.initialized {
 			l.requestedTab = -1
+			if v.importError != "" {
+				l.requestedTab, l.focusInspector = 1, true
+			} else if v.options.StartupProfile != "" {
+				l.requestedTab, l.focusInspector = 2, true
+			}
 		}
 		l.initialized, l.rebuild, l.compact = true, true, compact
-		l.showInspector = v.preferredInspectorVisible()
+		l.showInspector = l.focusInspector || v.preferredInspectorVisible()
 	}
 	v.syncTimeline()
 	v.drawEditorMenu()
 	v.drawShortcutDialog()
+	v.drawSendToDialog()
 	v.drawDestinationConflict()
 	v.drawImportAudioDialog()
 	flags := imgui.WindowFlagsNoDecoration | imgui.WindowFlagsNoDocking | imgui.WindowFlagsNoSavedSettings

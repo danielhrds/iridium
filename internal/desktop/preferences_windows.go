@@ -69,6 +69,9 @@ func (v *Preview) drawPreferencesMenu() {
 		v.shortcuts.requested = true
 	}
 	v.drawDestinationMenu()
+	if imgui.MenuItemBool("Windows Send To...") {
+		v.sendTo.requested = true
+	}
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + imgui.FontSize()*36)
 	imgui.TextWrapped("Export options are remembered between sessions. Projects keep their own settings.")
 	if saveError != "" {

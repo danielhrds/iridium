@@ -333,6 +333,9 @@ func TestPreferencesLockAndExternalChanges(t *testing.T) {
 	if other.Snapshot().Error == "" {
 		t.Fatal("second instance acquired the same preferences")
 	}
+	if !other.Snapshot().Config.Equal(config) {
+		t.Fatal("second instance could not read the saved preferences")
+	}
 	other.Reset()
 	finishWorker(t, other)
 	if !fileConfig(t, path).Equal(config) {

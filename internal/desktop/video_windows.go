@@ -23,6 +23,7 @@ type VideoOptions struct {
 	ThumbnailCacheCapacity                          int
 	QueuePath                                       string
 	PreferencesPath                                 string
+	StartupProfile, StartupNotice                   string
 	preferences                                     *preferences.Worker
 }
 
@@ -78,6 +79,7 @@ type Preview struct {
 	textScalePending bool
 	destination      destinationControls
 	profiles         profileControls
+	sendTo           sendToControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -89,6 +91,7 @@ func newPreview(options *VideoOptions) *Preview {
 	}
 	if options != nil {
 		v.options = *options
+		launchNotice := options.StartupNotice
 		if options.preferences != nil {
 			v.preferences = options.preferences
 			config := v.preferences.Snapshot().Config
@@ -97,6 +100,9 @@ func newPreview(options *VideoOptions) *Preview {
 			v.appearance = config.Appearance
 			v.destination.settings = config.Destination
 			v.queue.visible = v.appearance.ShowQueue
+			if options.StartupProfile != "" && !v.loadStartupProfile(config.Profiles, options.StartupProfile) {
+				launchNotice = fmt.Sprintf("Send To could not find the saved profile %q. Review the current export settings.", options.StartupProfile)
+			}
 		}
 		if options.QueuePath != "" {
 			v.ensureQueue()
@@ -107,6 +113,7 @@ func newPreview(options *VideoOptions) *Preview {
 			v.Open(options.MediaPath)
 			v.startPending()
 		}
+		v.importError = launchNotice
 	}
 	return v
 }
@@ -143,6 +150,7 @@ func (v *Preview) update(skip bool) {
 	v.takeDrop()
 	v.updateProject()
 	v.updateFrameExport()
+	v.updateSendTo()
 	v.syncCutAnalysis()
 	v.syncTrim()
 	v.syncEncode()
@@ -389,6 +397,7 @@ func (v *Preview) close() (err error) {
 		v.pickFile()
 		v.updateProject()
 		v.updateFrameExport()
+		v.updateSendTo()
 		select {
 		case <-waveformDone:
 			waveformDone = nil
@@ -462,11 +471,11 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && queueDone && encoderSupportDone && preferencesDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.importedAudio.retireDone() {
+		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && queueDone && encoderSupportDone && preferencesDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.sendTo.result == nil && v.importedAudio.retireDone() {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, queue done: %t, preferences done: %t, encoder check done: %t, thumbnails done: %t, waveforms done: %t, picker done: %t, project done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, queueDone, preferencesDone, encoderSupportDone, thumbnailsDone, waveformDone == nil, v.picker == nil, v.project.task == nil))
+			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, queue done: %t, preferences done: %t, encoder check done: %t, thumbnails done: %t, waveforms done: %t, picker done: %t, project done: %t, Send To done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, queueDone, preferencesDone, encoderSupportDone, thumbnailsDone, waveformDone == nil, v.picker == nil, v.project.task == nil, v.sendTo.result == nil))
 		}
 		C.host_events(10)
 	}

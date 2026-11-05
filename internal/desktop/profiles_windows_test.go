@@ -65,6 +65,36 @@ func TestImportProfileNativeConflict(t *testing.T) {
 	}
 }
 
+func TestSendToStartupLoadsProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	primary := nativePreferences(t, path)
+	config := preferences.Defaults()
+	config.Destination.Directory = t.TempDir()
+	profile := preferences.ExportProfile{Name: "Review 60 FPS", Export: config.Export, Collision: exportfile.Skip}
+	profile.Export.Mode, profile.Export.FPS = domain.Reencode, 60
+	config.Profiles = []preferences.ExportProfile{profile}
+	if !primary.Submit(config) {
+		t.Fatal("could not save the profile for launch")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for state := primary.Snapshot(); state.Processed < state.Revision; state = primary.Snapshot() {
+		if time.Now().After(deadline) {
+			t.Fatal("preferences did not finish saving")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	reader := nativePreferences(t, path)
+	h := newPreviewHarnessOptions(t, VideoOptions{preferences: reader, StartupProfile: profile.Name})
+	v := h.v
+	if v.exportPreferences() != profile.Export || v.destination.settings.Collision != profile.Collision ||
+		v.destination.settings.Directory != config.Destination.Directory || v.importError != "" {
+		t.Fatal("launch did not apply the saved profile and keep the current folder")
+	}
+	if state := reader.Snapshot(); !state.Config.Equal(config) || state.Revision != 0 || state.Error == "" {
+		t.Fatal("opening with a profile changed the saved preferences or acquired the writer lock")
+	}
+}
+
 func TestExportProfileNativeWorkflow(t *testing.T) {
 	fixture, err := filepath.Abs(filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "long-gop-60.mp4"))
 	if err != nil {

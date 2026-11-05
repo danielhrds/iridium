@@ -7,6 +7,8 @@ import (
 	"syscall"
 )
 
+func openSettings(path string) (*os.File, error) { return os.Open(path) }
+
 func lockStore(path string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {

@@ -44,6 +44,7 @@ To open a video on startup, append its path: `.\bin\video-editor.exe 'C:\Videos\
 6. Use **View** to change text size, show or hide panels, or restore the default appearance.
 7. Use **Settings → Export destination** to choose a default folder and how video exports handle a filename that already exists. **Rename** picks a free name by default.
 8. In **Export**, use **Save as profile** to name the current export options and filename conflict policy, then **Apply profile** to reuse them. Use **Export profile** and **Import profile** to share individual `.veprofile` files.
+9. In **Settings → Windows Send To**, install or remove an Explorer shortcut for the editor or a saved profile. Right-click one video in File Explorer and select **Show more options → Send to**. For paths containing literal environment variable names such as `%TEMP%`, use **File → Open Video** because Windows can expand them during shortcut launch.
 
 Stream copy follows keyframes; use **Precise / Re-encode** for exact cuts. Maximum file-size exports currently use CPU encoding.
 
