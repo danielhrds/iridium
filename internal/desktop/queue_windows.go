@@ -245,7 +245,11 @@ func (v *Preview) drawQueue() {
 				q.rows, q.revision = m.Rows(), state.Revision
 				q.labels = make([]string, len(q.rows))
 				for i, row := range q.rows {
-					q.labels[i] = fmt.Sprintf("#%d · %s · %s###job%d", row.ID, row.State, filepath.Base(row.Destination), row.ID)
+					label := string(row.State)
+					if row.ID == state.RunningID && state.Cancelling {
+						label = "cancelling"
+					}
+					q.labels[i] = fmt.Sprintf("#%d · %s · %s###job%d", row.ID, label, filepath.Base(row.Destination), row.ID)
 				}
 			}
 			imgui.BeginDisabledV(state.Enabled || state.Count == 0 || v.exportBusy() || v.picker != nil || v.wantDialog)
@@ -301,6 +305,26 @@ func (v *Preview) drawQueue() {
 				q.selected, q.details = 0, ""
 			}
 			imgui.EndDisabled()
+			imgui.BeginDisabledV(selected.State != exportqueue.Pending && selected.State != exportqueue.Running || selected.ID == state.RunningID && state.Cancelling)
+			if imgui.Button("Cancel job") {
+				if m.Cancel(selected.ID) {
+					q.error = ""
+				}
+			}
+			imgui.EndDisabled()
+			imgui.SameLine()
+			imgui.BeginDisabledV(selected.State != exportqueue.Failed && selected.State != exportqueue.Cancelled)
+			if imgui.Button("Retry job") {
+				id, err := m.Retry(selected.ID)
+				if err != nil {
+					q.error = err.Error()
+				} else {
+					q.error = ""
+					v.selectQueueJob(id)
+				}
+			}
+			imgui.EndDisabled()
+			imgui.TextDisabled("Retry adds a new attempt at the end with the same settings and destination.")
 			if selected.Error != "" {
 				imgui.TextWrapped(selected.Error)
 			}

@@ -29,6 +29,7 @@ type Snapshot struct {
 	Loaded, Enabled, Closed bool
 	Count                   int
 	RunningID, Revision     uint64
+	Cancelling              bool
 	Progress                reencode.Update
 	StorageError            string
 }
@@ -47,6 +48,7 @@ type Manager struct {
 	options           Options
 	ctx               context.Context
 	cancel            context.CancelFunc
+	runningCancel     context.CancelFunc
 	runWake, saveWake chan struct{}
 	runDone, done     chan struct{}
 	execute           func(context.Context, Input, *preparedCopy, func(reencode.Update)) error
@@ -170,6 +172,79 @@ func (m *Manager) Start() {
 	}
 }
 func (m *Manager) Pause() { m.mu.Lock(); m.state.Enabled = false; m.mu.Unlock(); m.wake() }
+
+func (m *Manager) Cancel(id uint64) bool {
+	var cancel context.CancelFunc
+	m.mu.Lock()
+	if m.state.Closed {
+		m.mu.Unlock()
+		return false
+	}
+	for _, job := range m.jobs {
+		status := job.Status()
+		if status.ID != id {
+			continue
+		}
+		switch status.State {
+		case Pending:
+			_ = job.Cancel()
+			delete(m.prepared, id)
+		case Running:
+			if m.state.Cancelling || m.runningCancel == nil {
+				m.mu.Unlock()
+				return false
+			}
+			m.state.Cancelling = true
+			m.state.Progress.Stage = "Cancelling export..."
+			cancel = m.runningCancel
+		default:
+			m.mu.Unlock()
+			return false
+		}
+		m.changed()
+		m.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		m.wake()
+		return true
+	}
+	m.mu.Unlock()
+	return false
+}
+
+func (m *Manager) Retry(id uint64) (uint64, error) {
+	defer m.wake()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.state.Loaded || m.state.Closed {
+		return 0, errors.New("export queue is unavailable")
+	}
+	if m.nextID == math.MaxUint64 {
+		return 0, errors.New("export job IDs are exhausted")
+	}
+	for i, previous := range m.jobs {
+		status := previous.Status()
+		if status.ID != id {
+			continue
+		}
+		if status.State != Failed && status.State != Cancelled {
+			return 0, errors.New("only failed or cancelled jobs can be retried")
+		}
+		next, err := NewJob(m.nextID, previous.input)
+		if err != nil {
+			return 0, err
+		}
+		m.jobs = append(slices.Delete(m.jobs, i, i+1), next)
+		delete(m.prepared, id)
+		id = m.nextID
+		m.nextID++
+		m.changed()
+		return id, nil
+	}
+	return 0, errors.New("export job no longer exists")
+}
+
 func (m *Manager) Move(id uint64, direction int) bool {
 	defer m.wake()
 	m.mu.Lock()
@@ -262,28 +337,47 @@ func (m *Manager) run() {
 		_ = next.Start()
 		id := next.Status().ID
 		m.state.RunningID = id
+		ctx, cancel := context.WithCancel(m.ctx)
+		m.runningCancel = cancel
 		m.state.Progress = reencode.Update{Stage: "Preparing export"}
 		prepared := m.prepared[id]
 		m.changed()
 		m.mu.Unlock()
 		m.wake()
-		err := m.execute(m.ctx, next.input, prepared, func(update reencode.Update) { m.mu.Lock(); m.state.Progress = update; m.mu.Unlock(); m.wake() })
+		err := m.execute(ctx, next.input, prepared, func(update reencode.Update) { m.updateProgress(id, update) })
 		m.mu.Lock()
+		var publishedError *publishedOutputError
 		switch {
 		case err == nil:
 			_ = next.Complete()
-		case errors.Is(err, context.Canceled):
+		case errors.As(err, &publishedError):
+			_ = next.Fail(err)
+		case ctx.Err() != nil || m.state.Cancelling || errors.Is(err, context.Canceled):
 			_ = next.Cancel()
 		default:
 			_ = next.Fail(err)
 		}
 		delete(m.prepared, id)
 		m.state.RunningID = 0
+		m.runningCancel = nil
+		m.state.Cancelling = false
 		m.state.Progress = reencode.Update{}
 		m.changed()
 		m.mu.Unlock()
+		cancel()
 		m.wake()
 	}
+}
+
+func (m *Manager) updateProgress(id uint64, update reencode.Update) {
+	m.mu.Lock()
+	if m.state.RunningID != id || m.state.Cancelling || m.state.Closed {
+		m.mu.Unlock()
+		return
+	}
+	m.state.Progress = update
+	m.mu.Unlock()
+	m.wake()
 }
 
 func restore(saved document) ([]*Job, error) {
