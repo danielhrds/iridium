@@ -3,7 +3,6 @@ package exportqueue
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"video-editor/internal/cut"
 	"video-editor/internal/domain"
@@ -15,23 +14,6 @@ import (
 type preparedCopy struct {
 	trim *cut.TrimPlan
 	join *cut.JoinPlan
-}
-
-type publishedOutputError struct {
-	path  string
-	cause error
-}
-
-func (e *publishedOutputError) Error() string {
-	return fmt.Sprintf("Output saved to %q, but cleanup failed: %v", e.path, e.cause)
-}
-func (e *publishedOutputError) Unwrap() error { return e.cause }
-
-func exportResultError(path string, err error) error {
-	if path != "" && err != nil {
-		return &publishedOutputError{path: path, cause: err}
-	}
-	return err
 }
 
 func CopyRequest(input Input) cut.Request {
@@ -51,18 +33,19 @@ func CopyRequest(input Input) cut.Request {
 	return request
 }
 
-func execute(ctx context.Context, tools mediatools.Paths, resources reencode.Resources, input Input, prepared *preparedCopy, progress func(reencode.Update)) error {
-	if _, err := exportfile.ResolveDestination(input.Destination, "."+string(input.Request.Settings.Container)); err != nil {
-		return err
+func execute(ctx context.Context, tools mediatools.Paths, resources reencode.Resources, input Input, prepared *preparedCopy, progress func(reencode.Update)) (string, error) {
+	target := exportfile.Target{Path: input.Destination, Policy: input.Collision, Replacement: input.Replacement}
+	if _, err := target.Check("." + string(input.Request.Settings.Container)); err != nil {
+		return "", err
 	}
 	if input.Request.Settings.Mode != domain.StreamCopy {
 		progress(reencode.Update{Stage: "Preparing export"})
 		plan, err := reencode.Prepare(ctx, tools, input.Request, input.Profile, resources)
 		if err != nil {
-			return err
+			return "", err
 		}
-		result, err := reencode.Export(ctx, plan, input.Destination, progress)
-		return exportResultError(result.Path, err)
+		result, err := reencode.ExportTo(ctx, plan, target, progress)
+		return result.Path, err
 	}
 	progress(reencode.Update{Stage: "Preparing stream copy"})
 	request := CopyRequest(input)
@@ -75,7 +58,7 @@ func execute(ctx context.Context, tools mediatools.Paths, resources reencode.Res
 			prepared.join, err = cut.PrepareJoin(ctx, tools, request)
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
 	var key string
@@ -89,20 +72,20 @@ func execute(ctx context.Context, tools mediatools.Paths, resources reencode.Res
 		adjusted = prepared.join.Adjusted
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if input.CopyReview != "" && key != input.CopyReview {
-		return errors.New("source or packet bounds changed since review; prepare this export again")
+		return "", errors.New("source or packet bounds changed since review; prepare this export again")
 	}
 	if adjusted && input.CopyReview == "" {
-		return errors.New("review and accept the displayed packet bounds before adding this stream-copy job")
+		return "", errors.New("review and accept the displayed packet bounds before adding this stream-copy job")
 	}
 	status := func(stage string) { progress(reencode.Update{Stage: stage}) }
 	var result cut.TrimResult
 	if prepared.trim != nil {
-		result, err = cut.ExportTrim(ctx, tools, prepared.trim, input.Destination, adjusted, status)
+		result, err = cut.ExportTrimTo(ctx, tools, prepared.trim, target, adjusted, status)
 	} else {
-		result, err = cut.ExportJoin(ctx, tools, prepared.join, input.Destination, adjusted, status)
+		result, err = cut.ExportJoinTo(ctx, tools, prepared.join, target, adjusted, status)
 	}
-	return exportResultError(result.Path, err)
+	return result.Path, err
 }

@@ -28,9 +28,17 @@ func publish(candidate, destination string) error {
 }
 
 func extendedPath(path string) (*uint16, error) {
-	path, err := filepath.Abs(path)
+	path, err := extendedName(path)
 	if err != nil {
 		return nil, err
+	}
+	return syscall.UTF16PtrFromString(path)
+}
+
+func extendedName(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
 	}
 	if !strings.HasPrefix(path, `\\?\`) && !strings.HasPrefix(path, `\\.\`) {
 		if strings.HasPrefix(path, `\\`) {
@@ -39,5 +47,5 @@ func extendedPath(path string) (*uint16, error) {
 			path = `\\?\` + path
 		}
 	}
-	return syscall.UTF16PtrFromString(path)
+	return path, nil
 }

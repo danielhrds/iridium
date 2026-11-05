@@ -6,22 +6,43 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/reencode"
 	"video-editor/internal/shortcuts"
 )
 
-const Version = 3
+const Version = 4
 
 var ErrNewerVersion = errors.New("preferences use a newer version; the file was preserved; restore defaults to replace it with a backup")
 
 type Config struct {
-	Version    int                `json:"version"`
-	Export     Export             `json:"export"`
-	Shortcuts  shortcuts.Bindings `json:"shortcuts"`
-	Appearance Appearance         `json:"appearance"`
+	Version     int                `json:"version"`
+	Export      Export             `json:"export"`
+	Shortcuts   shortcuts.Bindings `json:"shortcuts"`
+	Appearance  Appearance         `json:"appearance"`
+	Destination Destination        `json:"destination"`
+}
+
+type Destination struct {
+	Directory string                     `json:"directory"`
+	Collision exportfile.CollisionPolicy `json:"collision"`
+}
+
+func DefaultDestination() Destination { return Destination{Collision: exportfile.Rename} }
+
+func (d Destination) Validate() error {
+	if !d.Collision.Valid() {
+		return errors.New("unknown export collision policy")
+	}
+	if d.Directory != "" && (!filepath.IsAbs(d.Directory) || strings.ContainsRune(d.Directory, 0)) {
+		return errors.New("default export folder must be an absolute path")
+	}
+	return nil
 }
 
 type PropertiesVisibility string
@@ -74,7 +95,7 @@ type Export struct {
 }
 
 func Defaults() Config {
-	return Config{Version: Version, Shortcuts: shortcuts.Defaults(), Appearance: DefaultAppearance(), Export: Export{
+	return Config{Version: Version, Shortcuts: shortcuts.Defaults(), Appearance: DefaultAppearance(), Destination: DefaultDestination(), Export: Export{
 		Mode: domain.StreamCopy, Container: domain.MP4, Profile: reencode.BuiltinProfiles()[1],
 		SizePresetMB: 50, CustomMaxMB: "50", CustomSize: [2]int32{1920, 1080},
 	}}
@@ -119,7 +140,10 @@ func (c Config) Validate() error {
 	if err := c.Shortcuts.Validate(); err != nil {
 		return err
 	}
-	return c.Appearance.validate()
+	if err := c.Appearance.validate(); err != nil {
+		return err
+	}
+	return c.Destination.Validate()
 }
 
 func decode(data []byte) (Config, bool, error) {

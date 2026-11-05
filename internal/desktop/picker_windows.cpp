@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <shobjidl.h>
 #include <atomic>
+#include <memory>
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,9 +11,13 @@ struct file_picker {
     HWND owner;
     IFileDialog *dialog = nullptr;
     bool save = false;
+    bool video_export = false;
+    bool folder_picker = false;
     picker_format format = PICKER_MP4;
     project_picker_mode project = {};
     wchar_t name[MAX_PATH] = {};
+    std::unique_ptr<wchar_t[]> folder;
+    wchar_t notice[256] = {};
     std::atomic<bool> cancelled{false};
     std::atomic<HWND> wake{nullptr};
     bool cancel_posted = false;
@@ -114,6 +119,48 @@ extern "C" file_picker *picker_create_save(uintptr_t owner, picker_format format
     return picker;
 }
 
+static bool copy_folder(file_picker *picker, const char *folder) {
+    if (!*folder) return true;
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, folder, -1, nullptr, 0);
+    if (!length) return false;
+    picker->folder.reset(new(std::nothrow) wchar_t[length]);
+    return picker->folder && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, folder, -1, picker->folder.get(), length);
+}
+
+extern "C" file_picker *picker_create_export(uintptr_t owner, picker_format format, const char *name, const char *folder, const char *notice) {
+    auto picker = picker_create_save(owner, format, name);
+    if (!picker) return nullptr;
+    if (!copy_folder(picker, folder) || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, notice, -1, picker->notice, 256)) {
+        delete picker;
+        return nullptr;
+    }
+    picker->video_export = true;
+    return picker;
+}
+
+extern "C" file_picker *picker_create_folder(uintptr_t owner, const char *folder) {
+    auto picker = picker_create(owner);
+    if (!picker) return nullptr;
+    if (!copy_folder(picker, folder)) {
+        delete picker;
+        return nullptr;
+    }
+    picker->folder_picker = true;
+    return picker;
+}
+
+static bool open_folder(file_picker *picker) {
+    if (!picker->folder) return true;
+    IShellItem *item = nullptr;
+    HRESULT result = SHCreateItemFromParsingName(picker->folder.get(), nullptr, IID_PPV_ARGS(&item));
+    if (FAILED(result)) return false;
+    SFGAOF attributes = 0;
+    result = item->GetAttributes(SFGAO_FOLDER, &attributes);
+    bool opened = SUCCEEDED(result) && (attributes & SFGAO_FOLDER) && SUCCEEDED(picker->dialog->SetFolder(item));
+    item->Release();
+    return opened;
+}
+
 extern "C" file_picker *picker_create_project(uintptr_t owner, project_picker_mode mode, const char *name) {
     auto picker = mode == PROJECT_SAVE ? picker_create_save(owner, PICKER_MP4, name) : picker_create(owner);
     if (picker) picker->project = mode;
@@ -137,7 +184,8 @@ extern "C" int picker_show(file_picker *picker) {
         {L"All files", L"*.*"}
     };
     FILEOPENDIALOGOPTIONS options = FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT;
-    if (!picker->save) options |= FOS_FILEMUSTEXIST;
+    if (picker->folder_picker) options |= FOS_PICKFOLDERS;
+    else if (!picker->save) options |= FOS_FILEMUSTEXIST;
     if (picker->project == PROJECT_SAVE) options |= FOS_OVERWRITEPROMPT;
     if (SUCCEEDED(result)) result = picker->dialog->SetOptions(options);
     const COMDLG_FILTERSPEC output = picker->format == PICKER_PNG ? COMDLG_FILTERSPEC{L"PNG image", L"*.png"} :
@@ -157,6 +205,8 @@ extern "C" int picker_show(file_picker *picker) {
         extension = picker->format == PICKER_PNG ? L"png" : picker->format == PICKER_MKV ? L"mkv" : L"mp4";
     }
     const wchar_t *title = picker->save ? L"Export video (new file)" : L"Open video";
+    if (picker->video_export) title = L"Export video";
+    if (picker->folder_picker) title = L"Choose default export folder";
     if (picker->save && picker->format == PICKER_PNG) title = L"Save frame as PNG (new file)";
     switch (picker->project) {
     case PROJECT_OPEN: title = L"Open project"; break;
@@ -165,15 +215,21 @@ extern "C" int picker_show(file_picker *picker) {
     case PROJECT_IMPORT_AUDIO: title = L"Import audio"; break;
     default: break;
     }
-    if (SUCCEEDED(result)) result = picker->dialog->SetFileTypes(type_count, types);
+    if (SUCCEEDED(result) && !picker->folder_picker) result = picker->dialog->SetFileTypes(type_count, types);
     if (SUCCEEDED(result)) result = picker->dialog->SetTitle(title);
     if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetDefaultExtension(extension);
     if (SUCCEEDED(result) && picker->save) result = picker->dialog->SetFileName(picker->name);
+    const bool folder_available = SUCCEEDED(result) && open_folder(picker);
     IFileDialogCustomize *controls = nullptr;
     save_dialog_events *events = nullptr;
     DWORD cookie = 0;
     bool advised = false;
-    if (SUCCEEDED(result) && picker->save && !project_file) {
+    if (SUCCEEDED(result) && picker->video_export) {
+        result = picker->dialog->QueryInterface(IID_PPV_ARGS(&controls));
+        if (SUCCEEDED(result)) result = controls->AddText(save_status, picker->notice);
+        if (SUCCEEDED(result) && !folder_available) result = controls->AddText(save_status + 1, L"Default export folder unavailable. Choose another folder.");
+    }
+    if (SUCCEEDED(result) && picker->save && !project_file && !picker->video_export) {
         result = picker->dialog->QueryInterface(IID_PPV_ARGS(&controls));
         if (SUCCEEDED(result)) result = controls->AddText(save_status, L"Choose a new filename. Existing files are not replaced.");
         if (SUCCEEDED(result)) {

@@ -14,6 +14,7 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/cut"
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/exportqueue"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/reencode"
@@ -34,6 +35,7 @@ type queuedExport struct {
 	input exportqueue.Input
 	trim  *cut.TrimPlan
 	join  *cut.JoinPlan
+	retry uint64
 }
 
 func (v *Preview) ensureQueue() *exportqueue.Manager {
@@ -119,6 +121,7 @@ func (v *Preview) requestQueueSave(export queuedExport) {
 	name := strings.TrimSuffix(base, filepath.Ext(base)) + "-export." + string(export.input.Request.Settings.Container)
 	export.input.Request = export.input.Request.Clone()
 	if v.beginExportSave(export.input.Request.Settings.Container, name, export.input.Request.Settings.Mode) {
+		export.input.Collision = v.picker.video.target.Policy
 		v.picker.queue = &export
 		v.queue.error = ""
 	}
@@ -129,7 +132,10 @@ func (v *Preview) finishQueuePicker(export *queuedExport, status int, path, diag
 		export.input.Destination = path
 		var id uint64
 		var err error
-		if export.trim != nil || export.join != nil {
+		if export.retry != 0 {
+			target := exportfile.Target{Path: path, Policy: export.input.Collision, Replacement: export.input.Replacement}
+			id, err = v.ensureQueue().RetryTo(export.retry, target)
+		} else if export.trim != nil || export.join != nil {
 			id, err = v.ensureQueue().AddPreparedCopy(export.input, export.trim, export.join)
 		} else {
 			id, err = v.ensureQueue().Add(export.input)
@@ -145,6 +151,25 @@ func (v *Preview) finishQueuePicker(export *queuedExport, status int, path, diag
 	}
 }
 
+func (v *Preview) requestQueueRetryDestination(id uint64) {
+	input, ok := v.queue.manager.CopyInput(id)
+	if !ok {
+		return
+	}
+	var sources []string
+	for _, asset := range input.Request.Project.Assets {
+		sources = append(sources, asset.Path)
+	}
+	for _, audio := range input.Request.ExternalAudio {
+		sources = append(sources, audio.Path)
+	}
+	settings := input.Request.Settings
+	if v.beginExportSave(settings.Container, filepath.Base(input.Destination), settings.Mode, sources...) {
+		v.picker.queue = &queuedExport{input: input, retry: id}
+		v.queue.error = ""
+	}
+}
+
 func (v *Preview) selectQueueJob(id uint64) {
 	v.queue.selected, v.queue.details = id, ""
 	input, ok := v.queue.manager.CopyInput(id)
@@ -154,6 +179,9 @@ func (v *Preview) selectQueueJob(id uint64) {
 	var text strings.Builder
 	mode := map[domain.ExportMode]string{domain.StreamCopy: "Lossless / Stream Copy", domain.Reencode: "Precise / Re-encode", domain.Hybrid: "Hybrid / Copy video + encode audio"}[input.Request.Settings.Mode]
 	fmt.Fprintf(&text, "Destination: %s\nMode: %s · %s\n", input.Destination, mode, strings.ToUpper(string(input.Request.Settings.Container)))
+	if input.Collision != "" {
+		fmt.Fprintf(&text, "Filename conflicts: %s\n", input.Collision)
+	}
 	for _, asset := range input.Request.Project.Assets {
 		fmt.Fprintf(&text, "Source: %s\n", asset.Path)
 	}
@@ -274,7 +302,11 @@ func (v *Preview) drawQueue() {
 					if row.ID == state.RunningID && state.Cancelling {
 						label = "cancelling"
 					}
-					q.labels[i] = fmt.Sprintf("#%d · %s · %s###job%d", row.ID, label, filepath.Base(row.Destination), row.ID)
+					path := row.Destination
+					if row.OutputPath != "" {
+						path = row.OutputPath
+					}
+					q.labels[i] = fmt.Sprintf("#%d · %s · %s###job%d", row.ID, label, filepath.Base(path), row.ID)
 				}
 			}
 			imgui.BeginDisabledV(state.Enabled || state.Count == 0 || v.exportBusy() || v.picker != nil || v.wantDialog)
@@ -350,6 +382,16 @@ func (v *Preview) drawQueue() {
 			}
 			imgui.EndDisabled()
 			imgui.TextDisabled("Retry adds a new attempt at the end with the same settings and destination.")
+			if selected.State == exportqueue.Failed || selected.State == exportqueue.Cancelled {
+				imgui.BeginDisabledV(v.picker != nil || v.wantDialog || v.destination.conflict != nil)
+				if imgui.Button("Retry with another destination...") {
+					v.requestQueueRetryDestination(selected.ID)
+				}
+				imgui.EndDisabled()
+			}
+			if selected.OutputPath != "" {
+				imgui.TextWrapped("Saved to: " + selected.OutputPath)
+			}
 			if selected.Error != "" {
 				imgui.TextWrapped(selected.Error)
 			}

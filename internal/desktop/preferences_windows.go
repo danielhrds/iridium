@@ -68,6 +68,7 @@ func (v *Preview) drawPreferencesMenu() {
 	if imgui.MenuItemBool("Keyboard shortcuts…") {
 		v.shortcuts.requested = true
 	}
+	v.drawDestinationMenu()
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + imgui.FontSize()*36)
 	imgui.TextWrapped("Export options are remembered between sessions. Projects keep their own settings.")
 	if state.Error != "" {

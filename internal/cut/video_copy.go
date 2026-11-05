@@ -144,15 +144,16 @@ func (c *CopiedMedia) VerifyVideo(ctx context.Context, path string) (TrimResult,
 	return result, err
 }
 
-func exportVideo(parent context.Context, tools mediatools.Paths, plan *CopyPlan, destination string, status func(string)) (result TrimResult, err error) {
-	container := plan.parts()[0].request.Settings.Container
-	destination, err = exportfile.ResolveDestination(destination, "."+string(container))
+func exportVideo(parent context.Context, tools mediatools.Paths, plan *CopyPlan, target exportfile.Target, status func(string)) (result TrimResult, err error) {
+	first := plan.parts()[0]
+	container := first.request.Settings.Container
+	target, err = target.Check("."+string(container), first.request.Path)
 	if err != nil {
 		return result, err
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
-	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
+	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(target.Path))
 	if err != nil {
 		return result, err
 	}
@@ -181,15 +182,13 @@ func exportVideo(parent context.Context, tools mediatools.Paths, plan *CopyPlan,
 	if err != nil {
 		return TrimResult{}, fmt.Errorf("export decoding failed: %w", err)
 	}
-	if err = plan.parts()[0].checkSource(); err != nil {
+	if err = first.checkSource(); err != nil {
 		return TrimResult{}, err
 	}
-	if err = ctx.Err(); err != nil {
+	path, err := target.Publish(ctx, copied.path, first.request.Path)
+	if path == "" {
 		return TrimResult{}, err
 	}
-	if err = exportfile.Publish(copied.path, destination); err != nil {
-		return TrimResult{}, err
-	}
-	result.Path = destination
-	return result, nil
+	result.Path = path
+	return result, err
 }

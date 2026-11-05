@@ -84,6 +84,8 @@ type filePicker struct {
 	project  projectAction
 	frame    bool
 	queue    *queuedExport
+	folder   bool
+	video    *videoSave
 }
 
 func (v *Preview) startPicker(picker *filePicker) bool {
@@ -96,23 +98,13 @@ func (v *Preview) startPicker(picker *filePicker) bool {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		picker.status = int(C.picker_show(picker.native))
+		if picker.status == 1 && picker.video != nil {
+			picker.video.inspect(C.GoString(C.picker_path(picker.native)))
+		}
 		close(picker.done)
 		C.host_wake()
 	}()
 	return true
-}
-
-func (v *Preview) beginExportSave(format domain.Container, filename string, mode domain.ExportMode) bool {
-	if v.closing || v.picker != nil || v.wantDialog {
-		return false
-	}
-	name := C.CString(filename)
-	defer C.free(unsafe.Pointer(name))
-	formatID := C.PICKER_MP4
-	if format == domain.MKV {
-		formatID = C.PICKER_MKV
-	}
-	return v.startPicker(&filePicker{native: C.picker_create_save(C.host_window_handle(), C.picker_format(formatID), name), save: true, saveMode: mode})
 }
 
 func (v *Preview) pickFile() {
@@ -126,34 +118,21 @@ func (v *Preview) pickFile() {
 			v.picker = nil
 			switch {
 			case v.closing:
-			case picker.queue != nil:
-				v.finishQueuePicker(picker.queue, picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
+			case picker.video != nil:
+				v.finishVideoSave(picker, C.GoString(C.picker_error(picker.native)))
+			case picker.folder:
+				v.finishDestinationFolder(picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.frame:
 				v.finishFramePicker(picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.project != 0:
 				v.finishProjectPicker(picker.project, picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.status == 1:
-				if picker.save {
-					if picker.saveMode != domain.StreamCopy {
-						v.startEncode(C.GoString(C.picker_path(picker.native)))
-					} else {
-						v.startTrim(C.GoString(C.picker_path(picker.native)))
-					}
-				} else {
-					v.Open(C.GoString(C.picker_path(picker.native)))
-				}
+				v.Open(C.GoString(C.picker_path(picker.native)))
 			case picker.status == -1:
-				if picker.save {
-					if picker.saveMode != domain.StreamCopy {
-						v.encoding.error = C.GoString(C.picker_error(picker.native))
-					} else {
-						v.trim.error = C.GoString(C.picker_error(picker.native))
-					}
-				} else {
-					v.importError = C.GoString(C.picker_error(picker.native))
-				}
+				v.importError = C.GoString(C.picker_error(picker.native))
 			}
 			C.picker_free(picker.native)
+			picker.native = nil
 		default:
 		}
 	}

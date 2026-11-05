@@ -36,33 +36,8 @@ func TestTrimNativeWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.segments.selected = 0
-	var prepareID imgui.ID
-	h.after = func() {
-		imgui.SetNextWindowPos(imgui.Vec2{Y: 240})
-		imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 260})
-		imgui.BeginV("Stream copy", nil, imgui.WindowFlagsNoDecoration)
-		prepareID = imgui.IDStr("Prepare selected range")
-		v.DrawCutAnalysis()
-		imgui.End()
-	}
-	after := h.after
-	h.after = func() {
-		imgui.SetNextWindowFocus()
-		imgui.SetNextWindowPos(imgui.Vec2{Y: 240})
-		imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 260})
-		imgui.BeginV("Stream copy", nil, imgui.WindowFlagsNoDecoration)
-		imgui.SetKeyboardFocusHereV(5)
-		v.DrawCutAnalysis()
-		imgui.End()
-	}
-	h.step()
-	imgui.SetNavCursorVisible(true)
-	h.after = after
-	h.step()
-	if imgui.CurrentContext().NavId() != prepareID {
-		t.Fatal("Prepare native control not focused")
-	}
-	selectionKey(h, imgui.KeyEnter)
+	h.after = func() { drawJoinTestWindow(v) }
+	activateJoinControl(h, "Prepare selected range", nil)
 	if v.trim.worker == nil {
 		t.Fatal("Prepare control did not start planning")
 	}

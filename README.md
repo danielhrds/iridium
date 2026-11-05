@@ -42,6 +42,7 @@ To open a video on startup, append its path: `.\bin\video-editor.exe 'C:\Videos\
 4. Use **File → Save Project** to keep an edit. Export options are remembered automatically; **Settings → Restore default export settings** resets them.
 5. Use **Settings → Keyboard shortcuts** to change bindings or restore their defaults. Space plays/pauses, comma/period step backward/forward, and Ctrl+Z/Ctrl+Y undo/redo by default. Hold a frame-step key to repeat.
 6. Use **View** to change text size, show or hide panels, or restore the default appearance.
+7. Use **Settings → Export destination** to choose a default folder and how video exports handle a filename that already exists. **Rename** picks a free name by default.
 
 Stream copy follows keyframes; use **Precise / Re-encode** for exact cuts. Maximum file-size exports currently use CPU encoding.
 

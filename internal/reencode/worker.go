@@ -7,11 +7,13 @@ import (
 	"sync"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
 )
 
 type State struct {
 	Busy, Preparing, Exporting, Cancelled bool
+	Skipped                               bool
 	Plan                                  *ExportPlan
 	Result                                Result
 	Progress                              Update
@@ -19,12 +21,12 @@ type State struct {
 }
 
 type encoderJob struct {
-	ctx         context.Context
-	request     domain.ExportRequest
-	profile     Profile
-	resources   Resources
-	plan        *ExportPlan
-	destination string
+	ctx       context.Context
+	request   domain.ExportRequest
+	profile   Profile
+	resources Resources
+	plan      *ExportPlan
+	target    exportfile.Target
 }
 
 type Worker struct {
@@ -72,6 +74,10 @@ func (w *Worker) Prepare(request domain.ExportRequest, profile Profile, resource
 }
 
 func (w *Worker) Export(destination string) bool {
+	return w.ExportTo(exportfile.Target{Path: destination})
+}
+
+func (w *Worker) ExportTo(target exportfile.Target) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed || w.state.Busy || w.state.Plan == nil {
@@ -84,7 +90,7 @@ func (w *Worker) Export(destination string) bool {
 	if plan.plan.mode == domain.Hybrid {
 		w.state.Progress.Stage = "Starting hybrid export"
 	}
-	w.jobs <- encoderJob{ctx: ctx, plan: plan, destination: destination}
+	w.jobs <- encoderJob{ctx: ctx, plan: plan, target: target}
 	return true
 }
 
@@ -127,7 +133,7 @@ func (w *Worker) run() {
 		if job.plan == nil {
 			plan, err = Prepare(job.ctx, w.tools, job.request, job.profile, job.resources)
 		} else {
-			result, err = Export(job.ctx, job.plan, job.destination, func(update Update) {
+			result, err = ExportTo(job.ctx, job.plan, job.target, func(update Update) {
 				w.mu.Lock()
 				if !w.closed {
 					w.state.Progress = update
@@ -139,15 +145,16 @@ func (w *Worker) run() {
 			})
 		}
 		w.mu.Lock()
-		cancelled := result.Path == "" && (job.ctx.Err() != nil || errors.Is(err, context.Canceled))
+		var recovery *exportfile.RecoveryError
+		cancelled := result.Path == "" && (job.ctx.Err() != nil || errors.Is(err, context.Canceled)) && !errors.As(err, &recovery)
 		w.cancel()
 		if !w.closed {
 			if cancelled {
 				plan = nil
 				result = Result{}
 			}
-			w.state = State{Plan: plan, Result: result, Cancelled: cancelled}
-			if err != nil && !cancelled {
+			w.state = State{Plan: plan, Result: result, Cancelled: cancelled, Skipped: !cancelled && errors.Is(err, exportfile.ErrSkipped)}
+			if err != nil && !cancelled && !w.state.Skipped {
 				w.state.Error = err.Error()
 			}
 		}

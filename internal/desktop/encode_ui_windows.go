@@ -222,6 +222,9 @@ func (v *Preview) DrawEncodeControls() {
 	if state.Cancelled {
 		imgui.TextUnformatted("Re-encode cancelled.")
 	}
+	if state.Skipped {
+		imgui.TextWrapped("Export skipped because the destination already exists.")
+	}
 	if state.Result.Path != "" {
 		imgui.TextWrapped("Exported: " + state.Result.Path)
 		imgui.TextUnformatted("Presentation duration: " + boundaryTimecode(state.Result.Duration))

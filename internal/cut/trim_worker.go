@@ -6,11 +6,13 @@ import (
 	"slices"
 	"sync"
 
+	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
 )
 
 type TrimState struct {
 	Busy, Preparing, Exporting, Cancelled bool
+	Skipped                               bool
 	Plan                                  *TrimPlan
 	Join                                  *JoinPlan
 	Guidance                              *RangeResult
@@ -25,13 +27,13 @@ func (s TrimState) Adjusted() bool {
 }
 
 type trimJob struct {
-	ctx         context.Context
-	request     Request
-	plan        *TrimPlan
-	join        *JoinPlan
-	all         bool
-	destination string
-	accept      bool
+	ctx     context.Context
+	request Request
+	plan    *TrimPlan
+	join    *JoinPlan
+	all     bool
+	target  exportfile.Target
+	accept  bool
 }
 
 type Trimmer struct {
@@ -90,6 +92,10 @@ func (t *Trimmer) prepare(request Request, all bool) bool {
 }
 
 func (t *Trimmer) Export(destination string, accept bool) bool {
+	return t.ExportTo(exportfile.Target{Path: destination}, accept)
+}
+
+func (t *Trimmer) ExportTo(target exportfile.Target, accept bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed || t.state.Busy || !t.state.Ready() {
@@ -100,7 +106,7 @@ func (t *Trimmer) Export(destination string, accept bool) bool {
 	plan := t.state.Plan
 	join := t.state.Join
 	t.state = TrimState{Busy: true, Exporting: true, Plan: plan, Join: join, Status: "Starting export..."}
-	t.jobs <- trimJob{ctx: ctx, plan: plan, join: join, destination: destination, accept: accept}
+	t.jobs <- trimJob{ctx: ctx, plan: plan, join: join, target: target, accept: accept}
 	return true
 }
 
@@ -163,16 +169,17 @@ func (t *Trimmer) run() {
 				plan, err = PrepareTrim(job.ctx, t.tools, job.request)
 			}
 		} else if job.join != nil {
-			result, err = ExportJoin(job.ctx, t.tools, job.join, job.destination, job.accept, notifyStatus)
+			result, err = ExportJoinTo(job.ctx, t.tools, job.join, job.target, job.accept, notifyStatus)
 		} else {
-			result, err = ExportTrim(job.ctx, t.tools, job.plan, job.destination, job.accept, notifyStatus)
+			result, err = ExportTrimTo(job.ctx, t.tools, job.plan, job.target, job.accept, notifyStatus)
 		}
 		t.mu.Lock()
 		if !t.closed {
-			// Publication wins a cancellation arriving after the atomic final link.
-			cancelled := result.Path == "" && (job.ctx.Err() != nil || errors.Is(err, context.Canceled))
-			t.state = TrimState{Plan: plan, Join: join, Result: result, Cancelled: cancelled}
-			if !cancelled && err != nil {
+			// Publication wins a cancellation arriving after the final move.
+			var recovery *exportfile.RecoveryError
+			cancelled := result.Path == "" && (job.ctx.Err() != nil || errors.Is(err, context.Canceled)) && !errors.As(err, &recovery)
+			t.state = TrimState{Plan: plan, Join: join, Result: result, Cancelled: cancelled, Skipped: !cancelled && errors.Is(err, exportfile.ErrSkipped)}
+			if !cancelled && !t.state.Skipped && err != nil {
 				t.state.Error = err.Error()
 				var boundaryError *VideoBoundaryError
 				if errors.As(err, &boundaryError) {

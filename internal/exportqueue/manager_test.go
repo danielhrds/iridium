@@ -38,6 +38,17 @@ func awaitQueue(t *testing.T, wake <-chan struct{}, condition func() bool) {
 
 func testManager(t *testing.T, path string, execute func(context.Context, Input, *preparedCopy, func(reencode.Update)) error) (*Manager, <-chan struct{}) {
 	t.Helper()
+	var executor queueExecutor
+	if execute != nil {
+		executor = func(ctx context.Context, input Input, prepared *preparedCopy, update func(reencode.Update)) (string, error) {
+			return "", execute(ctx, input, prepared, update)
+		}
+	}
+	return testManagerWithOutput(t, path, executor)
+}
+
+func testManagerWithOutput(t *testing.T, path string, execute queueExecutor) (*Manager, <-chan struct{}) {
+	t.Helper()
 	wake := make(chan struct{}, 1)
 	m := newManager(Options{Path: path, Wake: func() { signal(wake) }}, execute)
 	t.Cleanup(func() {

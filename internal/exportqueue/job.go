@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/reencode"
 )
 
@@ -21,6 +22,7 @@ const (
 	Completed State = "completed"
 	Cancelled State = "cancelled"
 	Failed    State = "failed"
+	Skipped   State = "skipped"
 )
 
 var ErrInvalidTransition = errors.New("invalid export job transition")
@@ -31,12 +33,15 @@ type Input struct {
 	Destination     string
 	CopyReview      string
 	CopyWholeSource bool
+	Collision       exportfile.CollisionPolicy `json:",omitempty"`
+	Replacement     *exportfile.Replacement    `json:"-"`
 }
 
 type Status struct {
-	ID    uint64
-	State State
-	Error string
+	ID         uint64
+	State      State
+	Error      string
+	OutputPath string `json:",omitempty"`
 }
 
 type Job struct {
@@ -91,6 +96,9 @@ func NewJob(id uint64, input Input) (*Job, error) {
 	}
 	if !strings.EqualFold(filepath.Ext(input.Destination), "."+string(input.Request.Settings.Container)) {
 		return nil, fmt.Errorf("destination extension must be .%s", input.Request.Settings.Container)
+	}
+	if input.Collision != "" && !input.Collision.Valid() || input.Replacement != nil && input.Collision != exportfile.Overwrite {
+		return nil, errors.New("invalid export collision policy or replacement approval")
 	}
 	input.Request = input.Request.Clone()
 	paths := make(map[string]string)
@@ -147,11 +155,15 @@ func (j *Job) Status() Status {
 	return j.status
 }
 
-func (j *Job) Start() error    { return j.transition(Running, "") }
-func (j *Job) Complete() error { return j.transition(Completed, "") }
-func (j *Job) Cancel() error   { return j.transition(Cancelled, "") }
+func (j *Job) Start() error    { return j.transition(Running, "", "") }
+func (j *Job) Complete() error { return j.transition(Completed, "", "") }
+func (j *Job) Cancel() error   { return j.transition(Cancelled, "", "") }
 
 func (j *Job) Fail(cause error) error {
+	return j.fail(cause, "")
+}
+
+func (j *Job) fail(cause error, outputPath string) error {
 	if cause == nil {
 		return errors.New("failed export job needs an error description")
 	}
@@ -159,17 +171,17 @@ func (j *Job) Fail(cause error) error {
 	if strings.TrimSpace(diagnostic) == "" {
 		return errors.New("failed export job needs an error description")
 	}
-	return j.transition(Failed, diagnostic)
+	return j.transition(Failed, diagnostic, outputPath)
 }
 
-func (j *Job) transition(next State, diagnostic string) error {
+func (j *Job) transition(next State, diagnostic, outputPath string) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	allowed := j.status.State == Pending && (next == Running || next == Cancelled) ||
-		j.status.State == Running && (next == Completed || next == Cancelled || next == Failed)
+		j.status.State == Running && (next == Completed || next == Cancelled || next == Failed || next == Skipped)
 	if !allowed {
 		return fmt.Errorf("%w: %s -> %s", ErrInvalidTransition, j.status.State, next)
 	}
-	j.status.State, j.status.Error = next, diagnostic
+	j.status.State, j.status.Error, j.status.OutputPath = next, diagnostic, outputPath
 	return nil
 }

@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"video-editor/internal/cut"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/reencode"
 )
@@ -39,6 +40,8 @@ type Row struct {
 	Destination string
 }
 
+type queueExecutor func(context.Context, Input, *preparedCopy, func(reencode.Update)) (string, error)
+
 type Manager struct {
 	mu                sync.Mutex
 	state             Snapshot
@@ -51,12 +54,12 @@ type Manager struct {
 	runningCancel     context.CancelFunc
 	runWake, saveWake chan struct{}
 	runDone, done     chan struct{}
-	execute           func(context.Context, Input, *preparedCopy, func(reencode.Update)) error
+	execute           queueExecutor
 }
 
 func New(options Options) *Manager { return newManager(options, nil) }
 
-func newManager(options Options, executor func(context.Context, Input, *preparedCopy, func(reencode.Update)) error) *Manager {
+func newManager(options Options, executor queueExecutor) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Manager{
 		options: options, ctx: ctx, cancel: cancel, nextID: 1,
@@ -65,7 +68,7 @@ func newManager(options Options, executor func(context.Context, Input, *prepared
 		runDone: make(chan struct{}), done: make(chan struct{}),
 	}
 	if executor == nil {
-		executor = func(ctx context.Context, input Input, prepared *preparedCopy, update func(reencode.Update)) error {
+		executor = func(ctx context.Context, input Input, prepared *preparedCopy, update func(reencode.Update)) (string, error) {
 			return execute(ctx, options.Tools, options.Resources, input, prepared, update)
 		}
 	}
@@ -146,10 +149,12 @@ func (m *Manager) add(input Input, prepared *preparedCopy) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, existing := range m.jobs {
-		a, b := filepath.Clean(existing.input.Destination), filepath.Clean(job.input.Destination)
-		if a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b) {
-			return 0, errors.New("destination is already used by a queued job")
+	if input.Collision != exportfile.Rename && input.Collision != exportfile.Skip {
+		for _, existing := range m.jobs {
+			a, b := existing.input.Destination, job.input.Destination
+			if a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b) {
+				return 0, errors.New("destination is already used by a queued job")
+			}
 		}
 	}
 	m.jobs = append(m.jobs, job)
@@ -214,6 +219,14 @@ func (m *Manager) Cancel(id uint64) bool {
 }
 
 func (m *Manager) Retry(id uint64) (uint64, error) {
+	return m.retry(id, nil)
+}
+
+func (m *Manager) RetryTo(id uint64, target exportfile.Target) (uint64, error) {
+	return m.retry(id, &target)
+}
+
+func (m *Manager) retry(id uint64, target *exportfile.Target) (uint64, error) {
 	defer m.wake()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -231,7 +244,11 @@ func (m *Manager) Retry(id uint64) (uint64, error) {
 		if status.State != Failed && status.State != Cancelled {
 			return 0, errors.New("only failed or cancelled jobs can be retried")
 		}
-		next, err := NewJob(m.nextID, previous.input)
+		input := previous.input
+		if target != nil {
+			input.Destination, input.Collision, input.Replacement = target.Path, target.Policy, target.Replacement
+		}
+		next, err := NewJob(m.nextID, input)
 		if err != nil {
 			return 0, err
 		}
@@ -344,16 +361,20 @@ func (m *Manager) run() {
 		m.changed()
 		m.mu.Unlock()
 		m.wake()
-		err := m.execute(ctx, next.input, prepared, func(update reencode.Update) { m.updateProgress(id, update) })
+		path, err := m.execute(ctx, next.input, prepared, func(update reencode.Update) { m.updateProgress(id, update) })
 		m.mu.Lock()
-		var publishedError *publishedOutputError
+		var recovery *exportfile.RecoveryError
 		switch {
 		case err == nil:
-			_ = next.Complete()
-		case errors.As(err, &publishedError):
+			_ = next.transition(Completed, "", path)
+		case path != "":
+			_ = next.fail(fmt.Errorf("Output saved to %q, but cleanup failed: %w", path, err), path)
+		case errors.As(err, &recovery):
 			_ = next.Fail(err)
 		case ctx.Err() != nil || m.state.Cancelling || errors.Is(err, context.Canceled):
 			_ = next.Cancel()
+		case errors.Is(err, exportfile.ErrSkipped):
+			_ = next.transition(Skipped, exportfile.ErrSkipped.Error(), "")
 		default:
 			_ = next.Fail(err)
 		}
@@ -402,12 +423,16 @@ func restore(saved document) ([]*Job, error) {
 		if err != nil {
 			return nil, fmt.Errorf("saved job %d: %w", s.ID, err)
 		}
+		if s.OutputPath != "" && ((s.State != Completed && s.State != Failed) || !filepath.IsAbs(s.OutputPath) ||
+			!strings.EqualFold(filepath.Ext(s.OutputPath), filepath.Ext(job.input.Destination))) {
+			return nil, errors.New("saved queue has an invalid output path")
+		}
 		switch s.State {
 		case Pending, Completed, Cancelled:
 			if s.Error != "" {
 				return nil, errors.New("saved queue has an unexpected diagnostic")
 			}
-		case Failed:
+		case Failed, Skipped:
 			if strings.TrimSpace(s.Error) == "" {
 				return nil, errors.New("saved queue has a missing diagnostic")
 			}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/reencode"
 )
@@ -276,10 +277,13 @@ func (v *Preview) requestEncodeSave() {
 }
 
 func (v *Preview) startEncode(destination string) {
+	v.startEncodeTo(exportfile.Target{Path: destination})
+}
+
+func (v *Preview) startEncodeTo(target exportfile.Target) bool {
 	v.syncEncode()
-	if !v.closing && !v.queueActive() && v.encoding.worker != nil && (v.trim.worker == nil || !v.trim.worker.Snapshot().Busy) {
-		v.encoding.worker.Export(destination)
-	}
+	return !v.closing && !v.queueActive() && v.encoding.worker != nil &&
+		(v.trim.worker == nil || !v.trim.worker.Snapshot().Busy) && v.encoding.worker.ExportTo(target)
 }
 
 func durationText(value domain.Timestamp) string {

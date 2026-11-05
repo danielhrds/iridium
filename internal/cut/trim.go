@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 )
@@ -254,13 +255,17 @@ type TrimResult struct {
 }
 
 func ExportTrim(parent context.Context, tools mediatools.Paths, plan *TrimPlan, destination string, acceptAdjusted bool, status func(string)) (TrimResult, error) {
+	return ExportTrimTo(parent, tools, plan, exportfile.Target{Path: destination}, acceptAdjusted, status)
+}
+
+func ExportTrimTo(parent context.Context, tools mediatools.Paths, plan *TrimPlan, target exportfile.Target, acceptAdjusted bool, status func(string)) (TrimResult, error) {
 	if plan == nil {
 		return TrimResult{}, errors.New("prepare an export first")
 	}
 	if plan.Adjusted && !acceptAdjusted {
 		return TrimResult{}, errors.New("accept the displayed packet-boundary adjustments before exporting")
 	}
-	return exportVideo(parent, tools, &CopyPlan{trim: plan}, destination, status)
+	return exportVideo(parent, tools, &CopyPlan{trim: plan}, target, status)
 }
 
 func (p *TrimPlan) arguments(container domain.Container) []string {

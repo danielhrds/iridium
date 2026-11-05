@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/reencode"
 	"video-editor/internal/shortcuts"
 )
@@ -148,6 +149,34 @@ func TestAppearanceMigrationFromVersionTwo(t *testing.T) {
 	}
 }
 
+func TestDestinationMigrationAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	raw := `{"version":3,"export":{"fps":60},"appearance":{"text_size":125}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := testWorker(t, path)
+	want := Defaults()
+	want.Export.FPS, want.Appearance.TextSize = 60, 125
+	if got := w.Snapshot().Config; got != want || got.Destination.Collision != exportfile.Rename {
+		t.Fatalf("migration did not add Rename while preserving existing preferences: %+v", got)
+	}
+	want.Destination = Destination{Directory: dir, Collision: exportfile.Skip}
+	if !w.Submit(want) {
+		t.Fatal("destination preferences rejected")
+	}
+	invalid := want
+	invalid.Destination.Directory = "relative"
+	if w.Submit(invalid) || w.Snapshot().Config != want {
+		t.Fatal("relative export folder was accepted")
+	}
+	finishWorker(t, w)
+	if got := fileConfig(t, path); got != want {
+		t.Fatalf("saved destination preferences = %+v", got.Destination)
+	}
+}
+
 func TestShortcutPersistenceAndIndependentResets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	w, _ := testWorker(t, path)
@@ -258,7 +287,7 @@ func TestInvalidPreferencesAreBackedUp(t *testing.T) {
 
 func TestNewerPreferencesRequireExplicitReset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	raw := `{"version":4,"future":{"data":true},"export":"a different schema"}`
+	raw := `{"version":5,"future":{"data":true},"export":"a different schema"}`
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}

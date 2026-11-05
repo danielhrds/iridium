@@ -51,8 +51,8 @@ func (p *ExportPlan) hardwareFilterArguments() ([]string, []string) {
 	return plan.filterArguments(p.resources.Threads), reference
 }
 
-func (p *ExportPlan) exportHardware(ctx context.Context, destination string, notify func(Update)) (result Result, err error) {
-	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
+func (p *ExportPlan) exportHardware(ctx context.Context, target exportfile.Target, sources []string, notify func(Update)) (result Result, err error) {
+	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(target.Path))
 	if err != nil {
 		return result, err
 	}
@@ -81,12 +81,10 @@ func (p *ExportPlan) exportHardware(ctx context.Context, destination string, not
 	if err != nil {
 		return Result{}, err
 	}
-	if err = ctx.Err(); err != nil {
+	path, err := target.Publish(ctx, output, sources...)
+	if path == "" {
 		return Result{}, err
 	}
-	if err = exportfile.Publish(output, destination); err != nil {
-		return Result{}, err
-	}
-	result.Path, result.Bytes, result.Attempts = destination, info.Size(), 1
-	return result, nil
+	result.Path, result.Bytes, result.Attempts = path, info.Size(), 1
+	return result, err
 }

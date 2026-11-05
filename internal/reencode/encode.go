@@ -229,26 +229,38 @@ func sameSource(path string, identity os.FileInfo) bool {
 	return err == nil && os.SameFile(identity, current) && current.Size() == identity.Size() && current.ModTime().Equal(identity.ModTime())
 }
 
-func Export(parent context.Context, p *ExportPlan, destination string, notify func(Update)) (result Result, err error) {
+func Export(parent context.Context, p *ExportPlan, destination string, notify func(Update)) (Result, error) {
+	return ExportTo(parent, p, exportfile.Target{Path: destination}, notify)
+}
+
+func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, notify func(Update)) (result Result, err error) {
 	if p == nil {
 		return result, errors.New("prepare software export first")
-	}
-	if p.copyVideo != nil {
-		return p.exportHybrid(parent, destination, notify)
 	}
 	if err := p.checkSource(); err != nil {
 		return result, err
 	}
-	destination, err = exportfile.ResolveDestination(destination, "."+string(p.plan.Container()))
+	var sources []string
+	if target.Replacement != nil {
+		sources = append(sources, p.plan.InputPath())
+		for path := range p.external {
+			sources = append(sources, path)
+		}
+	}
+	target, err = target.Check("."+string(p.plan.Container()), sources...)
 	if err != nil {
 		return result, err
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
-	if p.profile.Hardware() {
-		return p.exportHardware(ctx, destination, notify)
+	if p.copyVideo != nil {
+		return p.exportHybrid(ctx, target, sources, notify)
 	}
-	referenceWorkspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
+	if p.profile.Hardware() {
+		return p.exportHardware(ctx, target, sources, notify)
+	}
+	directory := filepath.Dir(target.Path)
+	referenceWorkspace, err := ffmpeg.NewWorkspace(directory)
 	if err != nil {
 		return result, err
 	}
@@ -278,7 +290,7 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 		if err := p.checkSource(); err != nil {
 			return Result{}, err
 		}
-		workspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
+		workspace, err := ffmpeg.NewWorkspace(directory)
 		if err != nil {
 			return Result{}, err
 		}
@@ -324,14 +336,12 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 			profile.VideoKbps = kbps
 			continue
 		}
-		if err := ctx.Err(); err != nil {
+		path, err := target.Publish(ctx, output, sources...)
+		if path == "" {
 			return Result{}, err
 		}
-		if err := exportfile.Publish(output, destination); err != nil {
-			return Result{}, err
-		}
-		result.Path, result.Bytes, result.Attempts = destination, info.Size(), attempt
-		return result, nil
+		result.Path, result.Bytes, result.Attempts = path, info.Size(), attempt
+		return result, err
 	}
 	return Result{}, errors.New("software export exhausted its encoding attempts")
 }

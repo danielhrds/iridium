@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 )
 
-const storeVersion = 1
+const storeVersion = 2
 const maxStoreBytes = 8 << 20
 
 type record struct {
@@ -76,7 +76,7 @@ func openStore(path string) (*store, document, error) {
 			err = errors.New("unexpected trailing queue data")
 		}
 	}
-	if err != nil || saved.Version != storeVersion || len(saved.Jobs) > MaxJobs || saved.NextID == 0 {
+	if err != nil || saved.Version < 1 || saved.Version > storeVersion || len(saved.Jobs) > MaxJobs || saved.NextID == 0 {
 		lock.Close()
 		return nil, document{}, errors.New("saved queue is invalid or from an unsupported version")
 	}

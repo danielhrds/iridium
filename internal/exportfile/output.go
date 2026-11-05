@@ -9,6 +9,19 @@ import (
 )
 
 func ResolveDestination(path, extension string) (string, error) {
+	path, err := resolvePath(path, extension)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return "", destinationExists(path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("inspect export destination: %w", err)
+	}
+	return path, nil
+}
+
+func resolvePath(path, extension string) (string, error) {
 	if path == "" {
 		return "", errors.New("choose an export destination")
 	}
@@ -22,11 +35,6 @@ func ResolveDestination(path, extension string) (string, error) {
 	if !strings.EqualFold(filepath.Ext(path), extension) {
 		return "", fmt.Errorf("destination extension must be %s", extension)
 	}
-	if _, err := os.Lstat(path); err == nil {
-		return "", fmt.Errorf("destination %q already exists; choose a new filename: %w", path, os.ErrExist)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("inspect export destination: %w", err)
-	}
 	parent, err := os.Stat(filepath.Dir(path))
 	if err != nil {
 		return "", fmt.Errorf("inspect destination folder: %w", err)
@@ -35,6 +43,10 @@ func ResolveDestination(path, extension string) (string, error) {
 		return "", errors.New("destination parent must be a folder")
 	}
 	return path, nil
+}
+
+func destinationExists(path string) error {
+	return fmt.Errorf("destination %q already exists; choose a new filename: %w", path, os.ErrExist)
 }
 
 // The candidate must be a validated temporary output on the destination volume.

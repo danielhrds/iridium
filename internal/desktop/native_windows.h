@@ -20,6 +20,8 @@ typedef struct file_picker file_picker;
 file_picker *picker_create(uintptr_t owner);
 typedef enum { PICKER_MP4, PICKER_MKV, PICKER_PNG } picker_format;
 file_picker *picker_create_save(uintptr_t owner, picker_format format, const char *name);
+file_picker *picker_create_export(uintptr_t owner, picker_format format, const char *name, const char *folder, const char *notice);
+file_picker *picker_create_folder(uintptr_t owner, const char *folder);
 typedef enum { PROJECT_OPEN = 1, PROJECT_SAVE, PROJECT_LOCATE, PROJECT_IMPORT_AUDIO } project_picker_mode;
 file_picker *picker_create_project(uintptr_t owner, project_picker_mode mode, const char *name);
 int picker_show(file_picker *picker);

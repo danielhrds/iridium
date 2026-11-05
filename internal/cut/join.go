@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 )
@@ -105,13 +106,17 @@ type joinedPart struct {
 }
 
 func ExportJoin(parent context.Context, tools mediatools.Paths, plan *JoinPlan, destination string, acceptAdjusted bool, status func(string)) (TrimResult, error) {
+	return ExportJoinTo(parent, tools, plan, exportfile.Target{Path: destination}, acceptAdjusted, status)
+}
+
+func ExportJoinTo(parent context.Context, tools mediatools.Paths, plan *JoinPlan, target exportfile.Target, acceptAdjusted bool, status func(string)) (TrimResult, error) {
 	if plan == nil || len(plan.parts) == 0 {
 		return TrimResult{}, errors.New("prepare kept ranges before joining")
 	}
 	if plan.Adjusted && !acceptAdjusted {
 		return TrimResult{}, errors.New("accept the shown packet bounds and join spacing before exporting")
 	}
-	return exportVideo(parent, tools, &CopyPlan{join: plan}, destination, status)
+	return exportVideo(parent, tools, &CopyPlan{join: plan}, target, status)
 }
 
 func compatibleJoinStreams(a, b []probe.Stream, requireSameTimeBase bool) bool {

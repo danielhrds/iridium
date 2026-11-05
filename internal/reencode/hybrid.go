@@ -48,17 +48,8 @@ func (p *ExportPlan) prepareCopiedVideo(ctx context.Context, request domain.Expo
 	return nil
 }
 
-func (p *ExportPlan) exportHybrid(parent context.Context, destination string, notify func(Update)) (result Result, err error) {
-	if err = p.checkSource(); err != nil {
-		return result, err
-	}
-	destination, err = exportfile.ResolveDestination(destination, "."+string(p.plan.container))
-	if err != nil {
-		return result, err
-	}
-	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
-	defer cancel()
-	w, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
+func (p *ExportPlan) exportHybrid(ctx context.Context, target exportfile.Target, sources []string, notify func(Update)) (result Result, err error) {
+	w, err := ffmpeg.NewWorkspace(filepath.Dir(target.Path))
 	if err != nil {
 		return result, err
 	}
@@ -109,18 +100,16 @@ func (p *ExportPlan) exportHybrid(parent context.Context, destination string, no
 	if err = p.checkSource(); err != nil {
 		return Result{}, err
 	}
-	if err = ctx.Err(); err != nil {
-		return Result{}, err
-	}
 	info, err := os.Stat(out.OutputPath)
 	if err != nil {
 		return Result{}, err
 	}
-	if err = exportfile.Publish(out.OutputPath, destination); err != nil {
+	path, err := target.Publish(ctx, out.OutputPath, sources...)
+	if path == "" {
 		return Result{}, err
 	}
-	result.Path, result.Bytes, result.Attempts = destination, info.Size(), 1
-	return result, nil
+	result.Path, result.Bytes, result.Attempts = path, info.Size(), 1
+	return result, err
 }
 
 func (p *ExportPlan) hybridArguments(video string, start time.Duration) []string {

@@ -76,6 +76,7 @@ type Preview struct {
 
 	appearance       preferences.Appearance
 	textScalePending bool
+	destination      destinationControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -83,6 +84,7 @@ func newPreview(options *VideoOptions) *Preview {
 		shortcuts:        shortcutControls{bindings: shortcuts.Defaults()},
 		appearance:       preferences.DefaultAppearance(),
 		textScalePending: true,
+		destination:      destinationControls{settings: preferences.DefaultDestination()},
 	}
 	if options != nil {
 		v.options = *options
@@ -92,6 +94,7 @@ func newPreview(options *VideoOptions) *Preview {
 			v.applyExportPreferences(config.Export)
 			v.shortcuts.bindings = config.Shortcuts
 			v.appearance = config.Appearance
+			v.destination.settings = config.Destination
 			v.queue.visible = v.appearance.ShowQueue
 		}
 		if options.QueuePath != "" {

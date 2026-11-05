@@ -29,6 +29,7 @@ func (v *Preview) DrawEditor() {
 	v.syncTimeline()
 	v.drawEditorMenu()
 	v.drawShortcutDialog()
+	v.drawDestinationConflict()
 	v.drawImportAudioDialog()
 	flags := imgui.WindowFlagsNoDecoration | imgui.WindowFlagsNoDocking | imgui.WindowFlagsNoSavedSettings
 	if imgui.InternalBeginViewportSideBar("##editor toolbar", viewport, imgui.DirUp, imgui.FrameHeightWithSpacing()+imgui.CurrentStyle().WindowPadding().Y*2, flags) {

@@ -18,6 +18,7 @@ import (
 	"video-editor/internal/cut"
 	"video-editor/internal/domain"
 	"video-editor/internal/encodercaps"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 	"video-editor/internal/reencode"
@@ -107,7 +108,7 @@ func testQueueEncoderLifecycle(t *testing.T, tools mediatools.Paths, input Input
 	var closeActive sync.Once
 	var active atomic.Int32
 	started := make(chan string, 16)
-	m = newManager(Options{Wake: func() { signal(wake) }}, func(ctx context.Context, input Input, prepared *preparedCopy, update func(reencode.Update)) error {
+	m = newManager(Options{Wake: func() { signal(wake) }}, func(ctx context.Context, input Input, prepared *preparedCopy, update func(reencode.Update)) (string, error) {
 		if active.Add(1) != 1 {
 			t.Error("more than one real export was active")
 		}
@@ -389,6 +390,77 @@ func TestQueueExportsRestoredModesIntegration(t *testing.T) {
 	}
 }
 
+func TestQueueRestoredCollisionPoliciesIntegration(t *testing.T) {
+	ctx, tools, input := queueFixture(t)
+	dir := filepath.Dir(input.Destination)
+	if err := os.WriteFile(input.Destination, []byte("preserve existing export"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	wake := make(chan struct{}, 1)
+	options := Options{Path: filepath.Join(dir, "queue.json"), Tools: tools, Resources: reencode.Resources{BufferedFrames: 64, Threads: 2}, Wake: func() { signal(wake) }}
+	m := New(options)
+	t.Cleanup(func() { m.Close(); <-m.Done() })
+	awaitQueue(t, wake, func() bool { return m.Snapshot().Loaded })
+	for _, policy := range []exportfile.CollisionPolicy{exportfile.Rename, exportfile.Skip} {
+		job := input
+		job.Collision = policy
+		if _, err := m.Add(job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		job := input
+		job.Destination = filepath.Join(dir, "approved.mp4")
+		job.Collision = exportfile.Overwrite
+		if err := os.WriteFile(job.Destination, []byte("previously approved"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		job.Replacement, err = exportfile.CaptureReplacement(job.Destination)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Add(job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.Close()
+	<-m.Done()
+	m = New(options)
+	awaitQueue(t, wake, func() bool { return m.Snapshot().Loaded })
+	m.Start()
+	awaitQueue(t, wake, func() bool { state := m.Snapshot(); return !state.Enabled && state.RunningID == 0 })
+	rows := m.Rows()
+	actual := filepath.Join(dir, "output (2).mp4")
+	if len(rows) < 2 || rows[0].State != Completed || rows[0].OutputPath != actual || rows[1].State != Skipped || rows[1].OutputPath != "" {
+		t.Fatalf("restored queue did not apply the saved policies: %+v", rows)
+	}
+	if data, err := os.ReadFile(input.Destination); err != nil || string(data) != "preserve existing export" {
+		t.Fatalf("existing file changed: %q, %v", data, err)
+	}
+	if output, err := exec.CommandContext(ctx, tools.FFmpeg, "-v", "error", "-xerror", "-nostdin", "-i", actual, "-f", "null", "-").CombinedOutput(); err != nil {
+		t.Fatalf("renamed export did not decode: %v; %s", err, output)
+	}
+	if runtime.GOOS == "windows" {
+		if len(rows) != 3 || rows[2].State != Failed || rows[2].OutputPath != "" {
+			t.Fatalf("restored overwrite reused expired approval: %+v", rows)
+		}
+		if data, err := os.ReadFile(rows[2].Destination); err != nil || string(data) != "previously approved" {
+			t.Fatalf("restored job modified the old destination: %q, %v", data, err)
+		}
+		retryPath := filepath.Join(dir, "retry.mp4")
+		id, err := m.RetryTo(rows[2].ID, exportfile.Target{Path: retryPath, Policy: exportfile.Rename})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Start()
+		awaitQueue(t, wake, func() bool { state := m.Snapshot(); return !state.Enabled && state.RunningID == 0 })
+		if row := queueRow(t, m, id); row.State != Completed || row.OutputPath != retryPath {
+			t.Fatalf("retry destination was not applied: %+v", row)
+		}
+	}
+}
+
 func TestQueueReviewAndDestinationProtectionIntegration(t *testing.T) {
 	ctx, tools, input := queueFixture(t)
 	input.Request.Settings.Mode, input.Profile, input.CopyWholeSource = domain.StreamCopy, reencode.Profile{}, true
@@ -415,14 +487,14 @@ func TestQueueReviewAndDestinationProtectionIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	update := func(reencode.Update) {}
-	if err := execute(ctx, tools, reencode.Resources{}, input, nil, update); err == nil || !strings.Contains(err.Error(), "changed since review") {
+	if _, err := execute(ctx, tools, reencode.Resources{}, input, nil, update); err == nil || !strings.Contains(err.Error(), "changed since review") {
 		t.Fatalf("changed source review: %v", err)
 	}
 	existing := []byte("valid existing destination")
 	if err := os.WriteFile(input.Destination, existing, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := execute(ctx, tools, reencode.Resources{}, input, &preparedCopy{trim: plan}, update); err == nil {
+	if _, err := execute(ctx, tools, reencode.Resources{}, input, &preparedCopy{trim: plan}, update); err == nil {
 		t.Fatal("existing destination accepted")
 	}
 	got, _ := os.ReadFile(input.Destination)

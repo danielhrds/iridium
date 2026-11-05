@@ -102,9 +102,9 @@ func TestQueuePublicationWinsLateCancellation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			input := queueInput(t.TempDir(), "published")
-			m, wake := testManager(t, "", func(ctx context.Context, _ Input, _ *preparedCopy, _ func(reencode.Update)) error {
+			m, wake := testManagerWithOutput(t, "", func(ctx context.Context, _ Input, _ *preparedCopy, _ func(reencode.Update)) (string, error) {
 				<-ctx.Done()
-				return exportResultError(input.Destination, test.cleanupError)
+				return input.Destination, test.cleanupError
 			})
 			id, err := m.Add(input)
 			if err != nil {
@@ -117,7 +117,7 @@ func TestQueuePublicationWinsLateCancellation(t *testing.T) {
 			}
 			awaitQueue(t, wake, func() bool { return m.Snapshot().RunningID == 0 })
 			rows := m.Rows()
-			if rows[0].State != test.state || m.Cancel(id) {
+			if rows[0].State != test.state || rows[0].OutputPath != input.Destination || m.Cancel(id) {
 				t.Fatal("confirmed publication was reported cancelled:", rows)
 			}
 			if test.cleanupError != nil && (!strings.Contains(rows[0].Error, "Output saved") || !strings.Contains(rows[0].Error, test.cleanupError.Error())) {

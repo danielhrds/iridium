@@ -13,6 +13,7 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/cut"
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
 )
 
@@ -137,10 +138,13 @@ func (v *Preview) requestTrimSave() {
 }
 
 func (v *Preview) startTrim(destination string) {
+	v.startTrimTo(exportfile.Target{Path: destination})
+}
+
+func (v *Preview) startTrimTo(target exportfile.Target) bool {
 	v.syncTrim()
-	if v.trim.worker != nil && !v.closing && !v.queueActive() && (v.encoding.worker == nil || !v.encoding.worker.Snapshot().Busy) {
-		v.trim.worker.Export(destination, v.trim.accept)
-	}
+	return v.trim.worker != nil && !v.closing && !v.queueActive() &&
+		(v.encoding.worker == nil || !v.encoding.worker.Snapshot().Busy) && v.trim.worker.ExportTo(target, v.trim.accept)
 }
 
 func (v *Preview) DrawTrimControls() {
@@ -231,6 +235,9 @@ func (v *Preview) DrawTrimControls() {
 	}
 	if s.Cancelled {
 		imgui.TextUnformatted("Export cancelled.")
+	}
+	if s.Skipped {
+		imgui.TextWrapped("Export skipped because the destination already exists.")
 	}
 	if s.Result.Path != "" {
 		imgui.TextUnformatted("Exported: " + s.Result.Path)
