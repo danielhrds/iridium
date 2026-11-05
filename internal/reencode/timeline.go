@@ -372,13 +372,25 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 }
 
 func videoPresentationEnd(decoded decodedBounds, stream probe.Stream, expected, precision time.Duration) (time.Duration, error) {
-	if stream.StartPTS == nil || stream.DurationTS == nil {
+	if stream.DurationTS == nil {
 		return decoded.end, nil
 	}
-	if *stream.StartPTS > math.MaxInt64-*stream.DurationTS {
-		return 0, domain.ErrTimeOverflow
+	if stream.TimeBase == nil {
+		return 0, errors.New("declared video duration has no time base")
 	}
-	end, err := domain.RescaleTicks(*stream.StartPTS+*stream.DurationTS, *stream.TimeBase, domain.Rational{Numerator: 1, Denominator: int64(time.Second)})
+	if *stream.DurationTS <= 0 {
+		return 0, errors.New("declared video duration must be positive")
+	}
+	clock := domain.Rational{Numerator: 1, Denominator: int64(time.Second)}
+	start := domain.Timestamp{Ticks: int64(decoded.first), TimeBase: clock}
+	if stream.StartPTS != nil {
+		start = domain.Timestamp{Ticks: *stream.StartPTS, TimeBase: *stream.TimeBase}
+	}
+	declaredEnd, err := start.Add(domain.Timestamp{Ticks: *stream.DurationTS, TimeBase: *stream.TimeBase})
+	if err != nil {
+		return 0, err
+	}
+	end, err := domain.RescaleTicks(declaredEnd.Ticks, declaredEnd.TimeBase, clock)
 	if err != nil {
 		return 0, err
 	}
