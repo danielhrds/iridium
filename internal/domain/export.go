@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 type ExportMode string
@@ -77,6 +78,35 @@ type ExportRequest struct {
 	AudioStreams  []int          `json:"audio_streams"`
 	ExternalAudio []AudioSlice   `json:"external_audio,omitempty"`
 	Settings      ExportSettings `json:"settings"`
+}
+
+func (request ExportRequest) Clone() ExportRequest {
+	request.Project.Clips = slices.Clone(request.Project.Clips)
+	for i := range request.Project.Clips {
+		clip := &request.Project.Clips[i]
+		clip.MutedAudio = slices.Clone(clip.MutedAudio)
+		clip.AudioGains = slices.Clone(clip.AudioGains)
+	}
+	request.Project.Assets = slices.Clone(request.Project.Assets)
+	for i := range request.Project.Assets {
+		asset := &request.Project.Assets[i]
+		asset.Streams = slices.Clone(asset.Streams)
+		if asset.Duration != nil {
+			duration := *asset.Duration
+			asset.Duration = &duration
+		}
+	}
+	request.AudioStreams = slices.Clone(request.AudioStreams)
+	request.ExternalAudio = slices.Clone(request.ExternalAudio)
+	if request.Settings.FrameRate != nil {
+		fps := *request.Settings.FrameRate
+		request.Settings.FrameRate = &fps
+	}
+	if request.Settings.MaxBytes != nil {
+		limit := *request.Settings.MaxBytes
+		request.Settings.MaxBytes = &limit
+	}
+	return request
 }
 
 func (request ExportRequest) AudioCount() int {

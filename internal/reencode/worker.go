@@ -60,30 +60,7 @@ func (w *Worker) Prepare(request domain.ExportRequest, profile Profile, resource
 	if w.closed || w.state.Busy {
 		return false
 	}
-	request.Project.Clips = slices.Clone(request.Project.Clips)
-	for index := range request.Project.Clips {
-		request.Project.Clips[index].MutedAudio = slices.Clone(request.Project.Clips[index].MutedAudio)
-		request.Project.Clips[index].AudioGains = slices.Clone(request.Project.Clips[index].AudioGains)
-	}
-	request.Project.Assets = slices.Clone(request.Project.Assets)
-	for index := range request.Project.Assets {
-		asset := &request.Project.Assets[index]
-		asset.Streams = slices.Clone(asset.Streams)
-		if asset.Duration != nil {
-			duration := *asset.Duration
-			asset.Duration = &duration
-		}
-	}
-	request.AudioStreams = slices.Clone(request.AudioStreams)
-	request.ExternalAudio = slices.Clone(request.ExternalAudio)
-	if request.Settings.FrameRate != nil {
-		fps := *request.Settings.FrameRate
-		request.Settings.FrameRate = &fps
-	}
-	if request.Settings.MaxBytes != nil {
-		size := *request.Settings.MaxBytes
-		request.Settings.MaxBytes = &size
-	}
+	request = request.Clone()
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
 	w.state = State{Busy: true, Preparing: true, Progress: Update{Stage: "Preparing software export"}}
