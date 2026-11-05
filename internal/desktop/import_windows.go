@@ -77,17 +77,19 @@ func (v *Preview) Source() source.State {
 }
 
 type filePicker struct {
-	native   *C.file_picker
-	done     chan struct{}
-	status   int
-	save     bool
-	saveMode domain.ExportMode
-	project  projectAction
-	frame    bool
-	queue    *queuedExport
-	folder   bool
-	video    *videoSave
-	profile  *profileTransfer
+	native    *C.file_picker
+	done      chan struct{}
+	cancel    context.CancelFunc
+	cancelled bool
+	status    int
+	save      bool
+	saveMode  domain.ExportMode
+	project   projectAction
+	frame     bool
+	queue     *queuedExport
+	folder    bool
+	video     *videoSave
+	profile   *profileTransfer
 }
 
 func (v *Preview) startPicker(picker *filePicker) bool {
@@ -96,22 +98,22 @@ func (v *Preview) startPicker(picker *filePicker) bool {
 	}
 	picker.done = make(chan struct{})
 	v.picker = picker
-	var profileContext context.Context
-	if picker.profile != nil {
-		profileContext, picker.profile.cancel = context.WithCancel(context.Background())
+	var ctx context.Context
+	if picker.video != nil || picker.profile != nil {
+		ctx, picker.cancel = context.WithCancel(context.Background())
 	}
 	go func() {
+		if picker.cancel != nil {
+			defer picker.cancel()
+		}
 		runtime.LockOSThread()
 		picker.status = int(C.picker_show(picker.native))
 		runtime.UnlockOSThread()
 		if picker.status == 1 && picker.video != nil {
-			picker.video.inspect(C.GoString(C.picker_path(picker.native)))
+			picker.video.inspect(ctx, C.GoString(C.picker_path(picker.native)))
 		}
-		if picker.profile != nil {
-			if picker.status == 1 {
-				picker.profile.transfer(profileContext, C.GoString(C.picker_path(picker.native)))
-			}
-			picker.profile.cancel()
+		if picker.status == 1 && picker.profile != nil {
+			picker.profile.transfer(ctx, C.GoString(C.picker_path(picker.native)))
 		}
 		close(picker.done)
 		C.host_wake()
@@ -128,6 +130,9 @@ func (v *Preview) pickFile() {
 		case <-v.picker.done:
 			picker := v.picker
 			v.picker = nil
+			if picker.cancelled {
+				picker.status = 0
+			}
 			switch {
 			case v.closing:
 			case picker.video != nil:
@@ -161,11 +166,12 @@ func (v *Preview) pickFile() {
 }
 
 func (v *Preview) cancelPicker() {
-	if v.picker != nil {
-		if v.picker.profile != nil {
-			v.picker.profile.cancel()
+	if picker := v.picker; picker != nil && !picker.cancelled {
+		picker.cancelled = true
+		if picker.cancel != nil {
+			picker.cancel()
 		}
-		C.picker_cancel(v.picker.native)
+		C.picker_cancel(picker.native)
 	}
 }
 

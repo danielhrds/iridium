@@ -15,7 +15,6 @@ import (
 type profileTransfer struct {
 	exporting bool
 	profile   preferences.ExportProfile
-	cancel    context.CancelFunc
 	err       error
 }
 

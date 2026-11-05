@@ -235,7 +235,7 @@ func TestExportProfileNativeWorkflow(t *testing.T) {
 		}
 		v.cancelPicker()
 		h.wait(func() bool { v.pickFile(); return v.picker == nil })
-		picker.video.inspect(path)
+		picker.video.inspect(context.Background(), path)
 		picker.status = 1
 		v.finishVideoSave(picker, "")
 	}

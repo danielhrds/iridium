@@ -416,7 +416,7 @@ func TestQueueRestoredCollisionPoliciesIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		var err error
-		job.Replacement, err = exportfile.CaptureReplacement(job.Destination)
+		job.Replacement, err = exportfile.CaptureReplacement(ctx, job.Destination)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -458,6 +458,40 @@ func TestQueueRestoredCollisionPoliciesIntegration(t *testing.T) {
 		if row := queueRow(t, m, id); row.State != Completed || row.OutputPath != retryPath {
 			t.Fatalf("retry destination was not applied: %+v", row)
 		}
+	}
+}
+
+func TestQueueOverwriteWithApprovedContentsIntegration(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("safe overwrite is available on Windows")
+	}
+	ctx, tools, input := queueFixture(t)
+	input.Request.Settings.Mode, input.Profile, input.CopyWholeSource = domain.StreamCopy, reencode.Profile{}, true
+	input.Collision = exportfile.Overwrite
+	const original = "previous export"
+	if err := os.WriteFile(input.Destination, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	input.Replacement, err = exportfile.CaptureReplacement(ctx, input.Destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake := make(chan struct{}, 1)
+	manager := New(Options{Tools: tools, Wake: func() { signal(wake) }})
+	t.Cleanup(func() { manager.Close(); <-manager.Done() })
+	awaitQueue(t, wake, func() bool { return manager.Snapshot().Loaded })
+	id, err := manager.Add(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.Start()
+	awaitQueue(t, wake, func() bool { return !manager.Snapshot().Enabled && manager.Snapshot().RunningID == 0 })
+	if row := queueRow(t, manager, id); row.State != Completed || row.OutputPath != input.Destination {
+		t.Fatalf("unchanged approved destination could not be replaced: %+v", row)
+	}
+	if output, err := exec.CommandContext(ctx, tools.FFmpeg, "-v", "error", "-xerror", "-i", input.Destination, "-f", "null", "-").CombinedOutput(); err != nil {
+		t.Fatalf("replaced export did not decode: %v; %s", err, output)
 	}
 }
 

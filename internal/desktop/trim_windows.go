@@ -35,7 +35,7 @@ func (v *Preview) resetTrim() {
 	v.trim.accept = false
 	v.trim.error = ""
 	if v.picker != nil && v.picker.save && v.picker.queue == nil && v.picker.saveMode == domain.StreamCopy {
-		C.picker_cancel(v.picker.native)
+		v.cancelPicker()
 	}
 }
 

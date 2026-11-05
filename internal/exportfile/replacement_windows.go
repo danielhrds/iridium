@@ -3,8 +3,10 @@ package exportfile
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,10 +37,14 @@ type fileVersion struct {
 type Replacement struct {
 	path    string
 	version fileVersion
+	digest  [sha256.Size]byte
 }
 
-func CaptureReplacement(path string, sources ...string) (*Replacement, error) {
-	file, version, err := openReplacement(path, false)
+func CaptureReplacement(ctx context.Context, path string, sources ...string) (*Replacement, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	file, version, err := openReplacement(path, syscall.GENERIC_READ, syscall.FILE_SHARE_READ)
 	if err != nil {
 		return nil, err
 	}
@@ -46,19 +52,43 @@ func CaptureReplacement(path string, sources ...string) (*Replacement, error) {
 	if err := protectSources(file, path, sources); err != nil {
 		return nil, err
 	}
-	return &Replacement{path: path, version: version}, nil
+	digest, err := replacementDigest(ctx, file, version.size)
+	if err != nil {
+		return nil, fmt.Errorf("read the destination for overwrite approval: %w", err)
+	}
+	if err := confirmReplacementVersion(file, path, version); err != nil {
+		return nil, err
+	}
+	return &Replacement{path: path, version: version, digest: digest}, nil
 }
 
-func openReplacement(path string, exclusive bool) (*os.File, fileVersion, error) {
+func replacementDigest(ctx context.Context, reader io.Reader, remaining uint64) ([sha256.Size]byte, error) {
+	const blockSize = 256 << 10
+	var digest [sha256.Size]byte
+	hash := sha256.New()
+	buffer := make([]byte, min(remaining, blockSize))
+	for remaining > 0 {
+		if err := ctx.Err(); err != nil {
+			return digest, err
+		}
+		block := buffer[:min(remaining, uint64(len(buffer)))]
+		if _, err := io.ReadFull(reader, block); err != nil {
+			return digest, err
+		}
+		hash.Write(block)
+		remaining -= uint64(len(block))
+	}
+	if err := ctx.Err(); err != nil {
+		return digest, err
+	}
+	hash.Sum(digest[:0])
+	return digest, nil
+}
+
+func openReplacement(path string, access, share uint32) (*os.File, fileVersion, error) {
 	name, err := extendedPath(path)
 	if err != nil {
 		return nil, fileVersion{}, err
-	}
-	access := uint32(fileReadAttributes)
-	share := uint32(syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE | syscall.FILE_SHARE_DELETE)
-	if exclusive {
-		access |= deleteAccess
-		share = syscall.FILE_SHARE_READ
 	}
 	handle, err := syscall.CreateFile(name, access, share, nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
@@ -125,17 +155,32 @@ func protectSources(destination *os.File, path string, sources []string) error {
 	return nil
 }
 
-func (r *Replacement) open(path string, exclusive bool, sources []string) (*os.File, error) {
+func changedDestination(path string) error {
+	return fmt.Errorf("destination %q changed after selection; choose the export destination again", path)
+}
+
+func confirmReplacementVersion(file *os.File, path string, expected fileVersion) error {
+	current, err := replacementVersion(syscall.Handle(file.Fd()))
+	if err != nil {
+		return fmt.Errorf("cannot verify the approved destination: %w", err)
+	}
+	if current != expected {
+		return changedDestination(path)
+	}
+	return nil
+}
+
+func (r *Replacement) open(path string, access, share uint32, sources []string) (*os.File, error) {
 	if path != r.path {
 		return nil, errors.New("overwrite approval belongs to a different destination")
 	}
-	file, current, err := openReplacement(path, exclusive)
+	file, current, err := openReplacement(path, access, share)
 	if err != nil {
 		return nil, fmt.Errorf("cannot verify the approved destination: %w", err)
 	}
 	if current != r.version {
 		file.Close()
-		return nil, fmt.Errorf("destination %q changed after selection; choose the export destination again", path)
+		return nil, changedDestination(path)
 	}
 	if err := protectSources(file, path, sources); err != nil {
 		file.Close()
@@ -145,7 +190,7 @@ func (r *Replacement) open(path string, exclusive bool, sources []string) (*os.F
 }
 
 func (r *Replacement) check(path string, sources []string) error {
-	file, err := r.open(path, false, sources)
+	file, err := r.open(path, fileReadAttributes, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE, sources)
 	if err != nil {
 		return err
 	}
@@ -153,11 +198,21 @@ func (r *Replacement) check(path string, sources []string) error {
 }
 
 func (r *Replacement) publish(ctx context.Context, candidate, path string, sources []string) (published string, err error) {
-	original, err := r.open(path, true, sources)
+	original, err := r.open(path, syscall.GENERIC_READ|deleteAccess, syscall.FILE_SHARE_READ, sources)
 	if err != nil {
 		return "", err
 	}
 	defer func() { err = errors.Join(err, original.Close()) }()
+	digest, err := replacementDigest(ctx, original, r.version.size)
+	if err != nil {
+		return "", fmt.Errorf("verify the approved destination contents: %w", err)
+	}
+	if digest != r.digest {
+		return "", changedDestination(path)
+	}
+	if err := confirmReplacementVersion(original, path, r.version); err != nil {
+		return "", err
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

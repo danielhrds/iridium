@@ -35,6 +35,7 @@ func (v *Preview) DrawEditor() {
 	v.drawEditorMenu()
 	v.drawShortcutDialog()
 	v.drawSendToDialog()
+	v.drawDestinationVerification()
 	v.drawDestinationConflict()
 	v.drawImportAudioDialog()
 	flags := imgui.WindowFlagsNoDecoration | imgui.WindowFlagsNoDocking | imgui.WindowFlagsNoSavedSettings

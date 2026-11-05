@@ -7,8 +7,10 @@ package desktop
 import "C"
 
 import (
+	"context"
 	"errors"
 	"os"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/AllenDang/cimgui-go/imgui"
@@ -27,12 +29,13 @@ type videoSave struct {
 	target         exportfile.Target
 	extension      string
 	sources        []string
+	verifying      atomic.Bool
 	conflict       bool
 	err            error
 	replacementErr error
 }
 
-func (s *videoSave) inspect(path string) {
+func (s *videoSave) inspect(ctx context.Context, path string) {
 	s.target.Path = path
 	check := s.target
 	switch check.Policy {
@@ -48,7 +51,9 @@ func (s *videoSave) inspect(path string) {
 		s.err = err
 		return
 	}
-	s.target.Replacement, s.replacementErr = exportfile.CaptureReplacement(checked.Path, s.sources...)
+	s.verifying.Store(true)
+	requestRedraw()
+	s.target.Replacement, s.replacementErr = exportfile.CaptureReplacement(ctx, checked.Path, s.sources...)
 	if s.target.Policy == exportfile.Overwrite {
 		s.err = s.replacementErr
 	} else {
@@ -199,6 +204,35 @@ func (v *Preview) videoSaveMessage(picker *filePicker, diagnostic string) {
 		v.trim.error = diagnostic
 	default:
 		v.encoding.error = diagnostic
+	}
+}
+
+func (v *Preview) drawDestinationVerification() {
+	const title = "Checking export destination"
+	picker := v.picker
+	verifying := picker != nil && picker.video != nil && picker.video.verifying.Load()
+	if verifying && !imgui.IsPopupOpenStr(title) {
+		imgui.OpenPopupStr(title)
+	}
+	if !imgui.IsPopupOpenStr(title) {
+		return
+	}
+	if !imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings) {
+		return
+	}
+	defer imgui.EndPopup()
+	if !verifying {
+		imgui.CloseCurrentPopup()
+		return
+	}
+	v.shortcuts.blocked = true
+	if picker.cancelled {
+		imgui.TextUnformatted("Cancelling destination check...")
+		return
+	}
+	imgui.TextUnformatted("Reading the existing file before approving replacement.")
+	if imgui.Button("Cancel") || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
+		v.cancelPicker()
 	}
 }
 
