@@ -13,6 +13,7 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/playback"
 	"video-editor/internal/preferences"
+	"video-editor/internal/shortcuts"
 	"video-editor/internal/source"
 	"video-editor/internal/videogeometry"
 )
@@ -71,15 +72,18 @@ type Preview struct {
 	queue         queueControls
 	encoders      encoderSupportControls
 	preferences   *preferences.Worker
+	shortcuts     shortcutControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
-	v := &Preview{}
+	v := &Preview{shortcuts: shortcutControls{bindings: shortcuts.Defaults()}}
 	if options != nil {
 		v.options = *options
 		if options.preferences != nil {
 			v.preferences = options.preferences
-			v.applyExportPreferences(v.preferences.Snapshot().Config.Export)
+			config := v.preferences.Snapshot().Config
+			v.applyExportPreferences(config.Export)
+			v.shortcuts.bindings = config.Shortcuts
 		}
 		if options.QueuePath != "" {
 			v.ensureQueue()

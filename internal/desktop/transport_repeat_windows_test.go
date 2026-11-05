@@ -9,9 +9,24 @@ import (
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/shortcuts"
 )
 
 func TestRunRepeatsHeldFrameKeys(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		name := "defaults"
+		if custom {
+			name = "custom modifiers and alternate"
+		}
+		t.Run(name, func(t *testing.T) { testRunRepeatsHeldFrameKeys(t, custom) })
+	}
+}
+
+func testRunRepeatsHeldFrameKeys(t *testing.T, custom bool) {
+	nextKey, previousKey := imgui.KeyPeriod, imgui.KeyComma
+	if custom {
+		nextKey, previousKey = imgui.KeyRightArrow, imgui.KeyLeftArrow
+	}
 	video, err := filepath.Abs(filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "long-gop-60.mp4"))
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +71,10 @@ func TestRunRepeatsHeldFrameKeys(t *testing.T) {
 		}
 		switch phase {
 		case 0:
+			if custom {
+				v.shortcuts.bindings.PreviousFrame = shortcuts.Binding{Primary: shortcuts.Chord{Key: "Left", Ctrl: true}}
+				v.shortcuts.bindings.NextFrame = shortcuts.Binding{Alternate: shortcuts.Chord{Key: "Right", Ctrl: true}}
+			}
 			smokeFocus(true)
 			v.player.SetPaused(true)
 			request = v.Seek(3 * time.Second)
@@ -63,30 +82,36 @@ func TestRunRepeatsHeldFrameKeys(t *testing.T) {
 		case 1:
 			if v.state.Paused && !v.player.Moving() && v.state.CompletedMove >= request {
 				start, heldAt = v.state.Position, time.Now()
-				io.AddKeyEvent(imgui.KeyPeriod, true)
+				if custom {
+					io.AddKeyEvent(imgui.ModCtrl, true)
+				}
+				io.AddKeyEvent(nextKey, true)
 				phase = 2
 			}
 		case 2:
 			if time.Since(heldAt) >= 700*time.Millisecond {
-				io.AddKeyEvent(imgui.KeyPeriod, false)
+				io.AddKeyEvent(nextKey, false)
 				phase = 3
 			}
 		case 3:
-			if !imgui.IsKeyDown(imgui.KeyPeriod) && !v.state.Moving && !v.player.Moving() {
+			if !imgui.IsKeyDown(nextKey) && !v.state.Moving && !v.player.Moving() {
 				forward, heldAt = v.state.Position, time.Now()
-				io.AddKeyEvent(imgui.KeyComma, true)
+				io.AddKeyEvent(previousKey, true)
 				phase = 4
 			}
 		case 4:
 			if time.Since(heldAt) >= 700*time.Millisecond {
-				io.AddKeyEvent(imgui.KeyComma, false)
+				io.AddKeyEvent(previousKey, false)
+				if custom {
+					io.AddKeyEvent(imgui.ModCtrl, false)
+				}
 				phase = 5
 			}
 		case 5:
 			live := v.player.Snapshot()
 			// Compare settled snapshots, not a cached moving frame with a newer
 			// transport completion that arrived during this draw callback.
-			if !imgui.IsKeyDown(imgui.KeyComma) && !v.state.Moving && !live.Moving && !v.state.Seeking && v.state.CompletedMove == live.CompletedMove && v.state.Position == live.Position {
+			if !imgui.IsKeyDown(previousKey) && !v.state.Moving && !live.Moving && !v.state.Seeking && v.state.CompletedMove == live.CompletedMove && v.state.Position == live.Position {
 				backward, settled, idleAt = v.state.Position, v.state.CompletedMove, time.Now()
 				idleWake = time.AfterFunc(200*time.Millisecond, smokeWake)
 				phase = 6

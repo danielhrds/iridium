@@ -10,15 +10,17 @@ import (
 
 	"video-editor/internal/domain"
 	"video-editor/internal/reencode"
+	"video-editor/internal/shortcuts"
 )
 
-const Version = 1
+const Version = 2
 
 var ErrNewerVersion = errors.New("preferences use a newer version; the file was preserved; restore defaults to replace it with a backup")
 
 type Config struct {
-	Version int    `json:"version"`
-	Export  Export `json:"export"`
+	Version   int                `json:"version"`
+	Export    Export             `json:"export"`
+	Shortcuts shortcuts.Bindings `json:"shortcuts"`
 }
 
 type Export struct {
@@ -36,7 +38,7 @@ type Export struct {
 }
 
 func Defaults() Config {
-	return Config{Version: Version, Export: Export{
+	return Config{Version: Version, Shortcuts: shortcuts.Defaults(), Export: Export{
 		Mode: domain.StreamCopy, Container: domain.MP4, Profile: reencode.BuiltinProfiles()[1],
 		SizePresetMB: 50, CustomMaxMB: "50", CustomSize: [2]int32{1920, 1080},
 	}}
@@ -75,7 +77,10 @@ func (c Config) Validate() error {
 	if e.CustomResolution && e.Profile.Resolution != custom {
 		return errors.New("custom output dimensions do not match the profile")
 	}
-	return e.AudioOutput.Validate()
+	if err := e.AudioOutput.Validate(); err != nil {
+		return err
+	}
+	return c.Shortcuts.Validate()
 }
 
 func decode(data []byte) (Config, bool, error) {

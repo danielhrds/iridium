@@ -35,7 +35,9 @@ func (v *Preview) exportPreferences() preferences.Export {
 
 func (v *Preview) rememberExportPreferences() {
 	if v.preferences != nil {
-		v.preferences.Submit(preferences.Config{Version: preferences.Version, Export: v.exportPreferences()})
+		config := v.preferences.Snapshot().Config
+		config.Export = v.exportPreferences()
+		v.preferences.Submit(config)
 	}
 }
 
@@ -46,7 +48,7 @@ func (v *Preview) restoreDefaultPreferences() {
 	v.applyExportPreferences(preferences.Defaults().Export)
 	v.visualChanged()
 	if v.preferences != nil {
-		v.preferences.Reset()
+		v.preferences.ResetExport()
 	}
 }
 
@@ -63,6 +65,9 @@ func (v *Preview) drawPreferencesMenu() {
 		return
 	}
 	defer imgui.EndMenu()
+	if imgui.MenuItemBool("Keyboard shortcuts…") {
+		v.shortcuts.requested = true
+	}
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + imgui.FontSize()*36)
 	imgui.TextWrapped("Export options are remembered between sessions. Projects keep their own settings.")
 	if state.Error != "" {

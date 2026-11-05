@@ -6,6 +6,7 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/editing"
+	"video-editor/internal/shortcuts"
 )
 
 type timelineMark struct {
@@ -128,21 +129,16 @@ func (v *Preview) handleTimelineShortcuts() {
 		return
 	}
 	io := imgui.CurrentIO()
-	pressed := func(key imgui.Key) bool { return imgui.IsKeyPressedBoolV(key, false) }
-	if io.KeyCtrl() {
-		if pressed(imgui.KeyZ) {
-			v.undoSegments(false)
-		} else if pressed(imgui.KeyY) {
-			v.undoSegments(true)
-		}
-		return
-	}
 	v.syncTimeline()
 	switch {
-	case pressed(imgui.KeyEscape) && !u.escapeHandled:
+	case !io.KeyCtrl() && !io.KeyShift() && !io.KeyAlt() && imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) && !u.escapeHandled:
 		u.mark = timelineMark{}
 		v.importedAudio.selected = 0
-	case pressed(imgui.KeyS):
+	case v.shortcutPressed(shortcuts.Undo, false):
+		v.undoSegments(false)
+	case v.shortcutPressed(shortcuts.Redo, false):
+		v.undoSegments(true)
+	case v.shortcutPressed(shortcuts.Split, false):
 		if v.importedAudio.selected != 0 {
 			v.splitImportedClip()
 			return
@@ -153,7 +149,7 @@ func (v *Preview) handleTimelineShortcuts() {
 				v.syncTimeline()
 			}
 		}
-	case pressed(imgui.KeyBackspace) || pressed(imgui.KeyDelete):
+	case v.shortcutPressed(shortcuts.Delete, false):
 		if v.importedAudio.selected != 0 {
 			v.removeImportedClip()
 			return

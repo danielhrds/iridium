@@ -21,6 +21,7 @@ func (v *Preview) DrawEditor() {
 	}
 	v.syncTimeline()
 	v.drawEditorMenu()
+	v.drawShortcutDialog()
 	v.drawImportAudioDialog()
 	viewport := imgui.MainViewport()
 	compact := viewport.WorkSize().X < imgui.FrameHeight()*34

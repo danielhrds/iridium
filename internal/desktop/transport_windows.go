@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/shortcuts"
 )
 
 func (v *Preview) controlsAvailable() bool {
@@ -126,7 +127,8 @@ func (v *Preview) DrawTransport() {
 		v.updateTransport()
 	}
 	if imgui.IsItemHovered() {
-		imgui.SetTooltip("Space: play/pause   ,: previous frame   .: next frame")
+		b := &v.shortcuts.bindings
+		imgui.SetTooltip(b.PlayPause.String() + ": play/pause   " + b.PreviousFrame.String() + ": previous frame   " + b.NextFrame.String() + ": next frame")
 	}
 	imgui.EndDisabled()
 	if available && v.state.ControlError != "" {
@@ -139,26 +141,22 @@ func (v *Preview) DrawTransport() {
 func (v *Preview) editorShortcutsAvailable() bool {
 	io := imgui.CurrentIO()
 	focused := windowFocused() && v.picker == nil && !v.wantDialog
-	return v.controlsAvailable() && focused && !io.WantTextInput() && !io.KeyAlt() && !io.KeyShift() && !io.KeySuper() && !imgui.IsAnyItemActive() && !imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup)
-}
-
-func (v *Preview) transportShortcutsAvailable() bool {
-	return v.editorShortcutsAvailable() && !imgui.CurrentIO().KeyCtrl()
+	return v.controlsAvailable() && focused && !io.WantTextInput() && !io.KeySuper() && !imgui.IsAnyItemActive() && !imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup) && !v.shortcutInputBlocked()
 }
 
 func (v *Preview) repeatingTransportKey() bool {
-	return v.transportShortcutsAvailable() && (imgui.IsKeyDown(imgui.KeyComma) || imgui.IsKeyDown(imgui.KeyPeriod))
+	return v.editorShortcutsAvailable() && (v.shortcutHeld(shortcuts.PreviousFrame) || v.shortcutHeld(shortcuts.NextFrame))
 }
 
 func (v *Preview) HandleTransportShortcuts() {
-	if !v.transportShortcutsAvailable() {
+	if !v.editorShortcutsAvailable() {
 		return
 	}
-	play := imgui.IsKeyPressedBoolV(imgui.KeySpace, false)
+	play := v.shortcutPressed(shortcuts.PlayPause, false)
 	direction := 0
-	if imgui.IsKeyPressedBoolV(imgui.KeyComma, true) {
+	if v.shortcutPressed(shortcuts.PreviousFrame, true) {
 		direction = -1
-	} else if imgui.IsKeyPressedBoolV(imgui.KeyPeriod, true) {
+	} else if v.shortcutPressed(shortcuts.NextFrame, true) {
 		direction = 1
 	}
 	if play {

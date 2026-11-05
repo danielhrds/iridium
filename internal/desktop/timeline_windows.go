@@ -378,7 +378,7 @@ func (v *Preview) DrawTimeline() {
 		case mouse.Y < markTop:
 			imgui.SetTooltip("Drag the ruler to seek. Wheel: scroll. Ctrl+wheel: zoom.")
 		case mouse.Y < trackTop:
-			imgui.SetTooltip("Drag to mark In/Out. Delete removes the interval. Escape clears it.")
+			imgui.SetTooltip("Drag to mark In/Out. " + v.shortcuts.bindings.Delete.String() + " removes the interval. Escape clears it.")
 		case mouse.Y >= videoBottom:
 			index := int((mouse.Y - videoBottom) / audio.height)
 			if index < len(u.audioTracks) && imgui.BeginTooltip() {

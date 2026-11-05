@@ -9,6 +9,7 @@ import (
 
 	"video-editor/internal/domain"
 	"video-editor/internal/reencode"
+	"video-editor/internal/shortcuts"
 )
 
 func testWorker(t *testing.T, path string) (*Worker, <-chan struct{}) {
@@ -111,7 +112,7 @@ func TestPreferencesPersistLatestValidOptions(t *testing.T) {
 }
 
 func TestPreferencesMigrateMissingFields(t *testing.T) {
-	for _, raw := range []string{`{"export":{"fps":60}}`, `{"version":0,"export":{"fps":60}}`} {
+	for _, raw := range []string{`{"export":{"fps":60}}`, `{"version":0,"export":{"fps":60}}`, `{"version":1,"export":{"fps":60}}`} {
 		t.Run(raw, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "settings.json")
 			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
@@ -126,6 +127,73 @@ func TestPreferencesMigrateMissingFields(t *testing.T) {
 			finishWorker(t, w)
 			if got := fileConfig(t, path); got != want {
 				t.Fatal("migration lost existing fields")
+			}
+		})
+	}
+}
+
+func TestShortcutPersistenceAndIndependentResets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	w, _ := testWorker(t, path)
+	want := Defaults()
+	want.Export.FPS = 60
+	want.Shortcuts.Split.Primary = shortcuts.Chord{Key: "K", Ctrl: true, Shift: true}
+	want.Shortcuts.Undo = shortcuts.Binding{}
+	if !w.Submit(want) || w.Submit(want) {
+		t.Fatal("changed shortcuts were rejected or unchanged settings were resubmitted")
+	}
+	invalid := want
+	invalid.Shortcuts.Split.Primary = invalid.Shortcuts.PlayPause.Primary
+	if w.Submit(invalid) || w.Snapshot().Config != want {
+		t.Fatal("conflicting shortcuts replaced valid settings")
+	}
+	finishWorker(t, w)
+	w, _ = testWorker(t, path)
+	if w.Snapshot().Config != want {
+		t.Fatal("relaunch lost shortcuts or export settings")
+	}
+	if !w.ResetExport() {
+		t.Fatal("export reset rejected")
+	}
+	want.Export = Defaults().Export
+	if w.Snapshot().Config != want {
+		t.Fatal("export reset changed shortcuts")
+	}
+	want.Export.FPS = 30
+	w.Submit(want)
+	if !w.ResetShortcuts() {
+		t.Fatal("shortcut reset rejected")
+	}
+	want.Shortcuts = shortcuts.Defaults()
+	finishWorker(t, w)
+	if fileConfig(t, path) != want {
+		t.Fatal("shortcut reset changed export options or was not saved")
+	}
+}
+
+func TestInvalidShortcutFilesArePreserved(t *testing.T) {
+	for _, raw := range []string{
+		`{"version":2,"shortcuts":{"split":{"primary":{"key":"Space"}}}}`,
+		`{"version":2,"shortcuts":{"split":{"primary":{"key":"Escape"}}}}`,
+		`{"version":2,"shortcuts":{"unknown":{}}}`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "settings.json")
+			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			w, _ := testWorker(t, path)
+			if state := w.Snapshot(); state.Config != Defaults() || state.Notice == "" {
+				t.Fatalf("invalid bindings were not diagnosed: %+v", state)
+			}
+			finishWorker(t, w)
+			backups, _ := filepath.Glob(path + ".backup-*")
+			if len(backups) != 1 {
+				t.Fatal("missing invalid-shortcut backup")
+			}
+			data, err := os.ReadFile(backups[0])
+			if err != nil || string(data) != raw {
+				t.Fatal("invalid shortcuts were not preserved")
 			}
 		})
 	}
@@ -160,7 +228,7 @@ func TestInvalidPreferencesAreBackedUp(t *testing.T) {
 
 func TestNewerPreferencesRequireExplicitReset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	raw := `{"version":2,"future":{"data":true},"export":"a different schema"}`
+	raw := `{"version":3,"future":{"data":true},"export":"a different schema"}`
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -43,6 +43,18 @@ func (w *Worker) Done() <-chan struct{}     { return w.done }
 func (w *Worker) Submit(config Config) bool { return w.submit(config, false) }
 func (w *Worker) Reset() bool               { return w.submit(Defaults(), true) }
 
+func (w *Worker) ResetExport() bool {
+	config := w.Snapshot().Config
+	config.Export = Defaults().Export
+	return w.submit(config, true)
+}
+
+func (w *Worker) ResetShortcuts() bool {
+	config := w.Snapshot().Config
+	config.Shortcuts = Defaults().Shortcuts
+	return w.submit(config, true)
+}
+
 func (w *Worker) submit(config Config, reset bool) bool {
 	if config.Validate() != nil {
 		return false
