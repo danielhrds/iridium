@@ -13,14 +13,50 @@ import (
 	"video-editor/internal/shortcuts"
 )
 
-const Version = 2
+const Version = 3
 
 var ErrNewerVersion = errors.New("preferences use a newer version; the file was preserved; restore defaults to replace it with a backup")
 
 type Config struct {
-	Version   int                `json:"version"`
-	Export    Export             `json:"export"`
-	Shortcuts shortcuts.Bindings `json:"shortcuts"`
+	Version    int                `json:"version"`
+	Export     Export             `json:"export"`
+	Shortcuts  shortcuts.Bindings `json:"shortcuts"`
+	Appearance Appearance         `json:"appearance"`
+}
+
+type PropertiesVisibility string
+
+const (
+	PropertiesAuto   PropertiesVisibility = "auto"
+	PropertiesShown  PropertiesVisibility = "shown"
+	PropertiesHidden PropertiesVisibility = "hidden"
+)
+
+type Appearance struct {
+	TextSize     int                  `json:"text_size"`
+	ShowPreview  bool                 `json:"show_preview"`
+	ShowTimeline bool                 `json:"show_timeline"`
+	ShowQueue    bool                 `json:"show_queue"`
+	Properties   PropertiesVisibility `json:"properties"`
+}
+
+func TextSizes() [3]int { return [3]int{100, 125, 150} }
+
+func DefaultAppearance() Appearance {
+	return Appearance{TextSize: 100, ShowPreview: true, ShowTimeline: true, Properties: PropertiesAuto}
+}
+
+func (a Appearance) validate() error {
+	sizes := TextSizes()
+	if !slices.Contains(sizes[:], a.TextSize) {
+		return errors.New("unsupported text size")
+	}
+	switch a.Properties {
+	case PropertiesAuto, PropertiesShown, PropertiesHidden:
+		return nil
+	default:
+		return errors.New("unsupported Properties visibility")
+	}
 }
 
 type Export struct {
@@ -38,7 +74,7 @@ type Export struct {
 }
 
 func Defaults() Config {
-	return Config{Version: Version, Shortcuts: shortcuts.Defaults(), Export: Export{
+	return Config{Version: Version, Shortcuts: shortcuts.Defaults(), Appearance: DefaultAppearance(), Export: Export{
 		Mode: domain.StreamCopy, Container: domain.MP4, Profile: reencode.BuiltinProfiles()[1],
 		SizePresetMB: 50, CustomMaxMB: "50", CustomSize: [2]int32{1920, 1080},
 	}}
@@ -80,7 +116,10 @@ func (c Config) Validate() error {
 	if err := e.AudioOutput.Validate(); err != nil {
 		return err
 	}
-	return c.Shortcuts.Validate()
+	if err := c.Shortcuts.Validate(); err != nil {
+		return err
+	}
+	return c.Appearance.validate()
 }
 
 func decode(data []byte) (Config, bool, error) {

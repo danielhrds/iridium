@@ -55,6 +55,12 @@ func (w *Worker) ResetShortcuts() bool {
 	return w.submit(config, true)
 }
 
+func (w *Worker) ResetAppearance() bool {
+	config := w.Snapshot().Config
+	config.Appearance = DefaultAppearance()
+	return w.submit(config, true)
+}
+
 func (w *Worker) submit(config Config, reset bool) bool {
 	if config.Validate() != nil {
 		return false

@@ -73,10 +73,17 @@ type Preview struct {
 	encoders      encoderSupportControls
 	preferences   *preferences.Worker
 	shortcuts     shortcutControls
+
+	appearance       preferences.Appearance
+	textScalePending bool
 }
 
 func newPreview(options *VideoOptions) *Preview {
-	v := &Preview{shortcuts: shortcutControls{bindings: shortcuts.Defaults()}}
+	v := &Preview{
+		shortcuts:        shortcutControls{bindings: shortcuts.Defaults()},
+		appearance:       preferences.DefaultAppearance(),
+		textScalePending: true,
+	}
 	if options != nil {
 		v.options = *options
 		if options.preferences != nil {
@@ -84,6 +91,8 @@ func newPreview(options *VideoOptions) *Preview {
 			config := v.preferences.Snapshot().Config
 			v.applyExportPreferences(config.Export)
 			v.shortcuts.bindings = config.Shortcuts
+			v.appearance = config.Appearance
+			v.queue.visible = v.appearance.ShowQueue
 		}
 		if options.QueuePath != "" {
 			v.ensureQueue()

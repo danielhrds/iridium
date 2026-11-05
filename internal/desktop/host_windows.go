@@ -100,7 +100,7 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 			return
 		}
 		preview.update(false)
-		imgui.NewFrame()
+		preview.beginFrame()
 		draw(preview)
 		imgui.Render()
 		C.host_draw()

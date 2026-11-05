@@ -1,0 +1,82 @@
+package desktop
+
+import (
+	"strconv"
+
+	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/preferences"
+)
+
+func (v *Preview) beginFrame() {
+	if v.textScalePending {
+		imgui.CurrentStyle().SetFontScaleMain(float32(v.appearance.TextSize) / 100)
+		v.textScalePending = false
+	}
+	imgui.NewFrame()
+}
+
+func (v *Preview) preferredInspectorVisible() bool {
+	return v.appearance.Properties == preferences.PropertiesShown ||
+		v.appearance.Properties == preferences.PropertiesAuto && !v.layout.compact
+}
+
+func (v *Preview) rememberAppearance() {
+	if v.preferences == nil {
+		return
+	}
+	config := v.preferences.Snapshot().Config
+	if config.Appearance != v.appearance {
+		config.Appearance = v.appearance
+		v.preferences.Submit(config)
+	}
+}
+
+func (v *Preview) restoreDefaultAppearance() {
+	defaults := preferences.DefaultAppearance()
+	v.setTextSize(defaults.TextSize)
+	v.appearance = defaults
+	v.layout.showInspector, v.layout.rebuild = v.preferredInspectorVisible(), true
+	v.queue.visible = v.appearance.ShowQueue
+	if v.preferences != nil {
+		v.preferences.ResetAppearance()
+	}
+}
+
+func (v *Preview) setTextSize(percent int) {
+	if v.appearance.TextSize != percent {
+		v.appearance.TextSize = percent
+		v.textScalePending = true
+		requestRedraw()
+	}
+}
+
+func (v *Preview) drawViewMenu() {
+	if !imgui.BeginMenu("View") {
+		return
+	}
+	defer imgui.EndMenu()
+	if imgui.BeginMenu("Text size") {
+		for _, percent := range preferences.TextSizes() {
+			if imgui.MenuItemBoolV(strconv.Itoa(percent)+"%", "", v.appearance.TextSize == percent, true) {
+				v.setTextSize(percent)
+			}
+		}
+		imgui.EndMenu()
+	}
+	imgui.Separator()
+	imgui.Checkbox("Preview", &v.appearance.ShowPreview)
+	imgui.Checkbox("Timeline", &v.appearance.ShowTimeline)
+	if imgui.Checkbox("Properties", &v.layout.showInspector) {
+		v.appearance.Properties = preferences.PropertiesHidden
+		if v.layout.showInspector {
+			v.appearance.Properties = preferences.PropertiesShown
+		}
+	}
+	if imgui.Checkbox("Export queue", &v.queue.visible) {
+		v.appearance.ShowQueue = v.queue.visible
+	}
+	imgui.Separator()
+	if imgui.MenuItemBool("Restore default appearance") {
+		v.restoreDefaultAppearance()
+	}
+}

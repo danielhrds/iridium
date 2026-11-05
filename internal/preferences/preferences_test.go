@@ -132,6 +132,22 @@ func TestPreferencesMigrateMissingFields(t *testing.T) {
 	}
 }
 
+func TestAppearanceMigrationFromVersionTwo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	raw := `{"version":2,"export":{"fps":60},"shortcuts":{"split":{"primary":{"key":"K","ctrl":true}}}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := testWorker(t, path)
+	finishWorker(t, w)
+	want := Defaults()
+	want.Export.FPS = 60
+	want.Shortcuts.Split.Primary = shortcuts.Chord{Key: "K", Ctrl: true}
+	if got := fileConfig(t, path); got != want {
+		t.Fatalf("appearance migration changed existing settings: %+v", got)
+	}
+}
+
 func TestShortcutPersistenceAndIndependentResets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	w, _ := testWorker(t, path)
@@ -139,6 +155,7 @@ func TestShortcutPersistenceAndIndependentResets(t *testing.T) {
 	want.Export.FPS = 60
 	want.Shortcuts.Split.Primary = shortcuts.Chord{Key: "K", Ctrl: true, Shift: true}
 	want.Shortcuts.Undo = shortcuts.Binding{}
+	want.Appearance = Appearance{TextSize: 150, ShowQueue: true, Properties: PropertiesHidden}
 	if !w.Submit(want) || w.Submit(want) {
 		t.Fatal("changed shortcuts were rejected or unchanged settings were resubmitted")
 	}
@@ -150,14 +167,14 @@ func TestShortcutPersistenceAndIndependentResets(t *testing.T) {
 	finishWorker(t, w)
 	w, _ = testWorker(t, path)
 	if w.Snapshot().Config != want {
-		t.Fatal("relaunch lost shortcuts or export settings")
+		t.Fatal("relaunch lost shortcuts, export settings or appearance")
 	}
 	if !w.ResetExport() {
 		t.Fatal("export reset rejected")
 	}
 	want.Export = Defaults().Export
 	if w.Snapshot().Config != want {
-		t.Fatal("export reset changed shortcuts")
+		t.Fatal("export reset changed shortcuts or appearance")
 	}
 	want.Export.FPS = 30
 	w.Submit(want)
@@ -165,9 +182,18 @@ func TestShortcutPersistenceAndIndependentResets(t *testing.T) {
 		t.Fatal("shortcut reset rejected")
 	}
 	want.Shortcuts = shortcuts.Defaults()
+	if w.Snapshot().Config != want {
+		t.Fatal("shortcut reset changed export settings or appearance")
+	}
+	want.Shortcuts.Split.Primary = shortcuts.Chord{Key: "K", Ctrl: true}
+	w.Submit(want)
+	if !w.ResetAppearance() {
+		t.Fatal("appearance reset rejected")
+	}
+	want.Appearance = DefaultAppearance()
 	finishWorker(t, w)
 	if fileConfig(t, path) != want {
-		t.Fatal("shortcut reset changed export options or was not saved")
+		t.Fatal("appearance reset changed export settings or shortcuts, or was not saved")
 	}
 }
 
@@ -200,7 +226,11 @@ func TestInvalidShortcutFilesArePreserved(t *testing.T) {
 }
 
 func TestInvalidPreferencesAreBackedUp(t *testing.T) {
-	for _, raw := range []string{`null`, `[]`, `{"version":1`, `{"version":1,"unknown":true}`, `{"export":{"fps":23}}`, strings.Repeat("x", maxBytes+1)} {
+	for _, raw := range []string{
+		`null`, `[]`, `{"version":1`, `{"version":1,"unknown":true}`, `{"export":{"fps":23}}`,
+		`{"version":3,"appearance":{"text_size":200}}`, `{"version":3,"appearance":{"properties":"unknown"}}`,
+		strings.Repeat("x", maxBytes+1),
+	} {
 		t.Run(strings.TrimSpace(raw[:min(len(raw), 40)]), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "settings.json")
 			if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
@@ -228,7 +258,7 @@ func TestInvalidPreferencesAreBackedUp(t *testing.T) {
 
 func TestNewerPreferencesRequireExplicitReset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	raw := `{"version":3,"future":{"data":true},"export":"a different schema"}`
+	raw := `{"version":4,"future":{"data":true},"export":"a different schema"}`
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}

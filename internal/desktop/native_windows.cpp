@@ -89,10 +89,13 @@ bool create_backbuffer() {
     return checked(result, "CreateRenderTargetView");
 }
 void scale_style(float scale) {
-    ImGui::GetStyle() = ImGuiStyle();
+    auto &style = ImGui::GetStyle();
+    float text_scale = style.FontScaleMain;
+    style = ImGuiStyle();
     ImGui::StyleColorsDark();
-    ImGui::GetStyle().ScaleAllSizes(scale);
-    ImGui::GetStyle().FontScaleDpi = scale;
+    style.ScaleAllSizes(scale);
+    style.FontScaleDpi = scale;
+    style.FontScaleMain = text_scale;
 }
 LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
 #ifdef VIDEO_EDITOR_BASELINE

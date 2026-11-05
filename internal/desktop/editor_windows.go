@@ -5,29 +5,31 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
+	"video-editor/internal/preferences"
 )
 
 type editorLayout struct {
-	initialized, rebuild, compact            bool
-	showPreview, showTimeline, showInspector bool
-	requestedTab                             int
-	focusInspector                           bool
+	initialized, rebuild, compact bool
+	showInspector, focusInspector bool
+	requestedTab                  int
 }
 
 func (v *Preview) DrawEditor() {
 	l := &v.layout
-	if !l.initialized {
-		*l = editorLayout{initialized: true, rebuild: true, showPreview: true, showTimeline: true, showInspector: true, requestedTab: -1}
+	previousAppearance := v.appearance
+	viewport := imgui.MainViewport()
+	compact := viewport.WorkSize().X < imgui.FrameHeight()*34
+	if !l.initialized || compact != l.compact {
+		if !l.initialized {
+			l.requestedTab = -1
+		}
+		l.initialized, l.rebuild, l.compact = true, true, compact
+		l.showInspector = v.preferredInspectorVisible()
 	}
 	v.syncTimeline()
 	v.drawEditorMenu()
 	v.drawShortcutDialog()
 	v.drawImportAudioDialog()
-	viewport := imgui.MainViewport()
-	compact := viewport.WorkSize().X < imgui.FrameHeight()*34
-	if compact != l.compact {
-		l.compact, l.rebuild, l.showInspector = compact, true, !compact
-	}
 	flags := imgui.WindowFlagsNoDecoration | imgui.WindowFlagsNoDocking | imgui.WindowFlagsNoSavedSettings
 	if imgui.InternalBeginViewportSideBar("##editor toolbar", viewport, imgui.DirUp, imgui.FrameHeightWithSpacing()+imgui.CurrentStyle().WindowPadding().Y*2, flags) {
 		if imgui.Button("Open") {
@@ -84,8 +86,8 @@ func (v *Preview) DrawEditor() {
 		l.rebuild = false
 	}
 	previewDrawn := false
-	if l.showPreview {
-		if imgui.BeginV("Preview", &l.showPreview, imgui.WindowFlagsNoScrollbar|imgui.WindowFlagsNoScrollWithMouse) {
+	if v.appearance.ShowPreview {
+		if imgui.BeginV("Preview", &v.appearance.ShowPreview, imgui.WindowFlagsNoScrollbar|imgui.WindowFlagsNoScrollWithMouse) {
 			v.drawFrameExportControls()
 			v.drawCropControls()
 			reserve := imgui.FrameHeightWithSpacing() + imgui.TextLineHeightWithSpacing()*2
@@ -102,8 +104,8 @@ func (v *Preview) DrawEditor() {
 		v.crop.drag = cropGesture{}
 	}
 	timelineDrawn := false
-	if l.showTimeline {
-		if imgui.BeginV("Timeline", &l.showTimeline, imgui.WindowFlagsNoScrollWithMouse) {
+	if v.appearance.ShowTimeline {
+		if imgui.BeginV("Timeline", &v.appearance.ShowTimeline, imgui.WindowFlagsNoScrollWithMouse) {
 			v.DrawTimeline()
 			timelineDrawn = true
 		}
@@ -134,8 +136,19 @@ func (v *Preview) DrawEditor() {
 			v.drawInspector()
 		}
 		imgui.End()
+		if !l.showInspector {
+			v.appearance.Properties = preferences.PropertiesHidden
+		}
 	}
-	v.drawQueue()
+	if v.queue.visible {
+		v.drawQueue()
+		if !v.queue.visible {
+			v.appearance.ShowQueue = false
+		}
+	}
+	if v.appearance != previousAppearance {
+		v.rememberAppearance()
+	}
 	v.HandleTransportShortcuts()
 	v.handleTimelineShortcuts()
 }
@@ -157,17 +170,7 @@ func (v *Preview) drawEditorMenu() {
 		v.drawProjectMenu()
 		imgui.EndMenu()
 	}
-	if imgui.BeginMenu("View") {
-		imgui.Checkbox("Preview", &v.layout.showPreview)
-		imgui.Checkbox("Timeline", &v.layout.showTimeline)
-		imgui.Checkbox("Properties", &v.layout.showInspector)
-		imgui.Checkbox("Export queue", &v.queue.visible)
-		if imgui.MenuItemBool("Restore default layout") {
-			v.layout.showPreview, v.layout.showTimeline = true, true
-			v.layout.showInspector, v.layout.rebuild = !v.layout.compact, true
-		}
-		imgui.EndMenu()
-	}
+	v.drawViewMenu()
 	v.drawPreferencesMenu()
 	if path := v.Source().Path; path != "" {
 		imgui.SameLine()

@@ -23,6 +23,7 @@ import (
 type queueControls struct {
 	manager            *exportqueue.Manager
 	visible            bool
+	workSize           imgui.Vec2
 	revision, selected uint64
 	rows               []exportqueue.Row
 	labels             []string
@@ -236,9 +237,31 @@ func (v *Preview) drawQueue() {
 	if m == nil {
 		return
 	}
+	const title = "Export queue"
+	viewport := imgui.MainViewport()
+	work := viewport.WorkSize()
+	imgui.SetNextWindowSizeConstraints(imgui.Vec2{}, work)
+	if work != q.workSize {
+		q.workSize = work
+		origin := viewport.WorkPos()
+		window := imgui.InternalFindWindowByName(title)
+		if window == nil || window.CData == nil {
+			center := imgui.Vec2{X: origin.X + work.X/2, Y: origin.Y + work.Y/2}
+			imgui.SetNextWindowPosV(center, imgui.CondFirstUseEver, imgui.Vec2{X: .5, Y: .5})
+		} else if window.DockId() == 0 {
+			position, size := window.Pos(), window.SizeFull()
+			bounded := imgui.Vec2{
+				X: min(max(position.X, origin.X), origin.X+max(0, work.X-size.X)),
+				Y: min(max(position.Y, origin.Y), origin.Y+max(0, work.Y-size.Y)),
+			}
+			if bounded != position {
+				imgui.SetNextWindowPos(bounded)
+			}
+		}
+	}
 	imgui.SetNextWindowSizeV(imgui.Vec2{X: imgui.FrameHeight() * 42, Y: imgui.FrameHeight() * 30}, imgui.CondFirstUseEver)
 	imgui.SetNextWindowBgAlpha(1)
-	if imgui.BeginV("Export queue", &q.visible, 0) {
+	if imgui.BeginV(title, &q.visible, 0) {
 		state := m.Snapshot()
 		if !state.Loaded {
 			imgui.TextUnformatted("Loading saved queue...")

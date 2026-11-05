@@ -97,7 +97,7 @@ func (h *transportHarness) step() {
 	if h.input != nil {
 		h.input()
 	}
-	imgui.NewFrame()
+	h.v.beginFrame()
 	if h.before != nil {
 		h.before()
 	}
