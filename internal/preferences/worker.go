@@ -1,6 +1,7 @@
 package preferences
 
 import (
+	"slices"
 	"sync"
 	"time"
 )
@@ -38,7 +39,19 @@ func Open(path string, notify func()) *Worker {
 	return w
 }
 
-func (w *Worker) Snapshot() State           { w.mu.Lock(); defer w.mu.Unlock(); return w.state }
+func (w *Worker) snapshot() State { w.mu.Lock(); defer w.mu.Unlock(); return w.state }
+
+func (w *Worker) Snapshot() State {
+	state := w.snapshot()
+	state.Config.Profiles = slices.Clone(state.Config.Profiles)
+	return state
+}
+
+func (w *Worker) Messages() (notice, saveError string) {
+	state := w.snapshot()
+	return state.Notice, state.Error
+}
+
 func (w *Worker) Done() <-chan struct{}     { return w.done }
 func (w *Worker) Submit(config Config) bool { return w.submit(config, false) }
 func (w *Worker) Reset() bool               { return w.submit(Defaults(), true) }
@@ -67,9 +80,10 @@ func (w *Worker) submit(config Config, reset bool) bool {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.state.Closed || !reset && config == w.state.Config {
+	if w.state.Closed || !reset && config.Equal(w.state.Config) {
 		return false
 	}
+	config.Profiles = slices.Clone(config.Profiles)
 	w.state.Config = config
 	w.state.Revision++
 	w.reset = w.reset || reset
@@ -95,7 +109,7 @@ func (w *Worker) run() {
 	}()
 	for {
 		<-w.wake
-		if !w.Snapshot().Closed {
+		if !w.snapshot().Closed {
 			timer := time.NewTimer(saveDelay)
 			waiting := true
 			for waiting {
@@ -103,7 +117,7 @@ func (w *Worker) run() {
 				case <-timer.C:
 					waiting = false
 				case <-w.wake:
-					if w.Snapshot().Closed {
+					if w.snapshot().Closed {
 						waiting = false
 					} else {
 						timer.Reset(saveDelay)

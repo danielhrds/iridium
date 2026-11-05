@@ -1,0 +1,140 @@
+//go:build native_smoke
+
+package desktop
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
+	"video-editor/internal/exportqueue"
+	"video-editor/internal/preferences"
+	"video-editor/internal/probe"
+	"video-editor/internal/reencode"
+)
+
+func TestExportProfileNativeWorkflow(t *testing.T) {
+	fixture, err := filepath.Abs(filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "long-gop-60.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(fixture); err != nil {
+		t.Skip("media fixtures unavailable")
+	}
+	dir := t.TempDir()
+	alternateFolder := t.TempDir()
+	h := newPreviewHarness(t, fixture)
+	v := h.v
+	h.wait(func() bool { return v.controlsAvailable() && v.selection.rangeValue.ready() && !v.Source().Loading })
+	v.player.SetPaused(true)
+	h.wait(func() bool { return v.state.Paused })
+	v.preferences = nativePreferences(t, filepath.Join(dir, "settings.json"))
+	v.options.QueuePath = filepath.Join(dir, "queue.json")
+	v.saveDestinationSettings(preferences.Destination{Directory: dir, Collision: exportfile.Rename})
+	settings := preferences.Defaults().Export
+	settings.Mode, settings.FPS = domain.Reencode, 30
+	settings.Profile.Resolution = reencode.Resolution{Width: 320, Height: 180}
+	settings.Profile.Speed = "veryfast"
+	settings.LimitSize, settings.CustomSizeLimit, settings.CustomMaxMB = true, true, "0.75"
+	settings.AudioOutput = domain.AudioOutput{Mix: true, SampleRate: 44100, Layout: "mono"}
+	v.applyExportPreferences(settings)
+	if err := v.saveExportProfile("Review"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.saveExportProfile(" review "); err == nil {
+		t.Fatal("duplicate profile name was accepted")
+	}
+	v.applyExportPreferences(preferences.Defaults().Export)
+	v.saveDestinationSettings(preferences.Destination{Directory: alternateFolder, Collision: exportfile.Skip})
+	if err := v.segments.list.Add(time.Second, 3*time.Second, v.state.Duration); err != nil {
+		t.Fatal(err)
+	}
+	v.segments.selected = 0
+	v.crop.flipH = true
+	ranges, transform, source := v.segments.list.Ranges(), v.videoTransform(), v.Source().Path
+	profile := v.preferences.Snapshot().Config.Profiles[0]
+	v.applyExportProfile(profile)
+	if v.exportPreferences() != settings || v.destination.settings.Collision != exportfile.Rename || v.destination.settings.Directory != alternateFolder {
+		t.Fatal("applying the profile did not restore export options with the current folder")
+	}
+	if !slices.Equal(ranges, v.segments.list.Ranges()) || transform != v.videoTransform() || source != v.Source().Path {
+		t.Fatal("applying the profile changed the project")
+	}
+	exportPath := func(name string) (string, string) {
+		t.Helper()
+		path := filepath.Join(alternateFolder, name+".mp4")
+		if err := os.WriteFile(path, []byte("existing video"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path, filepath.Join(alternateFolder, name+" (2).mp4")
+	}
+	submit := func(path string) {
+		t.Helper()
+		picker := v.picker
+		if picker == nil || picker.video == nil || picker.video.target.Policy != exportfile.Rename {
+			t.Fatal("export picker did not capture the profile's policy")
+		}
+		v.cancelPicker()
+		h.wait(func() bool { v.pickFile(); return v.picker == nil })
+		picker.video.inspect(path)
+		picker.status = 1
+		v.finishVideoSave(picker, "")
+	}
+	v.prepareEncode(true)
+	worker := v.encoding.worker
+	if worker == nil {
+		t.Fatal(v.encoding.error)
+	}
+	h.wait(func() bool { return !worker.Snapshot().Busy })
+	if state := worker.Snapshot(); state.Plan == nil || state.Plan.Timeline().MaxBytes() != 750_000 {
+		t.Fatalf("direct export did not prepare the saved size limit: %+v", state)
+	}
+	directPath, directResult := exportPath("direct")
+	v.requestEncodeSave()
+	submit(directPath)
+	h.waitFor(20*time.Second, func() bool { return !worker.Snapshot().Busy })
+	if state := worker.Snapshot(); state.Result.Path != directResult || state.Error != "" {
+		t.Fatalf("direct export failed: %+v", state)
+	}
+	m := v.ensureQueue()
+	h.wait(func() bool { return m.Snapshot().Loaded })
+	queuePath, queueResult := exportPath("queued")
+	v.requestQueueEncode(true)
+	submit(queuePath)
+	v.setExportMode(domain.StreamCopy)
+	v.saveDestinationSettings(preferences.Destination{Directory: alternateFolder, Collision: exportfile.Skip})
+	if input, ok := m.CopyInput(1); !ok || input.Collision != exportfile.Rename || input.Request.Settings.FrameRate == nil ||
+		input.Request.Settings.FrameRate.Numerator != 30 || input.Request.Settings.Audio != settings.AudioOutput || input.Profile != settings.Profile {
+		t.Fatalf("queue did not preserve the applied settings: %+v", input)
+	}
+	m.Start()
+	h.waitFor(20*time.Second, func() bool { return !m.Snapshot().Enabled && m.Snapshot().RunningID == 0 })
+	if rows := m.Rows(); len(rows) != 1 || rows[0].State != exportqueue.Completed {
+		t.Fatalf("queued export failed: %+v", rows)
+	}
+	for _, path := range []string{directPath, queuePath} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "existing video" {
+			t.Fatalf("existing destination was changed: %v", err)
+		}
+	}
+	for _, path := range []string{directResult, queueResult} {
+		metadata, err := probe.Read(context.Background(), v.options.FFprobePath, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(metadata.Streams) != 2 || metadata.Size == nil || *metadata.Size > 750_000 {
+			t.Fatalf("unexpected export streams or size: %+v", metadata)
+		}
+		video, audio := metadata.Streams[0].Video, metadata.Streams[1].Audio
+		if video == nil || video.Width != 320 || video.Height != 180 || video.AverageFrameRate == nil ||
+			*video.AverageFrameRate != (domain.Rational{Numerator: 30, Denominator: 1}) ||
+			audio == nil || audio.Channels != 1 || audio.SampleRate == nil || *audio.SampleRate != 44100 {
+			t.Fatalf("export lost video or audio settings: %+v", metadata.Streams)
+		}
+	}
+}

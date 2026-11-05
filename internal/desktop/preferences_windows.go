@@ -53,11 +53,11 @@ func (v *Preview) restoreDefaultPreferences() {
 }
 
 func (v *Preview) drawPreferencesMenu() {
-	state := preferences.State{}
+	var notice, saveError string
 	label := "Settings"
 	if v.preferences != nil {
-		state = v.preferences.Snapshot()
-		if state.Error != "" || state.Notice != "" {
+		notice, saveError = v.preferences.Messages()
+		if saveError != "" || notice != "" {
 			label = "Settings (!)"
 		}
 	}
@@ -71,10 +71,10 @@ func (v *Preview) drawPreferencesMenu() {
 	v.drawDestinationMenu()
 	imgui.PushTextWrapPosV(imgui.CursorPosX() + imgui.FontSize()*36)
 	imgui.TextWrapped("Export options are remembered between sessions. Projects keep their own settings.")
-	if state.Error != "" {
-		imgui.TextWrapped("Preferences could not be saved: " + state.Error)
-	} else if state.Notice != "" {
-		imgui.TextWrapped(state.Notice)
+	if saveError != "" {
+		imgui.TextWrapped("Preferences could not be saved: " + saveError)
+	} else if notice != "" {
+		imgui.TextWrapped(notice)
 	}
 	imgui.PopTextWrapPos()
 	imgui.BeginDisabledV(v.exportBusy() || v.picker != nil || v.wantDialog || v.project.task != nil)

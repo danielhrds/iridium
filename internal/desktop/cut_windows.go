@@ -106,6 +106,7 @@ func (v *Preview) DrawCutAnalysis() {
 	if v.drawActiveExport(focused) {
 		return
 	}
+	v.drawExportProfiles(focused)
 	if v.encoding.mode == "" {
 		v.encoding.mode = domain.StreamCopy
 	}

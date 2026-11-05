@@ -77,6 +77,7 @@ type Preview struct {
 	appearance       preferences.Appearance
 	textScalePending bool
 	destination      destinationControls
+	profiles         profileControls
 }
 
 func newPreview(options *VideoOptions) *Preview {

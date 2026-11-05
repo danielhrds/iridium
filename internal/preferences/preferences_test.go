@@ -69,7 +69,7 @@ func fileConfig(t *testing.T, path string) Config {
 func TestPreferencesPersistLatestValidOptions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	w, _ := testWorker(t, path)
-	if w.Snapshot().Config != Defaults() || w.Submit(Defaults()) {
+	if !w.Snapshot().Config.Equal(Defaults()) || w.Submit(Defaults()) {
 		t.Fatal("unchanged defaults became a save request")
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -90,18 +90,18 @@ func TestPreferencesPersistLatestValidOptions(t *testing.T) {
 	}
 	invalid := want
 	invalid.Export.FPS = 23
-	if w.Submit(invalid) || w.Snapshot().Config != want {
+	if w.Submit(invalid) || !w.Snapshot().Config.Equal(want) {
 		t.Fatal("invalid input replaced the latest valid preferences")
 	}
 	finishWorker(t, w)
 	if state := w.Snapshot(); state.Error != "" || state.Revision != state.Processed {
 		t.Fatalf("shutdown lost pending changes: %+v", state)
 	}
-	if got := fileConfig(t, path); got != want {
+	if got := fileConfig(t, path); !got.Equal(want) {
 		t.Fatalf("latest options were not saved: %+v", got)
 	}
 	reopened, _ := testWorker(t, path)
-	if reopened.Snapshot().Config != want {
+	if !reopened.Snapshot().Config.Equal(want) {
 		t.Fatal("preferences changed after relaunch")
 	}
 	if w.Submit(Defaults()) || w.Reset() {
@@ -122,11 +122,11 @@ func TestPreferencesMigrateMissingFields(t *testing.T) {
 			w, _ := testWorker(t, path)
 			want := Defaults()
 			want.Export.FPS = 60
-			if w.Snapshot().Config != want {
+			if !w.Snapshot().Config.Equal(want) {
 				t.Fatal("missing fields did not inherit defaults")
 			}
 			finishWorker(t, w)
-			if got := fileConfig(t, path); got != want {
+			if got := fileConfig(t, path); !got.Equal(want) {
 				t.Fatal("migration lost existing fields")
 			}
 		})
@@ -144,7 +144,7 @@ func TestAppearanceMigrationFromVersionTwo(t *testing.T) {
 	want := Defaults()
 	want.Export.FPS = 60
 	want.Shortcuts.Split.Primary = shortcuts.Chord{Key: "K", Ctrl: true}
-	if got := fileConfig(t, path); got != want {
+	if got := fileConfig(t, path); !got.Equal(want) {
 		t.Fatalf("appearance migration changed existing settings: %+v", got)
 	}
 }
@@ -159,7 +159,7 @@ func TestDestinationMigrationAndPersistence(t *testing.T) {
 	w, _ := testWorker(t, path)
 	want := Defaults()
 	want.Export.FPS, want.Appearance.TextSize = 60, 125
-	if got := w.Snapshot().Config; got != want || got.Destination.Collision != exportfile.Rename {
+	if got := w.Snapshot().Config; !got.Equal(want) || got.Destination.Collision != exportfile.Rename {
 		t.Fatalf("migration did not add Rename while preserving existing preferences: %+v", got)
 	}
 	want.Destination = Destination{Directory: dir, Collision: exportfile.Skip}
@@ -168,11 +168,11 @@ func TestDestinationMigrationAndPersistence(t *testing.T) {
 	}
 	invalid := want
 	invalid.Destination.Directory = "relative"
-	if w.Submit(invalid) || w.Snapshot().Config != want {
+	if w.Submit(invalid) || !w.Snapshot().Config.Equal(want) {
 		t.Fatal("relative export folder was accepted")
 	}
 	finishWorker(t, w)
-	if got := fileConfig(t, path); got != want {
+	if got := fileConfig(t, path); !got.Equal(want) {
 		t.Fatalf("saved destination preferences = %+v", got.Destination)
 	}
 }
@@ -190,19 +190,19 @@ func TestShortcutPersistenceAndIndependentResets(t *testing.T) {
 	}
 	invalid := want
 	invalid.Shortcuts.Split.Primary = invalid.Shortcuts.PlayPause.Primary
-	if w.Submit(invalid) || w.Snapshot().Config != want {
+	if w.Submit(invalid) || !w.Snapshot().Config.Equal(want) {
 		t.Fatal("conflicting shortcuts replaced valid settings")
 	}
 	finishWorker(t, w)
 	w, _ = testWorker(t, path)
-	if w.Snapshot().Config != want {
+	if !w.Snapshot().Config.Equal(want) {
 		t.Fatal("relaunch lost shortcuts, export settings or appearance")
 	}
 	if !w.ResetExport() {
 		t.Fatal("export reset rejected")
 	}
 	want.Export = Defaults().Export
-	if w.Snapshot().Config != want {
+	if !w.Snapshot().Config.Equal(want) {
 		t.Fatal("export reset changed shortcuts or appearance")
 	}
 	want.Export.FPS = 30
@@ -211,7 +211,7 @@ func TestShortcutPersistenceAndIndependentResets(t *testing.T) {
 		t.Fatal("shortcut reset rejected")
 	}
 	want.Shortcuts = shortcuts.Defaults()
-	if w.Snapshot().Config != want {
+	if !w.Snapshot().Config.Equal(want) {
 		t.Fatal("shortcut reset changed export settings or appearance")
 	}
 	want.Shortcuts.Split.Primary = shortcuts.Chord{Key: "K", Ctrl: true}
@@ -221,7 +221,7 @@ func TestShortcutPersistenceAndIndependentResets(t *testing.T) {
 	}
 	want.Appearance = DefaultAppearance()
 	finishWorker(t, w)
-	if fileConfig(t, path) != want {
+	if !fileConfig(t, path).Equal(want) {
 		t.Fatal("appearance reset changed export settings or shortcuts, or was not saved")
 	}
 }
@@ -238,7 +238,7 @@ func TestInvalidShortcutFilesArePreserved(t *testing.T) {
 				t.Fatal(err)
 			}
 			w, _ := testWorker(t, path)
-			if state := w.Snapshot(); state.Config != Defaults() || state.Notice == "" {
+			if state := w.Snapshot(); !state.Config.Equal(Defaults()) || state.Notice == "" {
 				t.Fatalf("invalid bindings were not diagnosed: %+v", state)
 			}
 			finishWorker(t, w)
@@ -266,11 +266,11 @@ func TestInvalidPreferencesAreBackedUp(t *testing.T) {
 				t.Fatal(err)
 			}
 			w, _ := testWorker(t, path)
-			if state := w.Snapshot(); state.Config != Defaults() || state.Notice == "" || state.Error != "" {
+			if state := w.Snapshot(); !state.Config.Equal(Defaults()) || state.Notice == "" || state.Error != "" {
 				t.Fatalf("invalid file did not recover safely: %+v", state)
 			}
 			finishWorker(t, w)
-			if fileConfig(t, path) != Defaults() {
+			if !fileConfig(t, path).Equal(Defaults()) {
 				t.Fatal("invalid preferences were not replaced with defaults")
 			}
 			backups, err := filepath.Glob(path + ".backup-*")
@@ -287,12 +287,12 @@ func TestInvalidPreferencesAreBackedUp(t *testing.T) {
 
 func TestNewerPreferencesRequireExplicitReset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	raw := `{"version":5,"future":{"data":true},"export":"a different schema"}`
+	raw := `{"version":6,"future":{"data":true},"export":"a different schema"}`
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
 	w, wake := testWorker(t, path)
-	if state := w.Snapshot(); state.Config != Defaults() || state.Notice == "" {
+	if state := w.Snapshot(); !state.Config.Equal(Defaults()) || state.Notice == "" {
 		t.Fatal("newer version was not diagnosed")
 	}
 	config := Defaults()
@@ -308,7 +308,7 @@ func TestNewerPreferencesRequireExplicitReset(t *testing.T) {
 		t.Fatal("explicit reset rejected")
 	}
 	finishWorker(t, w)
-	if fileConfig(t, path) != Defaults() || w.Snapshot().Error != "" || w.Snapshot().Notice != "" {
+	if !fileConfig(t, path).Equal(Defaults()) || w.Snapshot().Error != "" || w.Snapshot().Notice != "" {
 		t.Fatal("explicit reset did not recover preferences")
 	}
 	backups, _ := filepath.Glob(path + ".backup-*")
@@ -335,7 +335,7 @@ func TestPreferencesLockAndExternalChanges(t *testing.T) {
 	}
 	other.Reset()
 	finishWorker(t, other)
-	if fileConfig(t, path) != config {
+	if !fileConfig(t, path).Equal(config) {
 		t.Fatal("second instance overwrote preferences")
 	}
 	data, err := os.ReadFile(path)

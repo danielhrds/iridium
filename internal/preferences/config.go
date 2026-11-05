@@ -16,7 +16,7 @@ import (
 	"video-editor/internal/shortcuts"
 )
 
-const Version = 4
+const Version = 5
 
 var ErrNewerVersion = errors.New("preferences use a newer version; the file was preserved; restore defaults to replace it with a backup")
 
@@ -26,6 +26,12 @@ type Config struct {
 	Shortcuts   shortcuts.Bindings `json:"shortcuts"`
 	Appearance  Appearance         `json:"appearance"`
 	Destination Destination        `json:"destination"`
+	Profiles    []ExportProfile    `json:"profiles,omitempty"`
+}
+
+func (c Config) Equal(other Config) bool {
+	return c.Version == other.Version && c.Export == other.Export && c.Shortcuts == other.Shortcuts &&
+		c.Appearance == other.Appearance && c.Destination == other.Destination && slices.Equal(c.Profiles, other.Profiles)
 }
 
 type Destination struct {
@@ -105,7 +111,22 @@ func (c Config) Validate() error {
 	if c.Version != Version {
 		return errors.New("unsupported preferences version")
 	}
-	e := c.Export
+	if err := c.Export.validate(); err != nil {
+		return err
+	}
+	if err := c.Shortcuts.Validate(); err != nil {
+		return err
+	}
+	if err := c.Appearance.validate(); err != nil {
+		return err
+	}
+	if err := c.Destination.Validate(); err != nil {
+		return err
+	}
+	return validateProfiles(c.Profiles)
+}
+
+func (e Export) validate() error {
 	if err := (domain.ExportSettings{Mode: e.Mode, Container: e.Container}).Validate(); err != nil {
 		return err
 	}
@@ -134,16 +155,7 @@ func (c Config) Validate() error {
 	if e.CustomResolution && e.Profile.Resolution != custom {
 		return errors.New("custom output dimensions do not match the profile")
 	}
-	if err := e.AudioOutput.Validate(); err != nil {
-		return err
-	}
-	if err := c.Shortcuts.Validate(); err != nil {
-		return err
-	}
-	if err := c.Appearance.validate(); err != nil {
-		return err
-	}
-	return c.Destination.Validate()
+	return e.AudioOutput.Validate()
 }
 
 func decode(data []byte) (Config, bool, error) {

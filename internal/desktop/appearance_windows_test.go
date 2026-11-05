@@ -74,7 +74,7 @@ func TestAppearanceNativeRelaunchAndDPI(t *testing.T) {
 	if position.X < origin.X || position.Y < origin.Y || position.X+size.X > origin.X+work.X || position.Y+size.Y > origin.Y+work.Y {
 		t.Fatalf("queue exceeded the compact workspace: queue=%v %v, workspace=%v %v", position, size, origin, work)
 	}
-	if visible("Properties") || w.Snapshot().Config != want || w.Snapshot().Revision != 0 {
+	if visible("Properties") || !w.Snapshot().Config.Equal(want) || w.Snapshot().Revision != 0 {
 		t.Fatal("resize or DPI change altered the saved appearance")
 	}
 	// Use the actual toolbar with the queue hidden for this session.
@@ -86,13 +86,13 @@ func TestAppearanceNativeRelaunchAndDPI(t *testing.T) {
 	h.step()
 	mouse.down = false
 	h.step()
-	if !visible("Properties") || w.Snapshot().Config != want {
+	if !visible("Properties") || !w.Snapshot().Config.Equal(want) {
 		t.Fatal("Export could not open hidden Properties without changing startup visibility")
 	}
 	v.restoreDefaultAppearance()
 	h.step()
 	want.Appearance = preferences.DefaultAppearance()
-	if w.Snapshot().Config != want || !visible("Preview") || !visible("Timeline") || visible("Properties") || visible("Export queue") {
+	if !w.Snapshot().Config.Equal(want) || !visible("Preview") || !visible("Timeline") || visible("Properties") || visible("Export queue") {
 		t.Fatal("appearance reset did not restore defaults independently")
 	}
 	if imgui.CurrentStyle().FontScaleMain() != 1 || math.Abs(float64(fontSize-fontBase)) > .5 {
