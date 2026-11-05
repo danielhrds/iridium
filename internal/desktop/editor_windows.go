@@ -167,6 +167,7 @@ func (v *Preview) drawEditorMenu() {
 		}
 		imgui.EndMenu()
 	}
+	v.drawPreferencesMenu()
 	if path := v.Source().Path; path != "" {
 		imgui.SameLine()
 		imgui.TextDisabled(filepath.Base(path))

@@ -7,6 +7,7 @@ import (
 
 	"video-editor/internal/desktop"
 	"video-editor/internal/exportqueue"
+	"video-editor/internal/preferences"
 )
 
 func main() {
@@ -26,6 +27,11 @@ func main() {
 		os.Exit(1)
 	}
 	options.QueuePath = queuePath
+	options.PreferencesPath, err = preferences.DefaultPath()
+	if err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
 	if flag.NArg() == 1 {
 		options.MediaPath = flag.Arg(0)
 	}

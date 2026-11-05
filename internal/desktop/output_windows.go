@@ -76,5 +76,6 @@ func (v *Preview) drawOutputSettings() {
 	if changed {
 		v.crop.drag = cropGesture{}
 		v.visualChanged()
+		v.rememberExportPreferences()
 	}
 }

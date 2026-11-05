@@ -1,10 +1,20 @@
 # Video Editor
 
-Offline, non-destructive video editor for Windows 11 x64, built with Go and Dear ImGui/D3D11.
+Offline, non-destructive video editor for Windows 11 x64. Original media is preserved.
 
-## Build
+## Features
 
-Requires Go 1.27.3, w64devkit 2.10.1 (GCC 16.2.0), and the pinned cimgui-go/libmpv inputs. Run from the repository root:
+- Thumbnail timeline with range selection, cuts, joins and undo/redo.
+- Separate embedded and imported audio tracks with mute and volume controls.
+- Crop, resize, rotate, flip and full-resolution PNG frame extraction.
+- Stream-copy, precise and hybrid export, selectable FPS, file-size limits and compatible GPU encoders.
+- Project files, an export queue and remembered export settings.
+
+## Build and run
+
+Requires Go 1.27.3, w64devkit 2.10.1 (GCC 16.2.0), and local copies of the pinned cimgui-go sources, libmpv headers and DLL. Use the versions recorded in `scripts/native-inputs.json`, `scripts/mpv-inputs.json` and `internal/playback/runtime.json`.
+
+In PowerShell, from the repository root, replace the placeholder paths with your local files:
 
 ```powershell
 $tools = @{
@@ -13,31 +23,24 @@ $tools = @{
 }
 .\scripts\native-deps.ps1 -BindingSource '<path-to-pinned-cimgui-go>'
 .\scripts\native-deps.ps1 -WithMpv -MpvHeaderSource '<path-to-include/mpv>'
-.\scripts\dev.ps1 check @tools
-.\scripts\dev.ps1 cut-check @tools
-.\scripts\dev.ps1 reencode-check @tools
 .\scripts\dev.ps1 build @tools -MpvDLL '<path-to-pinned-libmpv-2.dll>'
 ```
 
-Dependency versions and hashes are in `scripts/native-inputs.json`, `scripts/toolchain-inputs.json`, and `internal/playback/runtime.json`. Builds use locally retained inputs and `.cache/`.
-
-## Run
-
-Place `ffmpeg.exe` and `ffprobe.exe` beside the executable or in PATH. FFmpeg must provide the `trim` and `setts` bitstream filters.
+The build creates `bin/video-editor.exe` and copies the supplied libmpv DLL into `bin`. Place `ffmpeg.exe` and `ffprobe.exe` in `bin`, then run:
 
 ```powershell
-.\bin\video-editor.exe 'C:\Videos\clip.mp4'
+.\bin\video-editor.exe
 ```
 
-Custom tool paths can be passed with `-mpv`, `-ffmpeg`, and `-ffprobe` before the video path.
+To open a video on startup, append its path: `.\bin\video-editor.exe 'C:\Videos\clip.mp4'`.
 
-- Open a video with **File → Open** or drag-and-drop.
-- Mark In/Out and use **Add selection** to keep a segment; **New selection** starts another.
-- In **Export**, prepare the selected range or all kept ranges, review adjustments, then export. Joining follows the list order.
-- Choose **Precise / Re-encode** for quality presets or manual H.264/HEVC, CRF or average bitrate, output FPS, and resolution. Resizing preserves display proportions with Fit. Select audio streams independently; AAC works in MP4/MKV, PCM 16-bit requires MKV.
+## Use
 
-Stream copy requires supported keyframe boundaries; whole audio packets can extend cuts. MKV audio cuts must align to packet boundaries; use MP4 for partial audio packets. Exports never modify the source or replace existing files.
+1. Open a video with **File → Open Video** or drag-and-drop.
+2. Export the whole video directly, or edit it: drag above the video track to mark a range, use **S** to split and **Backspace/Delete** to remove selected material.
+3. Open **Export**, choose the mode and settings, prepare the video or kept ranges, then export or add the job to the queue. **Encoder support → Check encoders** finds compatible GPU encoders.
+4. Use **File → Save Project** to keep an edit. Export options are remembered automatically; **Settings → Restore default export settings** resets them.
 
-Software re-encoding currently supports 8-bit 4:2:0 SDR sources. FPS conversion repeats/drops frames and preserves the last selected source image. Average bitrate is a single-pass target, not a maximum file size. Quality presets are built in; saving custom profiles is not available yet.
+Stream copy follows keyframes; use **Precise / Re-encode** for exact cuts. Maximum file-size exports currently use CPU encoding.
 
-Third-party notices: `third_party/licenses/`. libmpv redistribution requires review before packaging.
+[Third-party notices](third_party/licenses/)

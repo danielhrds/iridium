@@ -128,6 +128,7 @@ func (v *Preview) DrawCutAnalysis() {
 			v.resetCutAnalysis()
 			v.resetTrim()
 			v.encodeSettingsChanged()
+			v.rememberExportPreferences()
 		}
 		imgui.SameLine()
 	}

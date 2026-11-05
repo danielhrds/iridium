@@ -104,6 +104,7 @@ func (v *Preview) drawHybridSettings() {
 			e.fps, e.limitSize, e.customResolution = 0, false, false
 			e.profile.Resolution = reencode.Resolution{}
 			v.encodeSettingsChanged()
+			v.rememberExportPreferences()
 		}
 	}
 	changed, _ := v.drawAudioCodecSettings()
@@ -114,5 +115,6 @@ func (v *Preview) drawHybridSettings() {
 	}
 	if changed {
 		v.encodeSettingsChanged()
+		v.rememberExportPreferences()
 	}
 }

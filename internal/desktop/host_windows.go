@@ -13,9 +13,11 @@ import (
 	"fmt"
 	"runtime"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/preferences"
 )
 
 var running atomic.Bool
@@ -47,6 +49,21 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		return errors.New("desktop host is already running")
 	}
 	defer running.Store(false)
+	if options != nil && options.PreferencesPath != "" {
+		options.preferences = preferences.Open(options.PreferencesPath, requestRedraw)
+		defer func() {
+			options.preferences.Close()
+			select {
+			case <-options.preferences.Done():
+				state := options.preferences.Snapshot()
+				if state.Processed > 0 && state.Error != "" {
+					err = errors.Join(err, fmt.Errorf("save preferences: %s", state.Error))
+				}
+			case <-time.After(5 * time.Second):
+				err = errors.Join(err, errors.New("preferences did not finish saving"))
+			}
+		}()
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	context := imgui.CreateContext()

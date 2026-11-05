@@ -12,6 +12,7 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/playback"
+	"video-editor/internal/preferences"
 	"video-editor/internal/source"
 	"video-editor/internal/videogeometry"
 )
@@ -20,6 +21,8 @@ type VideoOptions struct {
 	MediaPath, LibraryPath, FFprobePath, FFmpegPath string
 	ThumbnailCacheCapacity                          int
 	QueuePath                                       string
+	PreferencesPath                                 string
+	preferences                                     *preferences.Worker
 }
 
 type Preview struct {
@@ -67,12 +70,17 @@ type Preview struct {
 	frame         frameControls
 	queue         queueControls
 	encoders      encoderSupportControls
+	preferences   *preferences.Worker
 }
 
 func newPreview(options *VideoOptions) *Preview {
 	v := &Preview{}
 	if options != nil {
 		v.options = *options
+		if options.preferences != nil {
+			v.preferences = options.preferences
+			v.applyExportPreferences(v.preferences.Snapshot().Config.Export)
+		}
 		if options.QueuePath != "" {
 			v.ensureQueue()
 		}
@@ -290,6 +298,9 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	if v.preferences != nil {
+		v.preferences.Close()
+	}
 	if v.encoders.worker != nil {
 		v.encoders.worker.Close()
 	}
@@ -426,11 +437,19 @@ func (v *Preview) close() (err error) {
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && queueDone && encoderSupportDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.importedAudio.retireDone() {
+		preferencesDone := v.preferences == nil
+		if !preferencesDone {
+			select {
+			case <-v.preferences.Done():
+				preferencesDone = true
+			default:
+			}
+		}
+		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && queueDone && encoderSupportDone && preferencesDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.importedAudio.retireDone() {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, queue done: %t, encoder check done: %t, thumbnails done: %t, waveforms done: %t, picker done: %t, project done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, queueDone, encoderSupportDone, thumbnailsDone, waveformDone == nil, v.picker == nil, v.project.task == nil))
+			return errors.Join(err, fmt.Errorf("workers did not shut down (playback done: %t, metadata done: %t, cut analysis done: %t, stream copy done: %t, re-encode done: %t, queue done: %t, preferences done: %t, encoder check done: %t, thumbnails done: %t, waveforms done: %t, picker done: %t, project done: %t)", playerDone, sourceDone, cutsDone, trimDone, encodeDone, queueDone, preferencesDone, encoderSupportDone, thumbnailsDone, waveformDone == nil, v.picker == nil, v.project.task == nil))
 		}
 		C.host_events(10)
 	}

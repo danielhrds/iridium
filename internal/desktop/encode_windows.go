@@ -91,6 +91,7 @@ func (v *Preview) setExportMode(mode domain.ExportMode) {
 	v.resetCutAnalysis()
 	v.resetEncode()
 	v.encoding.mode = mode
+	v.rememberExportPreferences()
 }
 
 func (v *Preview) resetEncode() {

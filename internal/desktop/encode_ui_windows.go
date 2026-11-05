@@ -192,6 +192,7 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 	}
 	if changed {
 		v.encodeSettingsChanged()
+		v.rememberExportPreferences()
 	}
 }
 
