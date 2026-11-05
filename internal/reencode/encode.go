@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"time"
 
@@ -62,6 +63,9 @@ func (p *ExportPlan) Streams() []StreamMapping { return slices.Clone(p.streams) 
 func Prepare(parent context.Context, tools mediatools.Paths, request domain.ExportRequest, profile Profile, resources Resources) (*ExportPlan, error) {
 	if err := profile.ValidateExport(request.Settings, request.AudioCount() > 0); err != nil {
 		return nil, err
+	}
+	if request.Settings.Mode == domain.Reencode && profile.Hardware() && runtime.GOOS != "windows" {
+		return nil, errors.New("GPU export is supported on Windows")
 	}
 	if resources.Threads < 1 || resources.Threads > 256 {
 		return nil, errors.New("software export requires 1–256 threads")
@@ -180,6 +184,9 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	if err := p.plan.configureFilters(request, p.videoTimeBase, p.frameRateHint(), p.video.ColorRange == "pc"); err != nil {
 		return nil, err
 	}
+	if request.Settings.Mode != domain.Hybrid {
+		p.preserveVideoColor()
+	}
 	if err := p.checkSource(); err != nil {
 		return nil, err
 	}
@@ -238,6 +245,9 @@ func Export(parent context.Context, p *ExportPlan, destination string, notify fu
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
+	if p.profile.Hardware() {
+		return p.exportHardware(ctx, destination, notify)
+	}
 	referenceWorkspace, err := ffmpeg.NewWorkspace(filepath.Dir(destination))
 	if err != nil {
 		return result, err
@@ -363,37 +373,42 @@ func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Worksp
 	if err != nil {
 		return "", result, err
 	}
-	decodeArguments := []string{"-v", "error", "-xerror", "-err_detect", "explode", "-copyts", "-threads", fmt.Sprint(p.resources.Threads), "-protocol_whitelist", "file", "-i", output.OutputPath, "-map", "0:v", "-map", "0:a?"}
+	result, err = p.verifyOutput(ctx, workspace, output.OutputPath, referencePath, notify)
+	return output.OutputPath, result, err
+}
+
+func (p *ExportPlan) verifyOutput(ctx context.Context, workspace *ffmpeg.Workspace, output, referencePath string, notify func(Update)) (Result, error) {
+	decodeArguments := []string{"-v", "error", "-xerror", "-err_detect", "explode", "-copyts", "-threads", fmt.Sprint(p.resources.Threads), "-protocol_whitelist", "file", "-i", output, "-map", "0:v", "-map", "0:a?"}
 	decodeArguments = append(decodeArguments, timelineArguments(p.profile.PixelFormat)...)
 	decoded, err := p.run(ctx, workspace, "Checking encoded timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: decodeArguments, OutputName: "encoded-timeline.crc"}, notify)
 	if err != nil {
-		return "", result, fmt.Errorf("software output decoding: %w", err)
+		return Result{}, fmt.Errorf("output decoding: %w", err)
 	}
-	metadata, err := probe.Read(ctx, p.tools.FFprobe, output.OutputPath)
+	metadata, err := probe.Read(ctx, p.tools.FFprobe, output)
 	if err != nil {
-		return "", result, err
+		return Result{}, err
 	}
-	result, err = p.verify(ctx, referencePath, decoded.OutputPath, metadata)
-	if err != nil {
-		return "", Result{}, err
-	}
-	return output.OutputPath, result, nil
+	return p.verify(ctx, referencePath, decoded.OutputPath, metadata)
 }
 
 func (p *ExportPlan) outputArguments(profile Profile, pass int, statsPath string) []string {
-	arguments := append(p.plan.filterArguments(p.resources.Threads), profile.videoArguments(p.resources.Threads, pass, p.frameRateHint(), statsPath)...)
+	return append(p.plan.filterArguments(p.resources.Threads), p.outputOptions(profile, pass, statsPath)...)
+}
+
+func (p *ExportPlan) outputOptions(profile Profile, pass int, statsPath string) []string {
+	arguments := profile.videoArguments(p.resources.Threads, pass, p.frameRateHint(), statsPath)
 	arguments = append(arguments, profile.audioArguments()...)
 	for _, property := range [][2]string{{"-color_range", p.video.ColorRange}, {"-colorspace", p.video.ColorSpace}, {"-color_primaries", p.video.ColorPrimaries}, {"-color_trc", p.video.ColorTransfer}} {
 		if property[1] != "" && property[1] != "unknown" {
 			arguments = append(arguments, property[0], property[1])
 		}
 	}
-	if p.video.ColorRange == "tv" || p.video.ColorRange == "pc" {
+	if profile.videoCodec() == "h264" && (p.video.ColorRange == "tv" || p.video.ColorRange == "pc") {
 		fullRange := 0
 		if p.video.ColorRange == "pc" {
 			fullRange = 1
 		}
-		arguments = append(arguments, "-bsf:v", fmt.Sprintf("%s_metadata=video_full_range_flag=%d", p.profile.videoCodec(), fullRange))
+		arguments = append(arguments, "-bsf:v", fmt.Sprintf("h264_metadata=video_full_range_flag=%d", fullRange))
 	}
 	return p.muxArguments(arguments)
 }
@@ -416,7 +431,7 @@ func (p *ExportPlan) muxArguments(arguments []string) []string {
 		format = "matroska"
 	} else {
 		arguments = append(arguments, "-movie_timescale", fmt.Sprint(ffmpegTimeScale))
-		if p.plan.mode != domain.Hybrid && p.profile.VideoEncoder == "libx265" {
+		if p.plan.mode != domain.Hybrid && p.profile.videoCodec() == "hevc" {
 			arguments = append(arguments, "-tag:v", "hvc1")
 		}
 	}

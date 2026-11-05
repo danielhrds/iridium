@@ -56,6 +56,15 @@ var supportedEncoders = [...]Encoder{
 	{Name: "av1_amf", Codec: "av1", Backend: "AMD AMF", Hardware: true},
 }
 
+func Lookup(name string) (Encoder, bool) {
+	for _, encoder := range supportedEncoders {
+		if encoder.Name == name {
+			return encoder, true
+		}
+	}
+	return Encoder{}, false
+}
+
 func Detect(parent context.Context, paths mediatools.Paths, update func(string)) (Report, error) {
 	ctx, cancel := context.WithTimeout(parent, detectionTimeout)
 	defer cancel()

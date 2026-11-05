@@ -52,18 +52,27 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 		v.drawHybridSettings()
 		return
 	}
-	changed := false
-	manual := false
-	mode := "Quality (CRF)"
+	changed := v.drawVideoEncoder()
+	manual := changed
+	qualityMode := "Quality (CRF)"
+	rateControls := []string{qualityMode, "Average bitrate", "Maximum file size"}
+	if e.profile.Hardware() {
+		qualityMode = "Constant QP"
+		rateControls = []string{qualityMode, "Average bitrate"}
+	}
+	mode := qualityMode
 	if e.limitSize {
 		mode = "Maximum file size"
 	} else if e.profile.RateControl == reencode.AverageBitrate {
 		mode = "Average bitrate"
 	}
-	if selected, ok := choice("Rate control", mode, []string{"Quality (CRF)", "Average bitrate", "Maximum file size"}); ok {
+	if selected, ok := choice("Rate control", mode, rateControls); ok {
 		e.limitSize = selected == "Maximum file size"
 		if !e.limitSize {
 			e.profile.RateControl = reencode.Quality
+			if e.profile.Hardware() {
+				e.profile.RateControl = reencode.ConstantQP
+			}
 			if selected == "Average bitrate" {
 				e.profile.RateControl = reencode.AverageBitrate
 				if e.profile.VideoKbps == 0 {
@@ -73,7 +82,7 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 		}
 		changed, manual = true, true
 	}
-	if !e.limitSize {
+	if !e.limitSize && !e.profile.Hardware() {
 		presets := reencode.BuiltinProfiles()
 		name := "Manual"
 		if e.preset >= 0 && e.preset < len(presets) {
@@ -99,14 +108,10 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 			changed = true
 		}
 	}
-	if selected, ok := choice("Video codec", e.profile.VideoName(), []string{"H.264", "HEVC"}); ok {
-		e.profile.VideoEncoder = "libx264"
-		if selected == "HEVC" {
-			e.profile.VideoEncoder = "libx265"
-		}
-		changed = true
-	}
 	if e.limitSize {
+		if e.profile.Hardware() {
+			imgui.TextWrapped("Maximum file size requires a CPU encoder. Select CPU above, or change rate control.")
+		}
 		name := fmt.Sprintf("%d MB", e.sizePresetMB)
 		if e.customSizeLimit {
 			name = "Custom"
@@ -133,6 +138,11 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 			manual = true
 		}
 		imgui.TextDisabled("Single pass; bitrate is an average target, not a file-size limit.")
+	} else if e.profile.RateControl == reencode.ConstantQP {
+		if integerField(fmt.Sprintf("QP (0-%d)", e.profile.MaximumQuantizer()), &e.profile.Quantizer) {
+			changed, manual = true, true
+		}
+		imgui.TextDisabled("Lower QP gives higher quality and larger files. QP and CRF are different controls.")
 	} else {
 		if integerField("CRF (0-51)", &e.profile.CRF) {
 			changed = true
@@ -140,7 +150,7 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 		}
 		imgui.TextDisabled("Lower CRF gives higher quality and larger files.")
 	}
-	if selected, ok := choice("Encoder speed", e.profile.Speed, []string{"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"}); ok {
+	if selected, ok := choice("Encoder speed", e.profile.Speed, e.profile.Speeds()); ok {
 		e.profile.Speed = selected
 		changed = true
 		manual = true
@@ -293,10 +303,12 @@ func (v *Preview) DrawEncodeControls() {
 		audio = profile.AudioName()
 	}
 	video := profile.VideoName()
+	backend := profile.Backend()
 	if plan.Mode() == domain.Hybrid {
 		video = "Video copied"
+		backend = "CPU audio"
 	}
-	imgui.TextUnformatted(video + " / " + audio + " · CPU")
+	imgui.TextUnformatted(video + " / " + audio + " · " + backend)
 	for _, stream := range state.Plan.Streams() {
 		if stream.Kind == "audio" && plan.AudioOutput().Mix {
 			imgui.TextUnformatted(fmt.Sprintf("Mixed audio · %d Hz · %s (%s)", stream.SampleRate, stream.Layout, stream.OutputCodec))

@@ -354,6 +354,15 @@ func TestBackgroundExportProgressAndCancellation(t *testing.T) {
 	}
 	v.setExportMode(domain.StreamCopy)
 	v.prepareTrim()
+	if v.trim.worker != nil || v.trim.error == "" {
+		t.Fatal("stream copy accepted the previous output resize")
+	}
+	e.profile.Resolution = reencode.Resolution{}
+	v.visualChanged()
+	v.prepareTrim()
+	if v.trim.worker == nil {
+		t.Fatalf("stream copy with Source resolution was not prepared: %s", v.trim.error)
+	}
 	h.wait(func() bool { return !v.trim.worker.Snapshot().Busy })
 	if state := v.trim.worker.Snapshot(); state.Error != "" || state.Plan == nil {
 		t.Fatalf("cancellation prevented a subsequent export: %+v", state)

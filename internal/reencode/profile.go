@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"video-editor/internal/domain"
+	"video-editor/internal/encodercaps"
 	"video-editor/internal/videogeometry"
 )
 
@@ -15,6 +16,7 @@ type RateControl string
 const (
 	Quality        RateControl = "quality"
 	AverageBitrate RateControl = "average_bitrate"
+	ConstantQP     RateControl = "constant_qp"
 
 	minVideoKbps = 1
 	maxVideoKbps = 1_000_000
@@ -39,6 +41,7 @@ type Profile struct {
 	VideoEncoder string
 	PixelFormat  string
 	CRF          int
+	Quantizer    int `json:"Quantizer,omitempty"`
 	Speed        string
 	AudioEncoder string
 	AudioKbps    int
@@ -76,12 +79,16 @@ func (p Profile) validate(checkRateControl bool) error {
 	if p.Name == "" {
 		return errors.New("export profile needs a name")
 	}
-	if !slices.Contains([]string{"libx264", "libx265"}, p.VideoEncoder) || p.PixelFormat != "yuv420p" {
-		return errors.New("software profiles support H.264/HEVC 8-bit 4:2:0 video and AAC/PCM 16-bit audio")
+	encoder, known := encodercaps.Lookup(p.VideoEncoder)
+	if !known || p.PixelFormat != "yuv420p" {
+		return errors.New("export profiles require a supported 8-bit 4:2:0 video encoder")
 	}
 	if checkRateControl {
 		switch p.RateControl {
 		case "", Quality:
+			if encoder.Hardware {
+				return errors.New("GPU encoding uses Constant QP or average bitrate")
+			}
 			if p.CRF < 0 || p.CRF > 51 {
 				return errors.New("video CRF must be between 0 and 51")
 			}
@@ -89,12 +96,16 @@ func (p Profile) validate(checkRateControl bool) error {
 			if p.VideoKbps < minVideoKbps || p.VideoKbps > maxVideoKbps {
 				return fmt.Errorf("average video bitrate must be between %d and %d kbit/s", minVideoKbps, maxVideoKbps)
 			}
+		case ConstantQP:
+			if !encoder.Hardware || p.Quantizer < 0 || p.Quantizer > p.MaximumQuantizer() {
+				return fmt.Errorf("GPU quantizer must be between 0 and %d", p.MaximumQuantizer())
+			}
 		default:
 			return errors.New("unsupported video rate-control mode")
 		}
 	}
-	if !slices.Contains([]string{"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"}, p.Speed) {
-		return errors.New("unsupported software encoder speed preset")
+	if !slices.Contains(p.Speeds(), p.Speed) {
+		return errors.New("unsupported encoder speed preset")
 	}
 	if err := p.validateAudio(); err != nil {
 		return err
@@ -130,6 +141,9 @@ func (p Profile) ValidateExport(settings domain.ExportSettings, audio bool) erro
 			return err
 		}
 	} else {
+		if p.Hardware() && settings.MaxBytes != nil {
+			return errors.New("maximum file size requires CPU encoding; select a CPU encoder")
+		}
 		if err := p.validate(settings.MaxBytes == nil); err != nil {
 			return err
 		}
@@ -151,17 +165,41 @@ func (p Profile) validateAudio() error {
 }
 
 func (p Profile) videoCodec() string {
-	if p.VideoEncoder == "libx265" {
-		return "hevc"
-	}
-	return "h264"
+	encoder, _ := encodercaps.Lookup(p.VideoEncoder)
+	return encoder.Codec
 }
 
 func (p Profile) VideoName() string {
-	if p.VideoEncoder == "libx265" {
+	switch p.videoCodec() {
+	case "h264":
+		return "H.264"
+	case "hevc":
 		return "HEVC"
+	case "av1":
+		return "AV1"
 	}
-	return "H.264"
+	return ""
+}
+
+func (p Profile) Hardware() bool {
+	encoder, _ := encodercaps.Lookup(p.VideoEncoder)
+	return encoder.Hardware
+}
+func (p Profile) Backend() string {
+	encoder, _ := encodercaps.Lookup(p.VideoEncoder)
+	return encoder.Backend
+}
+func (p Profile) MaximumQuantizer() int {
+	if p.videoCodec() == "av1" {
+		return 255
+	}
+	return 51
+}
+func (p Profile) Speeds() []string {
+	if p.Hardware() {
+		return []string{"speed", "balanced", "quality"}
+	}
+	return []string{"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"}
 }
 
 func (p Profile) AudioName() string {
@@ -172,6 +210,9 @@ func (p Profile) AudioName() string {
 }
 
 func (p Profile) videoArguments(threads, pass int, frameRate *domain.Rational, statsPath string) []string {
+	if p.Hardware() {
+		return p.hardwareArguments()
+	}
 	args := []string{"-enc_time_base:v", "filter", "-c:v", p.VideoEncoder, "-pix_fmt", p.PixelFormat, "-preset", p.Speed, "-threads:v", fmt.Sprint(threads)}
 	if p.RateControl == AverageBitrate {
 		args = append(args, "-b:v", fmt.Sprintf("%dk", p.VideoKbps))

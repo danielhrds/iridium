@@ -9,13 +9,89 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/encodercaps"
 	"video-editor/internal/mediatools"
+	"video-editor/internal/reencode"
 )
 
 type encoderSupportRow struct{ label, status, details string }
 type encoderSupportControls struct {
-	worker   *encodercaps.Worker
-	revision uint64
-	rows     []encoderSupportRow
+	worker    *encodercaps.Worker
+	revision  uint64
+	rows      []encoderSupportRow
+	available []encodercaps.Encoder
+}
+
+func (u *encoderSupportControls) sync() encodercaps.State {
+	if u.worker == nil {
+		return encodercaps.State{}
+	}
+	state := u.worker.Status()
+	if !state.Ready {
+		u.available = u.available[:0]
+		return state
+	}
+	if state.Revision == u.revision {
+		return state
+	}
+	report := u.worker.Result()
+	u.rows = make([]encoderSupportRow, len(report.Encoders))
+	u.available = u.available[:0]
+	for i, support := range report.Encoders {
+		profile := reencode.Profile{VideoEncoder: support.Name}
+		row := encoderSupportRow{label: profile.Backend() + " / " + profile.VideoName(), status: "Unavailable", details: support.Name + "\n" + support.Reason}
+		if support.Available {
+			row.status, row.details = "Test passed", support.Name+"\nEncoding and decoding passed."
+			u.available = append(u.available, support.Encoder)
+		} else if !support.Compiled {
+			row.status = "Not in FFmpeg"
+		}
+		u.rows[i] = row
+	}
+	u.revision = state.Revision
+	return state
+}
+
+func (u *encoderSupportControls) supports(name string) bool {
+	u.sync()
+	for _, encoder := range u.available {
+		if encoder.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *Preview) drawVideoEncoder() bool {
+	e := &v.encoding
+	v.encoders.sync()
+	imgui.TextUnformatted("Video encoder")
+	imgui.SetNextItemWidth(-1)
+	changed := false
+	if imgui.BeginCombo("##Video encoder", e.profile.Backend()+" / "+e.profile.VideoName()) {
+		choices := []string{"libx264", "libx265"}
+		for _, encoder := range v.encoders.available {
+			if encoder.Hardware {
+				choices = append(choices, encoder.Name)
+			}
+		}
+		for _, name := range choices {
+			profile := reencode.Profile{VideoEncoder: name}
+			selected := e.profile.VideoEncoder == name
+			if imgui.SelectableBoolV(profile.Backend()+" / "+profile.VideoName(), selected, 0, imgui.Vec2{}) && !selected {
+				e.selectEncoder(name)
+				changed = true
+			}
+			if selected {
+				imgui.SetItemDefaultFocus()
+			}
+		}
+		imgui.EndCombo()
+	}
+	if e.profile.Hardware() {
+		imgui.TextDisabled("GPU encodes video; decoding, filters and audio also use the CPU.")
+	} else if len(v.encoders.available) == 0 {
+		imgui.TextDisabled("Check Encoder support above to find compatible GPU encoders.")
+	}
+	return changed
 }
 
 func (v *Preview) checkEncoders(refresh bool) {
@@ -33,10 +109,7 @@ func (v *Preview) drawEncoderSupport(focused bool) {
 		return
 	}
 	u := &v.encoders
-	state := encodercaps.State{}
-	if u.worker != nil {
-		state = u.worker.Status()
-	}
+	state := u.sync()
 	imgui.BeginDisabledV(!focused || state.Running || v.exportBusy() || v.queueActive())
 	label := "Check encoders"
 	if state.Ready {
@@ -61,21 +134,7 @@ func (v *Preview) drawEncoderSupport(focused bool) {
 		imgui.TextWrapped(state.Error)
 	}
 	if state.Ready {
-		if state.Revision != u.revision {
-			report := u.worker.Result()
-			u.rows = make([]encoderSupportRow, len(report.Encoders))
-			for i, support := range report.Encoders {
-				codec := map[string]string{"h264": "H.264", "hevc": "HEVC", "av1": "AV1"}[support.Codec]
-				row := encoderSupportRow{label: support.Backend + " / " + codec, status: "Unavailable", details: support.Name + "\n" + support.Reason}
-				if support.Available {
-					row.status, row.details = "Test passed", support.Name+"\nEncoding and decoding passed."
-				} else if !support.Compiled {
-					row.status = "Not in FFmpeg"
-				}
-				u.rows[i] = row
-			}
-			u.revision = state.Revision
-		}
+		u.sync()
 		if imgui.BeginTableV("##encoder support", 2, imgui.TableFlagsSizingStretchProp, imgui.Vec2{}, 0) {
 			statusWidth := imgui.CalcTextSize("Unavailable").X + imgui.CurrentStyle().FramePadding().X*2
 			imgui.TableSetupColumnV("Encoder", imgui.TableColumnFlagsWidthStretch, 0, 0)
@@ -101,5 +160,4 @@ func (v *Preview) drawEncoderSupport(focused bool) {
 		}
 		imgui.TextDisabled("Small 8-bit SDR sample. Click a status for details.")
 	}
-	imgui.TextDisabled("Exports use software encoding.")
 }

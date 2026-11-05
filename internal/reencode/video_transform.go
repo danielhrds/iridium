@@ -3,10 +3,24 @@ package reencode
 import (
 	"errors"
 	"image"
+	"strings"
 
 	"video-editor/internal/domain"
 	"video-editor/internal/videofilter"
 )
+
+func (p *ExportPlan) preserveVideoColor() {
+	var properties []string
+	for _, property := range [][2]string{{"range", p.video.ColorRange}, {"colorspace", p.video.ColorSpace}, {"color_primaries", p.video.ColorPrimaries}, {"color_trc", p.video.ColorTransfer}} {
+		if property[1] != "" && property[1] != "unknown" {
+			properties = append(properties, property[0]+"="+property[1])
+		}
+	}
+	if len(properties) > 0 {
+		p.plan.filterGraph += ";" + p.plan.outputMaps[0] + "setparams=" + strings.Join(properties, ":") + "[colorv]"
+		p.plan.outputMaps[0] = "[colorv]"
+	}
+}
 
 func (p *ExportPlan) prepareVideoTransform(settings domain.VideoTransform) error {
 	if !settings.Active() && p.profile.Resolution.Source() {

@@ -1,11 +1,61 @@
 package reencode
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"video-editor/internal/domain"
 	"video-editor/internal/videogeometry"
 )
+
+func TestHardwareProfiles(t *testing.T) {
+	for _, name := range []string{"h264_nvenc", "hevc_nvenc", "av1_nvenc", "h264_amf", "hevc_amf", "av1_amf"} {
+		t.Run(name, func(t *testing.T) {
+			p := BuiltinProfiles()[1]
+			p.VideoEncoder, p.Speed, p.RateControl = name, "balanced", ConstantQP
+			p.Quantizer = p.MaximumQuantizer()
+			if err := p.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			args := p.videoArguments(2, 0, nil, "")
+			if !slices.Contains(args, name) || !slices.Contains(args, "nv12") || slices.Contains(args, "-crf") {
+				t.Fatalf("GPU arguments: %v", args)
+			}
+			p.Quantizer++
+			if p.Validate() == nil {
+				t.Fatal("out-of-range quantizer accepted")
+			}
+			p.RateControl = Quality
+			if p.Validate() == nil {
+				t.Fatal("GPU CRF accepted")
+			}
+			p.RateControl, p.VideoKbps = AverageBitrate, 6000
+			for _, speed := range p.Speeds() {
+				p.Speed = speed
+				if err := p.Validate(); err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Contains(p.videoArguments(2, 0, nil, ""), "6000k") {
+					t.Fatal("missing average bitrate")
+				}
+			}
+			settings := domain.ExportSettings{Mode: domain.Reencode, Container: domain.MP4, MaxBytes: new(int64(20_000_000))}
+			if err := p.ValidateExport(settings, true); err == nil || !strings.Contains(err.Error(), "CPU") {
+				t.Fatalf("GPU size limit: %v", err)
+			}
+			settings.Mode, settings.MaxBytes = domain.Hybrid, nil
+			if err := p.ValidateExport(settings, true); err != nil {
+				t.Fatalf("inactive GPU blocked hybrid: %v", err)
+			}
+		})
+	}
+	p := BuiltinProfiles()[1]
+	p.RateControl = ConstantQP
+	if p.Validate() == nil {
+		t.Fatal("CPU accepted GPU rate control")
+	}
+}
 
 func TestSoftwareProfiles(t *testing.T) {
 	profiles := BuiltinProfiles()

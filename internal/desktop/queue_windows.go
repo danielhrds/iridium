@@ -188,12 +188,14 @@ func (v *Preview) selectQueueJob(id uint64) {
 		if input.Request.Settings.Mode == domain.Hybrid {
 			text.WriteString("Video copied\n")
 		} else {
-			fmt.Fprintf(&text, "Video: %s · speed %s\n", p.VideoName(), p.Speed)
+			fmt.Fprintf(&text, "Video: %s / %s · speed %s\n", p.Backend(), p.VideoName(), p.Speed)
 			switch {
 			case input.Request.Settings.MaxBytes != nil:
 				text.WriteString("Rate control: target file size\n")
 			case p.RateControl == reencode.AverageBitrate:
 				fmt.Fprintf(&text, "Video bitrate: %d kbit/s\n", p.VideoKbps)
+			case p.RateControl == reencode.ConstantQP:
+				fmt.Fprintf(&text, "Constant QP: %d\n", p.Quantizer)
 			default:
 				fmt.Fprintf(&text, "Quality (CRF): %d\n", p.CRF)
 			}

@@ -201,10 +201,6 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 			if stream.Video == nil || stream.Video.PixelFormat != p.profile.PixelFormat {
 				return result, errors.New("software output changed pixel format")
 			}
-			resolution, aspect := p.profile.Resolution, stream.Video.SampleAspectRatio
-			if !resolution.Source() && (stream.Video.Width != resolution.Width || stream.Video.Height != resolution.Height || aspect == nil || aspect.Numerator != aspect.Denominator) {
-				return result, errors.New("software output changed output dimensions or square pixel aspect")
-			}
 			if p.plan.cadence != nil {
 				for _, rate := range []*domain.Rational{stream.Video.NominalFrameRate, stream.Video.AverageFrameRate} {
 					if rate == nil || *rate != p.plan.cadence.FrameRate {
@@ -212,9 +208,9 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 					}
 				}
 			}
-			for _, property := range [][2]string{{p.video.ColorTransfer, stream.Video.ColorTransfer}, {p.video.ColorPrimaries, stream.Video.ColorPrimaries}, {p.video.ColorSpace, stream.Video.ColorSpace}, {p.video.ColorRange, stream.Video.ColorRange}} {
-				if property[0] != "" && property[0] != "unknown" && property[0] != property[1] {
-					return result, errors.New("software output changed source color metadata")
+			for _, property := range [][3]string{{"transfer", p.video.ColorTransfer, stream.Video.ColorTransfer}, {"primaries", p.video.ColorPrimaries, stream.Video.ColorPrimaries}, {"space", p.video.ColorSpace, stream.Video.ColorSpace}, {"range", p.video.ColorRange, stream.Video.ColorRange}} {
+				if property[1] != "" && property[1] != "unknown" && property[1] != property[2] {
+					return result, fmt.Errorf("encoded video changed color %s: got %q, expected %q", property[0], property[2], property[1])
 				}
 			}
 		} else if e := verifyAudioFormat(stream, expected); e != nil {
@@ -308,8 +304,11 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 	if actualBounds[0].count != expectedBounds[0].count {
 		return result, errors.New("software output lost video frames")
 	}
-	if metadata.Streams[0].Video.Width != reference.streams[0].width || metadata.Streams[0].Video.Height != reference.streams[0].height {
+	if output.streams[0].width != reference.streams[0].width || output.streams[0].height != reference.streams[0].height {
 		return result, errors.New("software output changed displayed dimensions")
+	}
+	if !p.profile.Resolution.Source() && (output.streams[0].width != p.profile.Resolution.Width || output.streams[0].height != p.profile.Resolution.Height || output.streams[0].sar.Numerator != output.streams[0].sar.Denominator) {
+		return result, errors.New("output changed output dimensions or square pixel aspect")
 	}
 	if reference.streams[0].sar.Numerator > 0 {
 		actual := metadata.Streams[0].Video.SampleAspectRatio

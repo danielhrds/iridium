@@ -55,6 +55,30 @@ func (e *encodeControls) initialize() {
 	e.sizePresetMB, e.customMaxMB = 50, "50"
 }
 
+func (e *encodeControls) selectEncoder(name string) {
+	wasHardware := e.profile.Hardware()
+	e.profile.VideoEncoder = name
+	if e.profile.Hardware() {
+		if !wasHardware {
+			e.profile.Speed = "balanced"
+			e.profile.RateControl = reencode.AverageBitrate
+		}
+		if e.profile.VideoKbps == 0 {
+			e.profile.VideoKbps = 6000
+		}
+		e.profile.Quantizer = 23
+		if e.profile.MaximumQuantizer() == 255 {
+			e.profile.Quantizer = 128
+		}
+	} else if wasHardware {
+		e.profile.Speed = "medium"
+		if e.profile.RateControl == reencode.ConstantQP {
+			e.profile.RateControl = reencode.Quality
+		}
+	}
+	e.preset, e.profile.Name = -1, "Custom"
+}
+
 func (v *Preview) exportBusy() bool {
 	return v.frame.pending || v.frame.task != nil || v.trim.worker != nil && v.trim.worker.Snapshot().Busy || v.encoding.worker != nil && v.encoding.worker.Snapshot().Busy
 }
@@ -185,6 +209,9 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	}
 	if err := r.Validate(); err != nil {
 		return r, err
+	}
+	if r.Settings.Mode == domain.Reencode && e.profile.Hardware() && !v.encoders.supports(e.profile.VideoEncoder) {
+		return r, errors.New("check Encoder support and choose an available GPU encoder, or select CPU")
 	}
 	return r, e.profile.ValidateExport(r.Settings, r.AudioCount() > 0)
 }
