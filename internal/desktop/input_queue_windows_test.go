@@ -18,8 +18,8 @@ func TestRunDrainsQueuedKeyboardEvents(t *testing.T) {
 		}
 	}()
 	draws, pending := 0, 0
-	injected, drained := false, false
-	err := Run(func() {
+	injected, drained, redrawn := false, false, false
+	err := RunVideo(VideoOptions{}, func(v *Preview) {
 		draws++
 		imgui.Begin("Input queue")
 		imgui.TextUnformatted("Keyboard input without an active video or text field")
@@ -33,11 +33,14 @@ func TestRunDrainsQueuedKeyboardEvents(t *testing.T) {
 			}
 			smokeWake()
 			watchdog = time.AfterFunc(2*time.Second, func() { smokeWindow(3, 0, 0); close(watchdogDone) })
+		} else if drained {
+			redrawn = true
+			smokeWindow(3, 0, 0)
 		} else {
 			pending = imgui.CurrentContext().InputEventsQueue().Size
 			if pending == 0 {
 				drained = true
-				smokeWindow(3, 0, 0)
+				v.visualChanged()
 			}
 		}
 	})
@@ -47,5 +50,8 @@ func TestRunDrainsQueuedKeyboardEvents(t *testing.T) {
 	if !drained {
 		t.Fatalf("application slept with %d input events pending after %d draws", pending, draws)
 	}
-	t.Logf("application consumed the queued keyboard burst in %d draws without another input event", draws)
+	if !redrawn {
+		t.Fatal("application slept before redrawing a visual change made by the last queued input event")
+	}
+	t.Logf("application consumed the queued keyboard burst and redrew its final visual change in %d draws without another input event", draws)
 }

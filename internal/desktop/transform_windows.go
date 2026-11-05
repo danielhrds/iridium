@@ -18,6 +18,7 @@ func (v *Preview) visualChanged() {
 	v.resetCutAnalysis()
 	v.resetTrim()
 	v.encodeSettingsChanged()
+	requestRedraw()
 }
 
 func (v *Preview) imageEditsActive() bool {

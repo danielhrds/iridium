@@ -240,25 +240,45 @@ extern "C" void smoke_window(int action,int width,int height) {
     if (action==5) SendMessageW(window,WM_EXITSIZEMOVE,0,0);
     if (action==6) ShowWindow(window,SW_MAXIMIZE);
 }
-extern "C" uint32_t smoke_pixel(int x,int y) {
+extern "C" int smoke_pixels(int video, const smoke_point *points, uint32_t *pixels, int count) {
+    if (count <= 0) return 0;
+    memset(pixels, 0, count*sizeof(*pixels));
     auto device=(ID3D11Device*)host_device();
     ID3D11DeviceContext *context=nullptr; device->GetImmediateContext(&context);
-    ID3D11RenderTargetView *view=nullptr; context->OMGetRenderTargets(1,&view,nullptr);
-    if (!view) { context->Release(); return 0; }
-    ID3D11Resource *resource=nullptr; view->GetResource(&resource); view->Release();
-    ID3D11Texture2D *source=nullptr; resource->QueryInterface(__uuidof(ID3D11Texture2D),(void**)&source); resource->Release();
+    ID3D11Texture2D *source=nullptr;
+    if (video) {
+        source=(ID3D11Texture2D*)host_video_texture();
+        if (source) source->AddRef();
+    } else {
+        ID3D11RenderTargetView *view=nullptr; context->OMGetRenderTargets(1,&view,nullptr);
+        if (view) {
+            ID3D11Resource *resource=nullptr; view->GetResource(&resource); view->Release();
+            resource->QueryInterface(__uuidof(ID3D11Texture2D),(void**)&source); resource->Release();
+        }
+    }
+    if (!source) { context->Release(); return 0; }
     D3D11_TEXTURE2D_DESC desc; source->GetDesc(&desc);
     desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ID3D11Texture2D *staging=nullptr;
-    uint32_t pixel=0;
+    int copied=0;
     if (SUCCEEDED(device->CreateTexture2D(&desc,nullptr,&staging))) {
         context->CopyResource(staging,source);
         D3D11_MAPPED_SUBRESOURCE mapped;
         if (SUCCEEDED(context->Map(staging,0,D3D11_MAP_READ,0,&mapped))) {
-            if (x>=0 && y>=0 && (UINT)x<desc.Width && (UINT)y<desc.Height) memcpy(&pixel,(char*)mapped.pData+y*mapped.RowPitch+x*4,4);
+            for (int i=0; i<count; ++i) {
+                int x=points[i].x, y=points[i].y;
+                if (x>=0 && y>=0 && (UINT)x<desc.Width && (UINT)y<desc.Height)
+                    memcpy(&pixels[i],(char*)mapped.pData+y*mapped.RowPitch+x*4,4);
+            }
             context->Unmap(staging,0);
+            copied=1;
         }
         staging->Release();
     }
-    source->Release(); context->Release(); return pixel;
+    source->Release(); context->Release(); return copied;
+}
+extern "C" uint32_t smoke_pixel(int x,int y) {
+    smoke_point point={x,y}; uint32_t pixel=0;
+    smoke_pixels(0, &point, &pixel, 1);
+    return pixel;
 }

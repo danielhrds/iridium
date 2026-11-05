@@ -68,10 +68,28 @@ func smokePresentDrawn() error {
 }
 func smokeWindow(action, w, h int) { C.smoke_window(C.int(action), C.int(w), C.int(h)) }
 func smokePixel(x, y int) uint32   { return uint32(C.smoke_pixel(C.int(x), C.int(y))) }
-func smokeDPI(dpi int)             { C.smoke_dpi(C.uint(dpi)) }
-func smokeMouse(x, y, down int)    { C.smoke_mouse(C.int(x), C.int(y), C.int(down)) }
-func smokeHasCapture() bool        { return C.smoke_has_capture() != 0 }
-func smokeLoseCapture() bool       { return C.smoke_lose_capture() != 0 }
+func smokePixels(video bool, points []image.Point) ([]uint32, error) {
+	if len(points) == 0 {
+		return nil, nil
+	}
+	native := make([]C.smoke_point, len(points))
+	for i, point := range points {
+		native[i] = C.smoke_point{x: C.int(point.X), y: C.int(point.Y)}
+	}
+	var target C.int
+	if video {
+		target = 1
+	}
+	pixels := make([]uint32, len(points))
+	if C.smoke_pixels(target, &native[0], (*C.uint32_t)(unsafe.Pointer(&pixels[0])), C.int(len(points))) == 0 {
+		return nil, errors.New("cannot read native D3D11 pixel samples")
+	}
+	return pixels, nil
+}
+func smokeDPI(dpi int)          { C.smoke_dpi(C.uint(dpi)) }
+func smokeMouse(x, y, down int) { C.smoke_mouse(C.int(x), C.int(y), C.int(down)) }
+func smokeHasCapture() bool     { return C.smoke_has_capture() != 0 }
+func smokeLoseCapture() bool    { return C.smoke_lose_capture() != 0 }
 
 type smokeMonitor struct {
 	Bounds image.Rectangle

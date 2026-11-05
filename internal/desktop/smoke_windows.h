@@ -25,6 +25,8 @@ int smoke_render(int discard);
 void smoke_report_swap(void);
 void smoke_window(int action, int width, int height);
 uint32_t smoke_pixel(int x, int y);
+typedef struct smoke_point { int x, y; } smoke_point;
+int smoke_pixels(int video, const smoke_point *points, uint32_t *pixels, int count);
 int smoke_drop(const char *first, const char *second);
 int smoke_focus(int focused);
 void smoke_dpi(unsigned dpi);
