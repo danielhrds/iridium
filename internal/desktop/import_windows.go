@@ -7,6 +7,7 @@ package desktop
 import "C"
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"strings"
@@ -86,6 +87,7 @@ type filePicker struct {
 	queue    *queuedExport
 	folder   bool
 	video    *videoSave
+	profile  *profileTransfer
 }
 
 func (v *Preview) startPicker(picker *filePicker) bool {
@@ -94,12 +96,22 @@ func (v *Preview) startPicker(picker *filePicker) bool {
 	}
 	picker.done = make(chan struct{})
 	v.picker = picker
+	var profileContext context.Context
+	if picker.profile != nil {
+		profileContext, picker.profile.cancel = context.WithCancel(context.Background())
+	}
 	go func() {
 		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
 		picker.status = int(C.picker_show(picker.native))
+		runtime.UnlockOSThread()
 		if picker.status == 1 && picker.video != nil {
 			picker.video.inspect(C.GoString(C.picker_path(picker.native)))
+		}
+		if picker.profile != nil {
+			if picker.status == 1 {
+				picker.profile.transfer(profileContext, C.GoString(C.picker_path(picker.native)))
+			}
+			picker.profile.cancel()
 		}
 		close(picker.done)
 		C.host_wake()
@@ -120,6 +132,8 @@ func (v *Preview) pickFile() {
 			case v.closing:
 			case picker.video != nil:
 				v.finishVideoSave(picker, C.GoString(C.picker_error(picker.native)))
+			case picker.profile != nil:
+				v.finishProfileTransfer(picker.status, picker.profile, C.GoString(C.picker_error(picker.native)))
 			case picker.folder:
 				v.finishDestinationFolder(picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.frame:
@@ -148,6 +162,9 @@ func (v *Preview) pickFile() {
 
 func (v *Preview) cancelPicker() {
 	if v.picker != nil {
+		if v.picker.profile != nil {
+			v.picker.profile.cancel()
+		}
 		C.picker_cancel(v.picker.native)
 	}
 }

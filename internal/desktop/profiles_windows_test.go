@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,52 @@ import (
 	"video-editor/internal/probe"
 	"video-editor/internal/reencode"
 )
+
+func TestImportProfileNativeConflict(t *testing.T) {
+	dir := t.TempDir()
+	w := nativePreferences(t, filepath.Join(dir, "settings.json"))
+	h := newPreviewHarnessOptions(t, VideoOptions{preferences: w})
+	v := h.v
+	original := preferences.ExportProfile{Name: "Review", Export: preferences.Defaults().Export, Collision: exportfile.Skip}
+	if err := v.addExportProfile(original); err != nil {
+		t.Fatal(err)
+	}
+	shared := original
+	shared.Name, shared.Collision = "review", exportfile.Rename
+	shared.Export.Mode, shared.Export.FPS = domain.Reencode, 60
+	path := filepath.Join(dir, "shared.veprofile")
+	if err := preferences.WriteProfile(context.Background(), path, shared); err != nil {
+		t.Fatal(err)
+	}
+	v.requestProfileTransfer(nil)
+	if v.picker == nil || v.picker.profile == nil {
+		t.Fatal("profile import did not open its picker")
+	}
+	transfer := v.picker.profile
+	v.cancelPicker()
+	h.wait(func() bool { v.pickFile(); return v.picker == nil })
+	if profiles := w.Snapshot().Config.Profiles; !slices.Equal(profiles, []preferences.ExportProfile{original}) {
+		t.Fatal("cancelled picker changed the library")
+	}
+	transfer.transfer(context.Background(), path)
+	v.finishProfileTransfer(1, transfer, "")
+	if v.profiles.imported == nil || v.profiles.name != "review" {
+		t.Fatalf("duplicate import did not ask for a name: %+v", v.profiles)
+	}
+	if err := v.confirmProfileName(); !errors.Is(err, preferences.ErrProfileNameInUse) {
+		t.Fatalf("duplicate profile name accepted: %v", err)
+	}
+	v.profiles.name = "Review from file"
+	if err := v.confirmProfileName(); err != nil {
+		t.Fatal(err)
+	}
+	shared.Name = v.profiles.name
+	config := w.Snapshot().Config
+	if !slices.Equal(config.Profiles, []preferences.ExportProfile{original, shared}) ||
+		v.exportPreferences() != preferences.Defaults().Export || v.destination.settings != preferences.DefaultDestination() {
+		t.Fatalf("import changed the original profile or active settings: %+v", config)
+	}
+}
 
 func TestExportProfileNativeWorkflow(t *testing.T) {
 	fixture, err := filepath.Abs(filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "long-gop-60.mp4"))

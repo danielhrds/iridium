@@ -167,6 +167,12 @@ extern "C" file_picker *picker_create_project(uintptr_t owner, project_picker_mo
     return picker;
 }
 
+extern "C" file_picker *picker_create_profile(uintptr_t owner, int save) {
+    auto picker = save ? picker_create_save(owner, PICKER_PROFILE, "export-profile.veprofile") : picker_create(owner);
+    if (picker) picker->format = PICKER_PROFILE;
+    return picker;
+}
+
 // Called on a dedicated, locked STA thread; it never touches ImGui or D3D11.
 extern "C" int picker_show(file_picker *picker) {
     HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -191,6 +197,7 @@ extern "C" int picker_show(file_picker *picker) {
     const COMDLG_FILTERSPEC output = picker->format == PICKER_PNG ? COMDLG_FILTERSPEC{L"PNG image", L"*.png"} :
         picker->format == PICKER_MKV ? COMDLG_FILTERSPEC{L"Matroska video", L"*.mkv"} : COMDLG_FILTERSPEC{L"MP4 video", L"*.mp4"};
     const COMDLG_FILTERSPEC project = {L"Video editor project", L"*.veproj"};
+    const COMDLG_FILTERSPEC profile = {L"Video editor export profile", L"*.veprofile"};
     const bool project_file = picker->project == PROJECT_OPEN || picker->project == PROJECT_SAVE;
     const COMDLG_FILTERSPEC *types = picker->project == PROJECT_IMPORT_AUDIO ? audio_filters : filters;
     UINT type_count = 2;
@@ -199,6 +206,10 @@ extern "C" int picker_show(file_picker *picker) {
         types = &project;
         type_count = 1;
         extension = L"veproj";
+    } else if (picker->format == PICKER_PROFILE) {
+        types = &profile;
+        type_count = 1;
+        extension = L"veprofile";
     } else if (picker->save) {
         types = &output;
         type_count = 1;
@@ -208,6 +219,7 @@ extern "C" int picker_show(file_picker *picker) {
     if (picker->video_export) title = L"Export video";
     if (picker->folder_picker) title = L"Choose default export folder";
     if (picker->save && picker->format == PICKER_PNG) title = L"Save frame as PNG (new file)";
+    if (picker->format == PICKER_PROFILE) title = picker->save ? L"Export profile (new file)" : L"Import profile";
     switch (picker->project) {
     case PROJECT_OPEN: title = L"Open project"; break;
     case PROJECT_SAVE: title = L"Save project"; break;

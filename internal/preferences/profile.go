@@ -14,6 +14,8 @@ import (
 
 const maxProfiles = 32
 
+var ErrProfileNameInUse = errors.New("a profile with this name already exists")
+
 type ExportProfile struct {
 	Name      string                     `json:"name"`
 	Export    Export                     `json:"export"`
@@ -73,7 +75,7 @@ func validateProfiles(profiles []ExportProfile) error {
 		}
 		for _, previous := range profiles[:i] {
 			if strings.EqualFold(previous.Name, profile.Name) {
-				return errors.New("a profile with this name already exists")
+				return ErrProfileNameInUse
 			}
 		}
 	}
