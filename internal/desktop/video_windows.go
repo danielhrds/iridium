@@ -77,6 +77,7 @@ type Preview struct {
 
 	appearance       preferences.Appearance
 	textScalePending bool
+	redrawNextFrame  bool
 	destination      destinationControls
 	profiles         profileControls
 	sendTo           sendToControls
@@ -228,7 +229,16 @@ func (v *Preview) update(skip bool) {
 		dirty = true
 	}
 	discard := skip || v.texture == nil || v.sequenceStep.move != 0
+	trace := previewComposition
+	var renderStart uint64
+	if previewCompositionEnabled && trace != nil {
+		renderStart = trace.now()
+	}
 	rendered, err := v.renderer.Render(uintptr(C.host_video_texture()), dirty || v.suspended && !discard, discard)
+	if previewCompositionEnabled && trace != nil {
+		trace.frame.VideoNS = time.Duration(trace.now() - renderStart)
+		trace.frame.VideoFrame = rendered && !discard
+	}
 	v.suspended = discard
 	if err != nil {
 		v.fail(err)
@@ -314,7 +324,16 @@ func (v *Preview) Draw() {
 		draw.PopClipRect()
 	}
 	if v.crop.enabled && !v.inAudioTail() {
+		trace := previewComposition
+		var cropStart uint64
+		if previewCompositionEnabled && trace != nil {
+			cropStart = trace.now()
+		}
 		v.drawCropOverlay(draw, projection, size)
+		if previewCompositionEnabled && trace != nil {
+			trace.frame.CropNS = time.Duration(trace.now() - cropStart)
+			trace.frame.CropDrawn = true
+		}
 	} else {
 		v.crop.drag = cropGesture{}
 		imgui.Dummy(size)

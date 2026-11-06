@@ -102,7 +102,9 @@ func (v *Preview) drawCropOverlay(draw *imgui.DrawList, projection videogeometry
 		hit = u.drag.edge
 	}
 	if u.applied && u.area != previous {
-		v.visualChanged()
+		v.invalidateVisualSettings()
+		// The crop controls above the preview read the new bounds on the next frame.
+		v.redrawNextFrame = true
 	}
 	if hit != 0 {
 		imgui.SetMouseCursor(cropMouseCursor(hit, projection))

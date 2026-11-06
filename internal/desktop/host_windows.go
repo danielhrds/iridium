@@ -89,7 +89,15 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		}
 		rendering = true
 		defer func() { rendering = false }()
+		trace := previewComposition
+		if previewCompositionEnabled && trace != nil {
+			trace.frame = previewCompositionFrame{}
+			trace.checkpoint = trace.now()
+		}
 		frame := C.host_new_frame()
+		if previewCompositionEnabled && trace != nil {
+			trace.frame.SetupNS = trace.advance()
+		}
 		frameAvailable = frame > 0
 		switch frame {
 		case -1:
@@ -100,14 +108,34 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 			return
 		}
 		preview.update(false)
+		if previewCompositionEnabled && trace != nil {
+			trace.frame.UpdateNS = trace.advance()
+		}
 		preview.beginFrame()
 		draw(preview)
+		if previewCompositionEnabled && trace != nil {
+			trace.frame.WidgetsNS = trace.advance()
+		}
 		imgui.Render()
+		if previewCompositionEnabled && trace != nil {
+			trace.frame.ImGuiNS = trace.advance()
+		}
 		C.host_draw()
-		if C.host_present() == 0 {
+		if previewCompositionEnabled && trace != nil {
+			trace.frame.SubmitNS = trace.advance()
+		}
+		presented := C.host_present()
+		if previewCompositionEnabled && trace != nil {
+			trace.frame.PresentNS = trace.advance()
+			trace.frame.PresentedNS = trace.checkpoint
+		}
+		if presented == 0 {
 			err = nativeError()
 		} else {
 			preview.presented()
+			if previewCompositionEnabled && trace != nil {
+				trace.record(trace.frame)
+			}
 		}
 	}
 	resizeFrame = render
@@ -115,6 +143,10 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 	redraw := 3
 	for err == nil {
 		preview.pickFile()
+		if preview.redrawNextFrame {
+			preview.redrawNextFrame = false
+			redraw = max(redraw, 1)
+		}
 		// ImGui may spread one OS input burst over more than three frames.
 		if redraw == 0 && frameAvailable && context.InputEventsQueue().Size > 0 {
 			redraw = 1

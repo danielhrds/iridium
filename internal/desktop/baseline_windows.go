@@ -8,6 +8,8 @@ package desktop
 */
 import "C"
 
+const previewCompositionEnabled = true
+
 type baselineHostCounters struct {
 	Presents, LastPresentNS, PresentNS, Inputs, FocusLosses, Resizes uint64
 }

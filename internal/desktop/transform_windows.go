@@ -15,10 +15,14 @@ func (v *Preview) videoTransform() domain.VideoTransform {
 }
 
 func (v *Preview) visualChanged() {
+	v.invalidateVisualSettings()
+	requestRedraw()
+}
+
+func (v *Preview) invalidateVisualSettings() {
 	v.resetCutAnalysis()
 	v.resetTrim()
 	v.encodeSettingsChanged()
-	requestRedraw()
 }
 
 func (v *Preview) imageEditsActive() bool {
