@@ -206,7 +206,7 @@ func (workspace *Workspace) execute(parent context.Context, request Request, out
 	log := newLogTail()
 	command.Stdout, command.Stderr = &progress, log
 	configureCommand(command)
-	if err := command.Start(); err != nil {
+	if err := startExportCommand(ctx, command); err != nil {
 		if parent.Err() != nil {
 			err = parent.Err()
 		}

@@ -2,6 +2,11 @@
 
 package ffmpeg
 
-import "os/exec"
+import (
+	"context"
+	"os/exec"
+)
 
 func configureCommand(command *exec.Cmd) {}
+
+func startExportCommand(_ context.Context, command *exec.Cmd) error { return command.Start() }
