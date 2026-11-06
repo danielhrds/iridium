@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"video-editor/internal/exportfile"
@@ -118,7 +119,11 @@ func (s *store) backup() (string, error) {
 	if err := exportfile.Publish(s.path, path); err != nil {
 		return "", err
 	}
-	s.identity = nil
+	// Windows publication moves the source. On Unix, the backup is a hard link and the
+	// original remains in place until write atomically replaces it.
+	if runtime.GOOS == "windows" {
+		s.identity = nil
+	}
 	s.newer = false
 	return path, nil
 }
