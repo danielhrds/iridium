@@ -22,6 +22,9 @@ func TestMain(m *testing.M) {
 	if executable := os.Getenv(diskFullFFmpegEnvironment); executable != "" {
 		os.Exit(runDiskFullFFmpeg(executable))
 	}
+	if executable := os.Getenv(missingEncoderFFmpegEnvironment); executable != "" {
+		os.Exit(runMissingEncoderFFmpeg(executable))
+	}
 	os.Exit(m.Run())
 }
 
