@@ -39,4 +39,14 @@ $events | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $run 'events.json')
 & (Join-Path $PSScriptRoot 'analyze-preview-baseline.ps1') -Directory $root | Out-Null
 $summary=Get-Content -Raw (Join-Path $root 'summary.json') | ConvertFrom-Json
 if ($summary.phases[0].Contaminated -or $summary.phases[0].Resizes -ne 2) { throw 'Expected resize activity was misclassified.' }
+$hostEnd.Resizes=0
+$events.Phases[0].Name='reopen-only'
+$events.Reopens=@(@{RetiredMS=10;ReadyMS=80},@{RetiredMS=30;ReadyMS=120})
+$events | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $run 'events.json')
+& (Join-Path $PSScriptRoot 'analyze-preview-baseline.ps1') -Directory $root | Out-Null
+$summary=Get-Content -Raw (Join-Path $root 'summary.json') | ConvertFrom-Json
+$phase=$summary.phases[0]
+if ($phase.ReopenCount -ne 2 -or $phase.ReopenRetiredP50MS -ne 10 -or $phase.ReopenRetiredP95MS -ne 30 -or $phase.ReopenReadyP50MS -ne 80 -or $phase.ReopenReadyP95MS -ne 120) {
+    throw 'Incorrect reopen latency summary.'
+}
 Write-Output 'Baseline analysis regression passed.'

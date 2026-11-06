@@ -16,6 +16,8 @@ Add `-P0` for source/segments/export panels, 12 reopen cycles, 48 alternating wi
 
 For retention isolation, `-P0 -Quick -SkipExport -ReopenCycles 48` increases only the reopen loop. Isolation/quick runs are not complete P0 baselines.
 
+For each reopen, `events.json` records the request time in UTC and elapsed time until the old player is observed to shut down and the new preview becomes available. The `reopen-only` row reports the sample count and p50/p95 for both intervals. These timings include the benchmark driver's polling interval.
+
 Use `-Mixed -Cases 1440p -Repeats 1` for the full editor layout and audio output. The runner measures the P0 phases in one process and at least 15 minutes of mixed work on the same loaded media in a fresh process. Each mixed cycle seeks, toggles an asymmetric crop, plays for five seconds and pauses. The synthetic source has a quiet AAC tone and one visual time marker per second. With `-Cases obs`, the runner uses the original audio-bearing source in place. A `-Mixed -Quick` run uses at least 12 seconds of mixed work to check the runner.
 
 The mixed phase confirms that libmpv opened a real audio output and samples the editor and child processes throughout. The summary reports first-to-last changes in working set, private commit, GPU memory and handles, along with a separate settled sample before unload. GPU values require counter coverage for the phase. Export throughput is output media seconds per elapsed second, including preparation and verification.

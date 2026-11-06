@@ -38,6 +38,11 @@ type baselineSeek struct {
 }
 
 type baselinePresent struct{ Count, EndNS uint64 }
+type baselineReopen struct {
+	Requested          time.Time
+	RetiredMS, ReadyMS float64
+}
+
 type baselineFrame struct {
 	id, afterFrame, present, presentNS uint64
 	marker                             int
@@ -84,6 +89,7 @@ type baselineReport struct {
 	PID                  int
 	Phases               []baselinePhase
 	Seeks                []baselineSeek
+	Reopens              []baselineReopen `json:",omitempty"`
 	Presents             []baselinePresent
 	FinalVideo           playback.BaselineCounters
 	TraceTruncated       bool
@@ -430,12 +436,31 @@ func TestPreviewBaseline(t *testing.T) {
 				if err := measure("reopen-only", func() error {
 					for range reopenCycles {
 						old := player
+						start := time.Now()
 						if _, err := command("open", 0); err != nil {
 							return err
 						}
-						if err := wait(func(s baselineView) bool { return s.Ready && s.Player != old }); err != nil {
+						var retired time.Time
+						if err := wait(func(s baselineView) bool {
+							if retired.IsZero() {
+								select {
+								case <-old.Done():
+									retired = time.Now()
+								default:
+								}
+							}
+							return s.Ready && s.Player != old
+						}); err != nil {
 							return err
 						}
+						if retired.IsZero() {
+							return errors.New("new preview became ready before the old player retired")
+						}
+						report.Reopens = append(report.Reopens, baselineReopen{
+							Requested: start.UTC(),
+							RetiredMS: float64(retired.Sub(start)) / float64(time.Millisecond),
+							ReadyMS:   float64(time.Since(start)) / float64(time.Millisecond),
+						})
 						player = view.Load().(baselineView).Player
 						if _, err := command("pause", 0); err != nil {
 							return err

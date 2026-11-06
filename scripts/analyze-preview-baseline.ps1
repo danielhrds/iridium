@@ -49,6 +49,7 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
         $gpuSamples=@($selected | Where-Object { $_.PSObject.Properties.Name -notcontains 'gpuCountersAvailable' -or $_.gpuCountersAvailable })
         $completeGPU=$gpuSamples.Count -eq $selected.Count
         $outputSeconds=if ($phase.Name -eq 'export-60fps-20mb' -and $events.PSObject.Properties.Name -contains 'ExportDuration') { $events.ExportDuration/1e9 }
+        $reopens=@(if ($phase.Name -eq 'reopen-only' -and $events.PSObject.Properties.Name -contains 'Reopens') { $events.Reopens })
         $inputs=$phase.HostEnd.Inputs-$phase.HostStart.Inputs
         $focus=$phase.HostEnd.FocusLosses-$phase.HostStart.FocusLosses
         $resizes=$phase.HostEnd.Resizes-$phase.HostStart.Resizes
@@ -72,6 +73,11 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
             HandlesFinal=$last.handles;HandlesDelta=$last.handles-$first.handles;HeapMiB=$phase.HeapBytes/1MB
             ExportMediaSeconds=$outputSeconds
             ExportRealtimeFactor=$(if($outputSeconds){$outputSeconds/$phase.Seconds})
+            ReopenCount=$(if($reopens.Count){$reopens.Count})
+            ReopenRetiredP50MS=(Percentile ($reopens | ForEach-Object RetiredMS) 0.5)
+            ReopenRetiredP95MS=(Percentile ($reopens | ForEach-Object RetiredMS) 0.95)
+            ReopenReadyP50MS=(Percentile ($reopens | ForEach-Object ReadyMS) 0.5)
+            ReopenReadyP95MS=(Percentile ($reopens | ForEach-Object ReadyMS) 0.95)
             MixedCycles=$(if($phase.Name -eq 'mixed-audio'){$events.MixedCycles})
             ChildrenPrivatePeakMiB=$(if($hasJobAccounting){($selected.childPrivateBytes | Measure-Object -Maximum).Maximum/1MB}else{$null})
             ChildrenWorkingSetPeakMiB=$(if($hasJobAccounting){($selected.childWorkingSet | Measure-Object -Maximum).Maximum/1MB}else{$null})
