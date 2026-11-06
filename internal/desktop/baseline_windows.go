@@ -17,3 +17,5 @@ func readBaselineHost() baselineHostCounters {
 	C.host_baseline_read(&s)
 	return baselineHostCounters{uint64(s.presents), uint64(s.last_present_ns), uint64(s.present_ns), uint64(s.inputs), uint64(s.focus_losses), uint64(s.resizes)}
 }
+
+func closeBaselineHost() { C.host_baseline_close() }

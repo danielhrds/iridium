@@ -254,6 +254,11 @@ extern "C" void host_wake() {
     HWND target = wake_window.load();
     if (target && !wake_pending.exchange(true) && !PostMessageW(target, WM_APP+1, 0, 0)) wake_pending.store(false);
 }
+#ifdef VIDEO_EDITOR_BASELINE
+extern "C" void host_baseline_close() {
+    if (HWND target = wake_window.load()) PostMessageW(target, WM_CLOSE, 0, 0);
+}
+#endif
 extern "C" int host_focused() { return focused; }
 extern "C" int host_take_drop(char **path) {
     *path = nullptr;

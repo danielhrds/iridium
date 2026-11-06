@@ -13,6 +13,8 @@ $events=@{
     Seeks=@(1,2,3,100 | ForEach-Object { @{RestartMS=$_;ObservedCompletionMS=$_+5} })
     FinalVideo=@{VideoDrops=15;DecoderDrops=0;VideoResets=2;DecoderResets=0}
 }
+$events.Seeks[0].FramePresentMS=30
+$events.Seeks[2].FramePresentMS=40
 $events | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $run 'events.json')
 for($i=0;$i -lt 3;$i++) {
     @{time="2026-01-01T00:00:0$i.000Z";cpuSeconds=$i*0.5;jobCPUSeconds=$i*0.75;workingSet=(100+$i*100)*1MB;privateBytes=64MB;dedicatedGPU=16MB;sharedGPU=4MB;handles=100;childPrivateBytes=32MB;childWorkingSet=16MB;childDedicatedGPU=0;childSharedGPU=0;totalProcesses=3} | ConvertTo-Json -Compress | Add-Content (Join-Path $run 'resources.jsonl')
@@ -24,6 +26,7 @@ if ([math]::Abs($phase.CPUPercent-25) -gt 0.001 -or [math]::Abs($phase.WorkingSe
 if ($phase.ProcessTreeCPUPercent -ne 37.5 -or $phase.ChildrenCPUPercent -ne 12.5 -or $phase.ChildrenPrivatePeakMiB -ne 32 -or $phase.ChildrenWorkingSetPeakMiB -ne 16) { throw 'Incorrect child-process accounting.' }
 if ($phase.PresentsPerSecond -ne 2 -or $phase.PresentIntervalP95MS -ne 50 -or $phase.VideoDrops -ne 6 -or $phase.VideoResets -ne 2 -or $phase.Contaminated) { throw 'Incorrect pacing/drop/contamination summary.' }
 if ($seek.RestartP50MS -ne 2 -or $seek.RestartP95MS -ne 100 -or $seek.ObservedCompletionP50MS -ne 7) { throw 'Incorrect nearest-rank seek percentiles.' }
+if ($seek.MarkedFrameCount -ne 2 -or $seek.MarkedFrameP50MS -ne 30 -or $seek.MarkedFrameP95MS -ne 40) { throw 'Incorrect marked-frame coverage or percentiles.' }
 $hostEnd.Inputs=1
 $events | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $run 'events.json')
 & (Join-Path $PSScriptRoot 'analyze-preview-baseline.ps1') -Directory $root | Out-Null

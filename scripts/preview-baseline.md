@@ -16,6 +16,10 @@ Add `-P0` for source/segments/export panels, 12 reopen cycles, 48 alternating wi
 
 For retention isolation, `-P0 -Quick -SkipExport -ReopenCycles 48` increases only the reopen loop. Isolation/quick runs are not complete P0 baselines.
 
+Use `-Mixed -Cases 1440p -Repeats 1` for the full editor layout and audio output. The runner measures the P0 phases in one process and at least 15 minutes of mixed work on the same loaded media in a fresh process. Each mixed cycle seeks, toggles an asymmetric crop, plays for five seconds and pauses. The synthetic source has a quiet AAC tone and one visual time marker per second. With `-Cases obs`, the runner uses the original audio-bearing source in place. A `-Mixed -Quick` run uses at least 12 seconds of mixed work to check the runner.
+
+The mixed phase confirms that libmpv opened a real audio output and samples the editor and child processes throughout. The summary reports first-to-last changes in working set, private commit, GPU memory and handles, along with a separate settled sample before unload. GPU values require counter coverage for the phase. Export throughput is output media seconds per elapsed second, including preparation and verification.
+
 `-Quick -Repeats 1 -Cases obs` checks the runner with shorter phases/four seeks; it is not an accepted baseline. `-Cases 1440p` selects the synthetic source; `-OutputDirectory` sets a new destination. Reruns preserve earlier samples.
 
 To repeat a contaminated run with identical media, add `-ReuseFixturesFrom <previous-results> -Cases 1440p -Repeats 1` and use a new output directory. Original/fixture hashes are checked before reuse; prior results are untouched.
@@ -34,6 +38,8 @@ For a normal release-window cross-check, dot-source `scripts/sample-benchmark.ps
 Present pacing counts successful swapchain `Present(1,0)` returns; render pacing counts successful non-skipped libmpv render calls. The bounded trace records Present return intervals. These are application submissions, not calibrated physical scanout. Extra counters exist only with `preview_baseline`; test builds also mute libmpv. No HTTP control endpoint or release telemetry is added.
 
 Seek `RestartMS` is native command submission → first received `MPV_EVENT_PLAYBACK_RESTART`, correlated with the serial request ID. `ObservedCompletionMS` includes UI dispatch and up to five milliseconds of Go polling of the normal transport completion. Neither proves displayed-frame readiness. Percentiles use nearest rank. Drop increments are accumulated at every received property notification; decreases increment reset counts and subsequent positive values are retained. Counter-reset behavior has a native regression test.
+
+For the marked synthetic source, `FramePresentMS` measures native seek submission through the successful Present of a new texture with the requested time marker. The runner checks the texture in the render iteration that submits it and reports the number of matched seeks alongside p50 and p95. The time includes the test's D3D11 readback. The marker identifies a one-second region, and the exact seek also checks the reported position. Physical scanout requires separate measurement. Readback runs only during the marked seeks. During sustained mixed work the runner keeps render and Present counters and omits the per-frame trace.
 
 Input, focus-loss and unexpected resize deltas flag contaminated phases; resizes are expected only in `resize-only`. Retain and investigate affected runs before repeating. Short runs do not establish indefinite resource stability, A/V sync or physical presentation latency.
 

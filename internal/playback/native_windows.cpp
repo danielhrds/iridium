@@ -24,6 +24,8 @@ struct baseline_counter {
 baseline_counter baseline_video_drops, baseline_decoder_drops;
 std::atomic<uint64_t> baseline_renders, baseline_skipped, baseline_restarts;
 std::atomic<uint64_t> baseline_seek_id, baseline_seek_sent, baseline_seek_restart;
+std::atomic<bool> baseline_audio_active;
+constexpr uint64_t baseline_audio_property = 14;
 uint64_t baseline_now() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -32,7 +34,7 @@ extern "C" void video_baseline_read(video_baseline_state *s) {
     *s={baseline_renders.load(),baseline_skipped.load(),baseline_restarts.load(),
         baseline_video_drops.increments.load(),baseline_decoder_drops.increments.load(),
         baseline_video_drops.resets.load(),baseline_decoder_drops.resets.load(),
-        baseline_seek_id.load(),baseline_seek_sent.load(),baseline_seek_restart.load()};
+        baseline_seek_id.load(),baseline_seek_sent.load(),baseline_seek_restart.load(),baseline_audio_active.load()};
 }
 extern "C" int video_baseline_test_counters() {
     baseline_counter counter;
@@ -130,6 +132,11 @@ extern "C" video_client *video_client_open(const char *path,char *error,int capa
 }
 extern "C" int video_option(video_client *c,const char *name,const char *value) {return c->mpv_set_option_string_fn(c->handle,name,value);}
 extern "C" int video_initialize(video_client *c, int audio_only) {
+#ifdef VIDEO_EDITOR_BASELINE
+    wchar_t mixed[2];
+    const bool baseline_audio = !audio_only &&
+        GetEnvironmentVariableW(L"VIDEO_EDITOR_BASELINE_MIXED", mixed, 2) == 1 && mixed[0] == L'1';
+#endif
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
     wchar_t wide[MAX_PATH];
     DWORD size = GetEnvironmentVariableW(audio_only ? L"VIDEO_EDITOR_TEST_AUDIO_ONLY_PCM" : L"VIDEO_EDITOR_TEST_AUDIO_PCM", wide, MAX_PATH);
@@ -142,7 +149,13 @@ extern "C" int video_initialize(video_client *c, int audio_only) {
         if (audio >= 0) audio = c->mpv_set_option_string_fn(c->handle, "ao-pcm-file", file);
     } else if (audio_only) {
         audio = c->mpv_set_option_string_fn(c->handle, "ao", "null");
-    } else {
+    }
+#ifdef VIDEO_EDITOR_BASELINE
+    else if (baseline_audio) {
+        audio = 0;
+    }
+#endif
+    else {
         audio = c->mpv_set_option_string_fn(c->handle, "mute", "yes");
     }
     if (audio < 0) return audio;
@@ -161,6 +174,10 @@ extern "C" int video_initialize(video_client *c, int audio_only) {
         result=c->mpv_observe_property_fn(c->handle,i+1,properties[i].name,properties[i].format);
         if (result<0) return result;
     }
+#ifdef VIDEO_EDITOR_BASELINE
+    if (baseline_audio)
+        return c->mpv_observe_property_fn(c->handle,baseline_audio_property,"current-ao",MPV_FORMAT_STRING);
+#endif
     return 0;
 }
 extern "C" int video_command(video_client *c,uint64_t request,const char *a,const char *b,const char *d) {
@@ -259,6 +276,10 @@ extern "C" int video_poll(video_client *c,video_state *s,int forward_step) {
 #ifdef VIDEO_EDITOR_BASELINE
             if (valid && event->reply_userdata==7) baseline_video_drops.observe(integer);
             if (valid && event->reply_userdata==8) baseline_decoder_drops.observe(integer);
+            if (event->reply_userdata==baseline_audio_property) {
+                const char *ao = valid && p->format==MPV_FORMAT_STRING ? *(char**)p->data : nullptr;
+                baseline_audio_active.store(ao && *ao && strcmp(ao,"null") && strcmp(ao,"pcm"));
+            }
 #endif
             double number=valid && p->format==MPV_FORMAT_DOUBLE ? *(double*)p->data : 0;
             switch (event->reply_userdata) {

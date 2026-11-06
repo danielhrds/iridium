@@ -5,7 +5,11 @@ if (-not ('EditorBenchmarkJob' -as [type])) {
 function Read-BenchmarkResources {
     param([Diagnostics.Process]$Process, [EditorBenchmarkJob]$Group)
 
-    $gpuRows = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory)
+    try {
+        $gpuRows = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction Stop)
+    } catch [Microsoft.Management.Infrastructure.CimException] {
+        $gpuRows = @()
+    }
     $Process.Refresh()
     if ($Process.HasExited) { return $null }
     $accounting = $Group.Read()

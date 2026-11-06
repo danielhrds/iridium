@@ -45,7 +45,10 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
                 $intervals+=($current.EndNS-$previous.EndNS)/1e6
             }
         }
-        $last=$selected[-1]
+        $first=$selected[0]; $last=$selected[-1]
+        $gpuSamples=@($selected | Where-Object { $_.PSObject.Properties.Name -notcontains 'gpuCountersAvailable' -or $_.gpuCountersAvailable })
+        $completeGPU=$gpuSamples.Count -eq $selected.Count
+        $outputSeconds=if ($phase.Name -eq 'export-60fps-20mb' -and $events.PSObject.Properties.Name -contains 'ExportDuration') { $events.ExportDuration/1e9 }
         $inputs=$phase.HostEnd.Inputs-$phase.HostStart.Inputs
         $focus=$phase.HostEnd.FocusLosses-$phase.HostStart.FocusLosses
         $resizes=$phase.HostEnd.Resizes-$phase.HostStart.Resizes
@@ -56,11 +59,20 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
             ChildrenCPUPercent=$(if($hasJobAccounting){($jobCPU-$cpu)/$coverage/$manifest.logicalProcessors*100}else{$null})
             CPUCoveredSeconds=$coverage;MaxSampleGapSeconds=$maxGap
             WorkingSetMeanMiB=$wsIntegral/$coverage/1MB
+            WorkingSetDeltaMiB=($last.workingSet-$first.workingSet)/1MB
             PrivateFinalMiB=$last.privateBytes/1MB
             PrivatePeakMiB=($selected.privateBytes | Measure-Object -Maximum).Maximum/1MB
-            DedicatedFinalMiB=$last.dedicatedGPU/1MB
-            DedicatedPeakMiB=($selected.dedicatedGPU | Measure-Object -Maximum).Maximum/1MB
-            SharedFinalMiB=$last.sharedGPU/1MB;HandlesFinal=$last.handles;HeapMiB=$phase.HeapBytes/1MB
+            PrivateDeltaMiB=($last.privateBytes-$first.privateBytes)/1MB
+            GPUCounterCoveragePercent=100*$gpuSamples.Count/$selected.Count
+            DedicatedFinalMiB=$(if($completeGPU){$last.dedicatedGPU/1MB})
+            DedicatedPeakMiB=$(if($completeGPU){($selected.dedicatedGPU | Measure-Object -Maximum).Maximum/1MB})
+            DedicatedDeltaMiB=$(if($completeGPU){($last.dedicatedGPU-$first.dedicatedGPU)/1MB})
+            SharedFinalMiB=$(if($completeGPU){$last.sharedGPU/1MB})
+            SharedDeltaMiB=$(if($completeGPU){($last.sharedGPU-$first.sharedGPU)/1MB})
+            HandlesFinal=$last.handles;HandlesDelta=$last.handles-$first.handles;HeapMiB=$phase.HeapBytes/1MB
+            ExportMediaSeconds=$outputSeconds
+            ExportRealtimeFactor=$(if($outputSeconds){$outputSeconds/$phase.Seconds})
+            MixedCycles=$(if($phase.Name -eq 'mixed-audio'){$events.MixedCycles})
             ChildrenPrivatePeakMiB=$(if($hasJobAccounting){($selected.childPrivateBytes | Measure-Object -Maximum).Maximum/1MB}else{$null})
             ChildrenWorkingSetPeakMiB=$(if($hasJobAccounting){($selected.childWorkingSet | Measure-Object -Maximum).Maximum/1MB}else{$null})
             ChildrenDedicatedPeakMiB=$(if($hasJobAccounting){($selected.childDedicatedGPU | Measure-Object -Maximum).Maximum/1MB}else{$null})
@@ -79,12 +91,18 @@ foreach ($run in Get-ChildItem -LiteralPath $root -Directory) {
             Contaminated=($inputs -gt 0 -or $focus -gt 0 -or ($resizes -gt 0 -and $phase.Name -ne 'resize-only'))
         }
     }
+    $frameTimes=@($events.Seeks | Where-Object { $_.PSObject.Properties.Name -contains 'FramePresentMS' } | ForEach-Object { [double]$_.FramePresentMS })
+    $restartTimes=@($events.Seeks | ForEach-Object { $_.RestartMS })
+    $completionTimes=@($events.Seeks | ForEach-Object { $_.ObservedCompletionMS })
     $seeks+=[pscustomobject][ordered]@{
         Run=$run.Name;Count=$events.Seeks.Count
-        RestartP50MS=(Percentile $events.Seeks.RestartMS 0.5)
-        RestartP95MS=(Percentile $events.Seeks.RestartMS 0.95)
-        ObservedCompletionP50MS=(Percentile $events.Seeks.ObservedCompletionMS 0.5)
-        ObservedCompletionP95MS=(Percentile $events.Seeks.ObservedCompletionMS 0.95)
+        RestartP50MS=(Percentile $restartTimes 0.5)
+        RestartP95MS=(Percentile $restartTimes 0.95)
+        ObservedCompletionP50MS=(Percentile $completionTimes 0.5)
+        ObservedCompletionP95MS=(Percentile $completionTimes 0.95)
+        MarkedFrameCount=$frameTimes.Count
+        MarkedFrameP50MS=(Percentile $frameTimes 0.5)
+        MarkedFrameP95MS=(Percentile $frameTimes 0.95)
         TotalReportedVideoDrops=$events.FinalVideo.VideoDrops
         TotalReportedDecoderDrops=$events.FinalVideo.DecoderDrops
         TotalVideoCounterResets=$events.FinalVideo.VideoResets
