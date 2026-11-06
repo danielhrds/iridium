@@ -13,6 +13,7 @@ import (
 
 	"video-editor/internal/cut"
 	"video-editor/internal/exportfile"
+	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/reencode"
 )
@@ -48,6 +49,7 @@ type Manager struct {
 	jobs              []*Job
 	prepared          map[uint64]*preparedCopy
 	nextID            uint64
+	workspaceJournal  string
 	options           Options
 	ctx               context.Context
 	cancel            context.CancelFunc
@@ -358,10 +360,13 @@ func (m *Manager) run() {
 		m.runningCancel = cancel
 		m.state.Progress = reencode.Update{Stage: "Preparing export"}
 		prepared := m.prepared[id]
+		journal := m.workspaceJournal
 		m.changed()
 		m.mu.Unlock()
 		m.wake()
-		path, err := m.execute(ctx, next.input, prepared, func(update reencode.Update) { m.updateProgress(id, update) })
+		path, err := ffmpeg.RunWithWorkspaceRecovery(ctx, journal, filepath.Dir(next.input.Destination), func(ctx context.Context) (string, error) {
+			return m.execute(ctx, next.input, prepared, func(update reencode.Update) { m.updateProgress(id, update) })
+		})
 		m.mu.Lock()
 		var recovery *exportfile.RecoveryError
 		switch {
@@ -467,10 +472,19 @@ func (m *Manager) persist() {
 			storage.lock.Close()
 		}
 	}()
+	var journal, recoveryError string
+	if err == nil && storage.lock != nil {
+		journal = storage.path + ".workspaces"
+		if cleanupErr := ffmpeg.RecoverWorkspaces(journal); cleanupErr != nil {
+			recoveryError = "Cannot clean interrupted export files: " + cleanupErr.Error()
+		}
+	}
 	m.mu.Lock()
 	m.jobs = jobs
 	m.nextID = saved.NextID
+	m.workspaceJournal = journal
 	m.state.Loaded = true
+	m.state.StorageError = recoveryError
 	if err != nil {
 		m.state.StorageError = "Queue persistence unavailable: " + err.Error()
 	}
@@ -492,7 +506,7 @@ func (m *Manager) persist() {
 		if writeErr != nil {
 			m.state.StorageError = "Cannot save export queue: " + writeErr.Error()
 		} else if err == nil {
-			m.state.StorageError = ""
+			m.state.StorageError = recoveryError
 		}
 		changed := previous != m.state.StorageError
 		m.mu.Unlock()

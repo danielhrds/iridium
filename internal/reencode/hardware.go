@@ -52,7 +52,7 @@ func (p *ExportPlan) hardwareFilterArguments() ([]string, []string) {
 }
 
 func (p *ExportPlan) exportHardware(ctx context.Context, target exportfile.Target, sources []string, notify func(Update)) (result Result, err error) {
-	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(target.Path))
+	workspace, err := ffmpeg.NewWorkspaceContext(ctx, filepath.Dir(target.Path))
 	if err != nil {
 		return result, err
 	}

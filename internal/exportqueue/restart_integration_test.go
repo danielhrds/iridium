@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -36,6 +37,10 @@ func TestQueueAbruptRestartIntegration(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "queue.json")
+	existing := filepath.Join(dir, "previous-export.mp4")
+	if err := os.WriteFile(existing, original, 0600); err != nil {
+		t.Fatal(err)
+	}
 	saved, _ := testManager(t, path, nil)
 	var ids [3]uint64
 	for i, name := range []string{"interrupted.mp4", "pending-a.mp4", "pending-b.mp4"} {
@@ -91,10 +96,13 @@ func TestQueueAbruptRestartIntegration(t *testing.T) {
 			t.Fatalf("queue published %q during interruption or restore: %v", row.Destination, err)
 		}
 	}
-	if _, err := os.Stat(candidate); err == nil {
-		t.Log("interrupted candidate remained in its temporary workspace")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
+	if runtime.GOOS == "windows" {
+		for _, path := range []string{candidate, filepath.Dir(filepath.Dir(candidate))} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("interrupted workspace was not removed: %q, %v", path, err)
+			}
+		}
+		t.Log("removed the abandoned workspace when reopening the queue")
 	}
 	retryID, err := restored.Retry(ids[0])
 	if err != nil || retryID <= ids[2] {
@@ -136,6 +144,12 @@ func TestQueueAbruptRestartIntegration(t *testing.T) {
 	if current, err := os.ReadFile(source); err != nil || sha256.Sum256(current) != sha256.Sum256(original) {
 		t.Fatalf("queue recovery changed the source: %v", err)
 	}
+	if current, err := os.ReadFile(existing); err != nil || !bytes.Equal(current, original) {
+		t.Fatalf("queue recovery changed the previous export: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		assertQueueWorkspacesRemoved(t, dir)
+	}
 	t.Logf("job %d restored as interrupted and retried as %d: %d bytes, 60 FPS, two streams", ids[0], retryID, *metadata.Size)
 }
 
@@ -172,6 +186,11 @@ func runQueueUntilPublicationCheck(t *testing.T, path string) {
 
 func interruptQueueProcess(t *testing.T, parent context.Context, path string, id uint64) string {
 	t.Helper()
+	queueDirectory, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queueDirectory.Close()
 	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	executable, err := os.Executable()
@@ -204,12 +223,17 @@ func interruptQueueProcess(t *testing.T, parent context.Context, path string, id
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		_, markerErr := os.Stat(path + ".candidate")
-		data, readErr := os.ReadFile(path)
+		_, markerErr := queueDirectory.Stat(filepath.Base(path) + ".candidate")
+		// A rooted read shares deletion on Windows while the store replaces its snapshot.
+		data, readErr := queueDirectory.ReadFile(filepath.Base(path))
 		var saved document
 		if markerErr == nil && readErr == nil && json.Unmarshal(data, &saved) == nil &&
 			len(saved.Jobs) == 3 && saved.Jobs[0].Status.ID == id && saved.Jobs[0].Status.State == Running {
-			candidates, err := filepath.Glob(filepath.Join(filepath.Dir(path), "video-editor-*", "encoded.mp4"))
+			pattern := filepath.Join(filepath.Dir(path), "video-editor-*", "encoded.mp4")
+			if runtime.GOOS == "windows" {
+				pattern = filepath.Join(filepath.Dir(path), ".video-editor-work-*", "video-editor-*", "encoded.mp4")
+			}
+			candidates, err := filepath.Glob(pattern)
 			if err != nil || len(candidates) != 1 {
 				t.Fatalf("expected an encoded candidate: %v, %v", candidates, err)
 			}

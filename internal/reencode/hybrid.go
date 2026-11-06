@@ -49,7 +49,7 @@ func (p *ExportPlan) prepareCopiedVideo(ctx context.Context, request domain.Expo
 }
 
 func (p *ExportPlan) exportHybrid(ctx context.Context, target exportfile.Target, sources []string, notify func(Update)) (result Result, err error) {
-	w, err := ffmpeg.NewWorkspace(filepath.Dir(target.Path))
+	w, err := ffmpeg.NewWorkspaceContext(ctx, filepath.Dir(target.Path))
 	if err != nil {
 		return result, err
 	}

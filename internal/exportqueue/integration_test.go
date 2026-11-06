@@ -294,7 +294,7 @@ func assertQueueWorkspacesRemoved(t *testing.T, directory string) {
 		t.Fatal(err)
 	}
 	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), "video-editor-") {
+		if entry.IsDir() && (strings.HasPrefix(entry.Name(), "video-editor-") || strings.HasPrefix(entry.Name(), ".video-editor-work-")) {
 			t.Fatalf("export workspace was not removed: %s", entry.Name())
 		}
 	}

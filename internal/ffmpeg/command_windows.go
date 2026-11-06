@@ -18,5 +18,10 @@ func startExportCommand(ctx context.Context, command *exec.Cmd) error {
 	if err := ensureExportJob(); err != nil {
 		return err
 	}
+	if scope := workspaceScopeFromContext(ctx); scope != nil {
+		if err := scope.inherit(command); err != nil {
+			return err
+		}
+	}
 	return command.Start()
 }

@@ -57,6 +57,15 @@ type Workspace struct {
 	cleaned   bool
 }
 
+// NewWorkspaceContext uses the queue's recorded workspace when the export has one.
+func NewWorkspaceContext(ctx context.Context, parent string) (*Workspace, error) {
+	parent, err := workspaceParent(ctx, parent)
+	if err != nil {
+		return nil, err
+	}
+	return NewWorkspace(parent)
+}
+
 func NewWorkspace(parent string) (*Workspace, error) {
 	if parent == "" {
 		parent = os.TempDir()

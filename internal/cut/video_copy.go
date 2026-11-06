@@ -153,7 +153,7 @@ func exportVideo(parent context.Context, tools mediatools.Paths, plan *CopyPlan,
 	}
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
-	workspace, err := ffmpeg.NewWorkspace(filepath.Dir(target.Path))
+	workspace, err := ffmpeg.NewWorkspaceContext(ctx, filepath.Dir(target.Path))
 	if err != nil {
 		return result, err
 	}

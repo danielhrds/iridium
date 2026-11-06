@@ -169,7 +169,7 @@ func checkContainer(ctx context.Context, tools mediatools.Paths, path string, re
 	if err != nil {
 		return err
 	}
-	workspace, err := ffmpeg.NewWorkspace("")
+	workspace, err := ffmpeg.NewWorkspaceContext(ctx, "")
 	if err != nil {
 		return err
 	}

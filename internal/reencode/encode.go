@@ -260,7 +260,7 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 		return p.exportHardware(ctx, target, sources, notify)
 	}
 	directory := filepath.Dir(target.Path)
-	referenceWorkspace, err := ffmpeg.NewWorkspace(directory)
+	referenceWorkspace, err := ffmpeg.NewWorkspaceContext(ctx, directory)
 	if err != nil {
 		return result, err
 	}
@@ -290,7 +290,7 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 		if err := p.checkSource(); err != nil {
 			return Result{}, err
 		}
-		workspace, err := ffmpeg.NewWorkspace(directory)
+		workspace, err := ffmpeg.NewWorkspaceContext(ctx, directory)
 		if err != nil {
 			return Result{}, err
 		}
