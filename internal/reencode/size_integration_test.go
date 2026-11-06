@@ -110,8 +110,9 @@ func TestSizeControlledSoftwareExport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(stages) != 3 || !strings.HasSuffix(stages[0], "(pass 1/2)") || !strings.HasSuffix(stages[1], "(pass 2/2)") {
-				t.Fatalf("missing separate two-pass progress: %v", stages)
+			if len(stages) != 4 || !strings.HasSuffix(stages[0], "(pass 1/2)") || !strings.HasSuffix(stages[1], "(pass 2/2)") ||
+				stages[2] != "Checking encoded size" || stages[3] != "Checking encoded timeline" {
+				t.Fatalf("unexpected size-controlled progress: %v", stages)
 			}
 			metadata := inspectSizeLimitedOutput(t, ctx, tools.FFprobe, result, test.limit)
 			if len(metadata.Streams) != 1+len(test.audio) || metadata.Streams[0].Codec != profile.videoCodec() {
@@ -338,7 +339,8 @@ func TestSizeControlledRetry(t *testing.T) {
 			output := filepath.Join(dir, "retry espaço.mp4")
 			child, cancel := context.WithCancel(ctx)
 			defer cancel()
-			checks, analyses, retrySeen := 0, 0, false
+			sizeChecks, timelineChecks, analyses := 0, 0, 0
+			retrySeen := false
 			lastStage := ""
 			result, err := Export(child, plan, output, func(update Update) {
 				if update.Stage == lastStage {
@@ -354,17 +356,22 @@ func TestSizeControlledRetry(t *testing.T) {
 						cancel()
 					}
 				}
-				if !strings.HasSuffix(update.Stage, "Checking encoded timeline") {
+				checkSize := strings.HasSuffix(update.Stage, "Checking encoded size")
+				switch {
+				case checkSize:
+					sizeChecks++
+				case strings.HasSuffix(update.Stage, "Checking encoded timeline"):
+					timelineChecks++
+				default:
 					return
 				}
-				checks++
 				files, _ := filepath.Glob(filepath.Join(dir, "video-editor-*", "encoded.mp4"))
 				if len(files) != 1 {
 					t.Errorf("expected one pending candidate, got %v", files)
 					return
 				}
-				if checks == 1 || outcome == "oversize-again" {
-					padded, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{"-copyts", "-i", files[0], "-map", "0", "-c", "copy", "-/bsf:v", parameters, "-avoid_negative_ts", "disabled", "-f", "mp4"}, OutputName: fmt.Sprintf("%s-%d.mp4", outcome, checks)})
+				if checkSize && (sizeChecks == 1 || outcome == "oversize-again") {
+					padded, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{"-copyts", "-i", files[0], "-map", "0", "-c", "copy", "-/bsf:v", parameters, "-avoid_negative_ts", "disabled", "-f", "mp4"}, OutputName: fmt.Sprintf("%s-%d.mp4", outcome, sizeChecks)})
 					if err != nil {
 						t.Error(err)
 						return
@@ -377,18 +384,25 @@ func TestSizeControlledRetry(t *testing.T) {
 					if err := os.WriteFile(files[0], data, 0600); err != nil {
 						t.Error(err)
 					}
-				} else if outcome == "corrupt" {
+				} else if !checkSize && outcome == "corrupt" {
 					if err := os.WriteFile(files[0], []byte("invalid media"), 0600); err != nil {
 						t.Error(err)
 					}
-				} else if outcome == "collision" {
+				} else if !checkSize && outcome == "collision" {
 					if err := os.WriteFile(output, []byte("keep existing data"), 0600); err != nil {
 						t.Error(err)
 					}
 				}
 			})
-			if !retrySeen || analyses != 1 || checks > 2 || outcome != "cancel" && checks != 2 {
-				t.Fatalf("retry was skipped or repeated analysis: checks=%d, analyses=%d, retry=%t, error=%v", checks, analyses, retrySeen, err)
+			wantSizeChecks, wantTimelineChecks := 2, 1
+			switch outcome {
+			case "cancel":
+				wantSizeChecks, wantTimelineChecks = 1, 0
+			case "oversize-again":
+				wantTimelineChecks = 0
+			}
+			if !retrySeen || analyses != 1 || sizeChecks != wantSizeChecks || timelineChecks != wantTimelineChecks {
+				t.Fatalf("unexpected retry stages: size checks=%d, timeline checks=%d, analyses=%d, retry=%t, error=%v", sizeChecks, timelineChecks, analyses, retrySeen, err)
 			}
 			if outcome == "success" {
 				if err != nil {

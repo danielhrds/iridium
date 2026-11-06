@@ -306,16 +306,34 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 		if err != nil {
 			return Result{}, err
 		}
-		output, result, err := p.encodeAttempt(ctx, workspace, profile, reference.OutputPath, filepath.ToSlash(statsPath), attemptNotify)
+		encoded, err := p.encodeAttempt(ctx, workspace, profile, filepath.ToSlash(statsPath), attemptNotify)
 		if err != nil {
 			return Result{}, err
 		}
-		if err := p.checkSource(); err != nil {
-			return Result{}, err
+		output := encoded.OutputPath
+		var info os.FileInfo
+		if p.plan.maxBytes > 0 {
+			if attemptNotify != nil {
+				attemptNotify(Update{Stage: "Checking encoded size"})
+			}
+			info, err = os.Stat(output)
+			if err != nil {
+				return Result{}, err
+			}
 		}
-		info, err := os.Stat(output)
-		if err != nil {
-			return Result{}, err
+		var result Result
+		if p.plan.maxBytes == 0 || info.Size() <= p.plan.maxBytes {
+			result, err = p.verifyOutput(ctx, workspace, output, reference.OutputPath, attemptNotify)
+			if err != nil {
+				return Result{}, err
+			}
+			if err := p.checkSource(); err != nil {
+				return Result{}, err
+			}
+			info, err = os.Stat(output)
+			if err != nil {
+				return Result{}, err
+			}
 		}
 		if p.plan.maxBytes > 0 && info.Size() > p.plan.maxBytes {
 			sizeError := fmt.Errorf("encoded output is %d bytes, above the %d-byte maximum", info.Size(), p.plan.maxBytes)
@@ -366,7 +384,7 @@ func (p *ExportPlan) readReference(ctx context.Context, workspace *ffmpeg.Worksp
 	return p.run(ctx, workspace, stage, ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "source-timeline.crc"}, notify)
 }
 
-func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Workspace, profile Profile, referencePath, statsPath string, notify func(Update)) (path string, result Result, err error) {
+func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Workspace, profile Profile, statsPath string, notify func(Update)) (ffmpeg.Result, error) {
 	pass := 0
 	if p.plan.maxBytes > 0 {
 		pass = 2
@@ -379,12 +397,7 @@ func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Worksp
 	if pass > 0 {
 		stage += " (pass 2/2)"
 	}
-	output, err := p.run(ctx, workspace, stage, ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded." + string(p.plan.Container())}, notify)
-	if err != nil {
-		return "", result, err
-	}
-	result, err = p.verifyOutput(ctx, workspace, output.OutputPath, referencePath, notify)
-	return output.OutputPath, result, err
+	return p.run(ctx, workspace, stage, ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded." + string(p.plan.Container())}, notify)
 }
 
 func (p *ExportPlan) verifyOutput(ctx context.Context, workspace *ffmpeg.Workspace, output, referencePath string, notify func(Update)) (Result, error) {
