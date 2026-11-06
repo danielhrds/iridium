@@ -19,6 +19,8 @@ import (
 	"video-editor/internal/reencode"
 )
 
+var errSelectedRangeDraft = errors.New("Correct or confirm the In/Out timecodes before exporting the selected range.")
+
 type encodeControls struct {
 	mode                               domain.ExportMode
 	profile                            reencode.Profile
@@ -126,6 +128,13 @@ func (v *Preview) syncEncode() {
 	}
 }
 
+func (v *Preview) encodeSelectionError(all bool) error {
+	if !all && v.segments.selected >= 0 && v.segments.selected < v.segments.list.Len() && v.selection.hasDraft() {
+		return errSelectedRangeDraft
+	}
+	return nil
+}
+
 func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	s := v.Source()
 	e := &v.encoding
@@ -136,6 +145,9 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	}
 	if s.Loading || s.Error != "" || s.Metadata.Duration == nil || !v.controlsAvailable() {
 		return domain.ExportRequest{}, errors.New("load valid media before preparing export")
+	}
+	if err := v.encodeSelectionError(all); err != nil {
+		return domain.ExportRequest{}, err
 	}
 	ranges := v.segments.list.Ranges()
 	firstClip := 0
@@ -259,7 +271,7 @@ func (v *Preview) requestEncodeSave() {
 		return
 	}
 	s := e.worker.Snapshot()
-	if s.Busy || s.Plan == nil {
+	if s.Busy || s.Plan == nil || v.encodeSelectionError(e.all) != nil {
 		return
 	}
 	base := filepath.Base(s.Plan.Timeline().InputPath())
@@ -280,10 +292,17 @@ func (v *Preview) startEncode(destination string) {
 	v.startEncodeTo(exportfile.Target{Path: destination})
 }
 
-func (v *Preview) startEncodeTo(target exportfile.Target) bool {
+func (v *Preview) startEncodeTo(target exportfile.Target) error {
 	v.syncEncode()
-	return !v.closing && !v.queueActive() && v.encoding.worker != nil &&
-		(v.trim.worker == nil || !v.trim.worker.Snapshot().Busy) && v.encoding.worker.ExportTo(target)
+	e := &v.encoding
+	if err := v.encodeSelectionError(e.all); err != nil {
+		return err
+	}
+	if v.closing || v.queueActive() || e.worker == nil ||
+		v.trim.worker != nil && v.trim.worker.Snapshot().Busy || !e.worker.ExportTo(target) {
+		return errPreparedExportUnavailable
+	}
+	return nil
 }
 
 func durationText(value domain.Timestamp) string {

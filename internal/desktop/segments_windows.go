@@ -44,8 +44,7 @@ func (v *Preview) DrawSegments() {
 	u.selected = min(u.selected, u.list.Len()-1)
 	changed := false
 	imgui.BeginDisabledV(!available)
-	draftValid := v.selection.errors == [2]string{} && v.selection.dirty == [2]bool{}
-	imgui.BeginDisabledV(!draftValid || u.selected >= 0)
+	imgui.BeginDisabledV(v.selection.hasDraft() || u.selected >= 0)
 	if imgui.Button("Add selection") && focused {
 		if err := u.list.Add(v.selection.rangeValue.start(), v.selection.rangeValue.end(), v.selection.rangeValue.duration); err != nil {
 			u.error = err.Error()

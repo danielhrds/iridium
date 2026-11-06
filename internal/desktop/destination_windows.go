@@ -19,6 +19,8 @@ import (
 	"video-editor/internal/preferences"
 )
 
+var errPreparedExportUnavailable = errors.New("Prepared export is no longer available. Prepare it again.")
+
 type destinationControls struct {
 	settings preferences.Destination
 	conflict *filePicker
@@ -185,14 +187,14 @@ func (v *Preview) submitVideoSave(picker *filePicker, target exportfile.Target) 
 		v.finishQueuePicker(picker.queue, 1, target.Path, "")
 		return
 	}
-	var started bool
 	if picker.saveMode == domain.StreamCopy {
-		started = v.startTrimTo(target)
-	} else {
-		started = v.startEncodeTo(target)
+		if !v.startTrimTo(target) {
+			v.videoSaveMessage(picker, errPreparedExportUnavailable.Error())
+		}
+		return
 	}
-	if !started {
-		v.videoSaveMessage(picker, "Prepared export is no longer available. Prepare it again.")
+	if err := v.startEncodeTo(target); err != nil {
+		v.videoSaveMessage(picker, err.Error())
 	}
 }
 

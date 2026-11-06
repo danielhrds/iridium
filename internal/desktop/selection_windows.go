@@ -18,6 +18,10 @@ type selectionControls struct {
 	dragTime   time.Duration
 }
 
+func (u *selectionControls) hasDraft() bool {
+	return u.errors != [2]string{} || u.dirty != [2]bool{}
+}
+
 func (v *Preview) commitSelection(edge selectionEdge) {
 	u := &v.selection
 	position, err := parseTimecode(u.text[edge-1])

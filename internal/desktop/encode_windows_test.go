@@ -12,6 +12,7 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
 	"video-editor/internal/probe"
 	"video-editor/internal/reencode"
 )
@@ -120,6 +121,78 @@ func TestReencodeNativeWorkflow(t *testing.T) {
 	h.wait(func() bool { return !worker.Snapshot().Busy })
 	if worker.Snapshot().Plan != nil {
 		t.Fatal("source replacement retained a stale software export")
+	}
+}
+
+func TestSelectedEncodeRejectsInvalidTimecode(t *testing.T) {
+	h := selectionHarness(t)
+	v := h.v
+	e := &v.encoding
+	h.wait(func() bool { return !v.Source().Loading && v.Source().Error == "" })
+	if err := v.segments.list.Add(2*time.Second, 4*time.Second, v.state.Duration); err != nil {
+		t.Fatal(err)
+	}
+	v.loadSegment(0)
+	v.prepareEncode(false)
+	h.wait(func() bool { return e.worker != nil && !e.worker.Snapshot().Busy })
+	prepared := e.worker.Snapshot()
+	if prepared.Plan == nil || prepared.Error != "" {
+		t.Fatalf("prepare original range: %+v", prepared)
+	}
+	original := v.selection.rangeValue.interval
+	revision := v.segments.list.Revision()
+	out := filepath.Join(t.TempDir(), "selected.mp4")
+
+	for _, draft := range []string{"invalid", "999:00:00.000", "2562048:00:00.000"} {
+		selectionText(h, selectionOut, draft)
+		if v.selection.errors[1] == "" || v.selection.rangeValue.interval != original ||
+			v.segments.list.Revision() != revision || v.segments.list.Ranges()[0] != original {
+			t.Fatalf("invalid Out %q changed the accepted range or lost its error", draft)
+		}
+		v.prepareEncode(false)
+		if state := e.worker.Snapshot(); state.Busy || state.Plan != prepared.Plan || !strings.Contains(e.error, "timecode") {
+			t.Fatalf("preparation used the previous range for %q: %+v, %q", draft, state, e.error)
+		}
+		v.requestEncodeSave()
+		if v.picker != nil {
+			t.Fatalf("invalid Out %q opened the save picker", draft)
+		}
+		v.requestQueueEncode(false)
+		if v.picker != nil || !strings.Contains(v.queue.error, "timecode") {
+			t.Fatalf("queue accepted invalid Out %q: %q", draft, v.queue.error)
+		}
+		v.submitVideoSave(&filePicker{saveMode: domain.Reencode}, exportfile.Target{Path: out})
+		if e.worker.Snapshot().Busy || !strings.Contains(e.error, "timecode") {
+			t.Fatalf("destination confirmation accepted invalid Out %q: %q", draft, e.error)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Fatalf("invalid Out %q left a destination: %v", draft, err)
+		}
+	}
+	if request, err := v.encodeRequest(true); err != nil || len(request.Project.Clips) != 1 || request.Project.Clips[0].Range != original {
+		t.Fatalf("timeline export should still use its committed edit: %+v, %v", request.Project.Clips, err)
+	}
+
+	selectionText(h, selectionOut, "00:00:03.500")
+	corrected := domain.TimeRange{Start: selectionTimestamp(2 * time.Second), End: selectionTimestamp(3500 * time.Millisecond)}
+	if v.selection.errors != [2]string{} || v.segments.list.Ranges()[0] != corrected {
+		t.Fatal("corrected Out did not update the kept range")
+	}
+	v.requestEncodeSave()
+	if v.picker != nil || e.worker.Snapshot().Plan != nil {
+		t.Fatal("the corrected edit retained a stale export plan")
+	}
+	v.prepareEncode(false)
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	state := e.worker.Snapshot()
+	if state.Plan == nil || state.Error != "" || state.Plan.Timeline().Segments()[0].RequestedRange != corrected {
+		t.Fatalf("retry did not prepare the corrected range: %+v", state)
+	}
+	v.submitVideoSave(&filePicker{saveMode: domain.Reencode}, exportfile.Target{Path: out})
+	h.wait(func() bool { return !e.worker.Snapshot().Busy })
+	state = e.worker.Snapshot()
+	if state.Error != "" || state.Result.Path != out || state.Result.Duration != 1500*time.Millisecond {
+		t.Fatalf("corrected range did not export: %+v", state)
 	}
 }
 

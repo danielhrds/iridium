@@ -238,6 +238,10 @@ func (v *Preview) DrawEncodeControls() {
 	if validation != nil {
 		imgui.TextWrapped(validation.Error())
 	}
+	selectionError := v.encodeSelectionError(false)
+	if selectionError != nil {
+		imgui.TextWrapped(selectionError.Error())
+	}
 	imgui.Separator()
 	wholeVideo := v.segments.list.WholeSource()
 	label := "Prepare selected range"
@@ -247,7 +251,8 @@ func (v *Preview) DrawEncodeControls() {
 			label = "Prepare entire timeline"
 		}
 	}
-	imgui.BeginDisabledV(!focused || v.exportBusy() || v.queueActive() || validation != nil || !wholeVideo && v.segments.selected < 0)
+	imgui.BeginDisabledV(!focused || v.exportBusy() || v.queueActive() || validation != nil ||
+		selectionError != nil || !wholeVideo && v.segments.selected < 0)
 	if imgui.Button(label) {
 		v.prepareEncode(false)
 	}
@@ -268,7 +273,7 @@ func (v *Preview) DrawEncodeControls() {
 		v.requestQueueEncode(true)
 	}
 	if !wholeVideo {
-		imgui.BeginDisabledV(v.segments.selected < 0)
+		imgui.BeginDisabledV(v.segments.selected < 0 || selectionError != nil)
 		if imgui.Button("Add selected range to queue...") {
 			v.requestQueueEncode(false)
 		}
@@ -278,7 +283,7 @@ func (v *Preview) DrawEncodeControls() {
 	if e.worker != nil {
 		state = e.worker.Snapshot()
 	}
-	if e.error != "" {
+	if e.error != "" && e.error != errSelectedRangeDraft.Error() {
 		imgui.TextWrapped(e.error)
 	}
 	if state.Busy {
@@ -322,7 +327,7 @@ func (v *Preview) DrawEncodeControls() {
 			imgui.TextUnformatted(fmt.Sprintf("Source %s #%d -> output #%d (%s)", stream.Kind, stream.SourceIndex, stream.OutputIndex, stream.OutputCodec))
 		}
 	}
-	imgui.BeginDisabledV(!focused || v.queueActive())
+	imgui.BeginDisabledV(!focused || v.queueActive() || !e.all && selectionError != nil)
 	button := "Export re-encoded video..."
 	if plan.Mode() == domain.Hybrid {
 		button = "Export hybrid video..."
