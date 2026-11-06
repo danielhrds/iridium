@@ -23,18 +23,19 @@ struct baseline_counter {
 };
 baseline_counter baseline_video_drops, baseline_decoder_drops;
 std::atomic<uint64_t> baseline_renders, baseline_skipped, baseline_restarts;
-std::atomic<uint64_t> baseline_seek_id, baseline_seek_sent, baseline_seek_restart;
+std::atomic<uint64_t> baseline_seek_id, baseline_seek_sent, baseline_seek_started, baseline_seek_restart;
 std::atomic<bool> baseline_audio_active;
 constexpr uint64_t baseline_audio_property = 14;
 uint64_t baseline_now() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 }
+extern "C" uint64_t video_baseline_now() { return baseline_now(); }
 extern "C" void video_baseline_read(video_baseline_state *s) {
     *s={baseline_renders.load(),baseline_skipped.load(),baseline_restarts.load(),
         baseline_video_drops.increments.load(),baseline_decoder_drops.increments.load(),
         baseline_video_drops.resets.load(),baseline_decoder_drops.resets.load(),
-        baseline_seek_id.load(),baseline_seek_sent.load(),baseline_seek_restart.load(),baseline_audio_active.load()};
+        baseline_seek_id.load(),baseline_seek_sent.load(),baseline_seek_started.load(),baseline_seek_restart.load(),baseline_audio_active.load()};
 }
 extern "C" int video_baseline_test_counters() {
     baseline_counter counter;
@@ -184,7 +185,8 @@ extern "C" int video_command(video_client *c,uint64_t request,const char *a,cons
     const char *args[]={a,b,d,nullptr};
 #ifdef VIDEO_EDITOR_BASELINE
     if (request && !strcmp(a,"seek")) {
-        baseline_seek_restart.store(0); baseline_seek_sent.store(baseline_now()); baseline_seek_id.store(request);
+        baseline_seek_started.store(0); baseline_seek_restart.store(0);
+        baseline_seek_sent.store(baseline_now()); baseline_seek_id.store(request);
     }
 #endif
     return c->mpv_command_async_fn(c->handle,request,args);
@@ -253,6 +255,12 @@ extern "C" int video_poll(video_client *c,video_state *s,int forward_step) {
             if (event->reply_userdata & 1) { s->pause_reply=event->reply_userdata; s->pause_error=event->error; }
             else { s->move_reply=event->reply_userdata; s->move_error=event->error; sync_position=true; }
         } else if (event->error<0) s->error=event->error;
+#ifdef VIDEO_EDITOR_BASELINE
+        if (event->event_id==MPV_EVENT_SEEK && baseline_seek_id.load()) {
+            uint64_t empty=0;
+            baseline_seek_started.compare_exchange_strong(empty,baseline_now());
+        }
+#endif
         if (event->event_id==MPV_EVENT_PLAYBACK_RESTART) {
             ++s->restart; sync_position=true;
 #ifdef VIDEO_EDITOR_BASELINE

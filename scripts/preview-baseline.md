@@ -43,6 +43,8 @@ Seek `RestartMS` is native command submission → first received `MPV_EVENT_PLAY
 
 For the marked synthetic source, `FramePresentMS` measures native seek submission through the successful Present of a new texture with the requested time marker. The runner checks the texture in the render iteration that submits it and reports the number of matched seeks alongside p50 and p95. The time includes the test's D3D11 readback. The marker identifies a one-second region, and the exact seek also checks the reported position. Physical scanout requires separate measurement. Readback runs only during the marked seeks. During sustained mixed work the runner keeps render and Present counters and omits the per-frame trace.
 
+To profile the timeline ruler, run the diagnostic executable from `dev.ps1 baseline-build` with `-test.run=^TestTimelineSeekProfile$` and `-test.v`. Set `VIDEO_EDITOR_SEEK_PROFILE` to a JSON output path, `VIDEO_EDITOR_SMOKE_VIDEO` to a local video of at least 39 seconds, and set the libmpv, FFmpeg and ffprobe paths as in the runner. Set `VIDEO_EDITOR_SEEK_MARKERS=1` for the marked synthetic fixture from a `-Mixed` run. The test measures isolated exact seeks and exact seeks after automated timeline drags, with separate intervals for dispatch, libmpv seek and restart events, and marked Present returns.
+
 Input, focus-loss and unexpected resize deltas flag contaminated phases; resizes are expected only in `resize-only`. Retain and investigate affected runs before repeating. Short runs do not establish indefinite resource stability, A/V sync or physical presentation latency.
 
 ## P0 measurements — 29 October 2026
