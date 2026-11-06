@@ -74,6 +74,7 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	if err != nil {
 		return nil, err
 	}
+	plan.strictDecoding = request.Settings.Mode == domain.Reencode && !profile.Hardware()
 	identity, err := os.Stat(plan.InputPath())
 	if err != nil {
 		return nil, err
@@ -268,7 +269,7 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 	defer closeWorkspace(referenceWorkspace)
 	reference, err := p.readReference(ctx, referenceWorkspace, notify)
 	if err != nil {
-		return result, err
+		return result, fmt.Errorf("analyze selected source: %w", err)
 	}
 	profile := p.profile
 	var budget BitrateBudget

@@ -35,6 +35,7 @@ type Plan struct {
 	segments          []Segment
 	inputArguments    []string
 	bufferedFrames    int
+	strictDecoding    bool
 	cadence           *VideoCadence
 	maxBytes          int64
 	externalSamples   [][]audioSamplePlacement
@@ -238,10 +239,18 @@ func (plan Plan) inputCount() int {
 
 func (plan Plan) inputOptions(threads int) []string {
 	arguments := []string{"-copyts", "-start_at_zero", "-filter_buffered_frames", fmt.Sprint(plan.bufferedFrames)}
+	if plan.strictDecoding {
+		arguments = append(arguments, "-xerror")
+	}
 	decoderThreads := max(1, threads/max(1, plan.inputCount()))
 	for _, argument := range plan.inputArguments {
-		if argument == "-i" && threads > 0 {
-			arguments = append(arguments, "-threads", fmt.Sprint(decoderThreads))
+		if argument == "-i" {
+			if threads > 0 {
+				arguments = append(arguments, "-threads", fmt.Sprint(decoderThreads))
+			}
+			if plan.strictDecoding {
+				arguments = append(arguments, "-err_detect", "explode")
+			}
 		}
 		arguments = append(arguments, argument)
 	}
