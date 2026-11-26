@@ -164,7 +164,7 @@ func Read(path string) (Document, error) {
 	if err := json.Unmarshal(data, &header); err != nil {
 		return Document{}, err
 	}
-	if header.Version < 1 || header.Version > version {
+	if header.Version != version {
 		return Document{}, fmt.Errorf("unsupported project version %d", header.Version)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -172,20 +172,6 @@ func Read(path string) (Document, error) {
 	var d Document
 	if err := decoder.Decode(&d); err != nil {
 		return Document{}, err
-	}
-	if d.Version < 6 {
-		for i := range d.ImportedAudio {
-			d.ImportedAudio[i].SourceStream = -1
-		}
-	}
-	if d.Version < 7 {
-		seen := make(map[uint64]bool)
-		for _, audio := range d.ImportedAudio {
-			if audio.Detached && slices.Contains(d.Export.ExcludedAudio, audio.SourceStream) && !seen[audio.Track] {
-				d.Export.ExcludedImportedAudio = append(d.Export.ExcludedImportedAudio, audio.Track)
-				seen[audio.Track] = true
-			}
-		}
 	}
 	if err := d.validate(); err != nil {
 		return Document{}, err
