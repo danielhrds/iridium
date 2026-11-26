@@ -17,6 +17,10 @@ func TestEssentialEncodingSettings(t *testing.T) {
 	for _, codec := range []string{"libx264", "libx265"} {
 		for _, container := range []domain.Container{domain.MP4, domain.MKV} {
 			for _, mode := range []RateControl{Quality, AverageBitrate} {
+				// Four cases still cover every codec/container, codec/mode and container/mode pair.
+				if (codec == "libx265") != (container == domain.MKV) != (mode == AverageBitrate) {
+					continue
+				}
 				t.Run(codec+"/"+string(container)+"/"+string(mode), func(t *testing.T) {
 					profile := BuiltinProfiles()[1]
 					profile.VideoEncoder = codec

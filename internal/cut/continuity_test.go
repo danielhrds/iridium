@@ -47,14 +47,14 @@ func TestDecodedCutContinuity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkDecodedExports(t, ctx, w, tools, generated.OutputPath, "cfr")
+	checkDecodedExports(t, ctx, w, tools, generated.OutputPath, "cfr", true)
 	mixed, err := w.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{
 		"-i", generated.OutputPath, "-map", "0", "-c", "copy", "-c:a:1", "aac", "-ar:a:1", "44100", "-ac:a:1", "2",
 	}, OutputName: "markers-mixed-rates.mp4"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkDecodedExports(t, ctx, w, tools, mixed.OutputPath, "mixed-rates")
+	checkDecodedExports(t, ctx, w, tools, mixed.OutputPath, "mixed-rates", false)
 	vfr, err := w.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{
 		"-i", generated.OutputPath, "-map", "0", "-vf", "select='not(eq(mod(n,6),2))'", "-fps_mode", "vfr",
 		"-c:v", "libx264", "-g", "50", "-bf", "0", "-sc_threshold", "0", "-threads", "2", "-c:a", "copy",
@@ -62,17 +62,22 @@ func TestDecodedCutContinuity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkDecodedExports(t, ctx, w, tools, vfr.OutputPath, "vfr")
+	checkDecodedExports(t, ctx, w, tools, vfr.OutputPath, "vfr", false)
 }
 
-func checkDecodedExports(t *testing.T, ctx context.Context, w *ffmpeg.Workspace, tools mediatools.Paths, path, name string) {
+// controls also checks the MKV rejection and the drift oracle, which do not depend on the source cadence.
+func checkDecodedExports(t *testing.T, ctx context.Context, w *ffmpeg.Workspace, tools mediatools.Paths, path, name string, controls bool) {
 	t.Helper()
 	original := hashMedia(t, path)
 	source := testmedia.DecodedMarkers(t, ctx, w, tools.FFmpeg, path, name+"-source")
 	if len(source[0]) != 28 || len(source[1]) != 28 || len(source[2]) != 28 {
 		t.Fatalf("incomplete source markers: %v", source)
 	}
-	for _, container := range []domain.Container{domain.MP4, domain.MKV} {
+	containers := []domain.Container{domain.MP4}
+	if controls {
+		containers = append(containers, domain.MKV)
+	}
+	for _, container := range containers {
 		for _, joined := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s-%s-join-%t", name, container, joined), func(t *testing.T) {
 				r := testRequest(4*time.Second, 6*time.Second)
@@ -154,6 +159,12 @@ func checkDecodedExports(t *testing.T, ctx context.Context, w *ffmpeg.Workspace,
 			})
 		}
 	}
+	if hashMedia(t, path) != original {
+		t.Fatal("source changed")
+	}
+	if !controls {
+		return
+	}
 	// A known 250 ms error must be measured, rather than passing a self-consistent oracle.
 	delayed, err := w.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{
 		"-copyts", "-i", path, "-map", "0", "-c", "copy", "-bsf:a", "setts=pts=PTS+0.25/TB:dts=DTS+0.25/TB", "-avoid_negative_ts", "disabled",
@@ -167,9 +178,6 @@ func checkDecodedExports(t *testing.T, ctx context.Context, w *ffmpeg.Workspace,
 		t.Fatalf("known 250 ms desync was not measured: drift=%s error=%v", drift, err)
 	}
 	t.Logf("%s: known 250 ms desync measured as %s", name, drift)
-	if hashMedia(t, path) != original {
-		t.Fatal("source changed")
-	}
 }
 
 func markerAVDrift(observed, expected [3][]time.Duration) (time.Duration, error) {

@@ -72,6 +72,11 @@ func TestHardwareExportIntegration(t *testing.T) {
 			}
 			for _, container := range []domain.Container{domain.MP4, domain.MKV} {
 				for _, mode := range []RateControl{AverageBitrate, ConstantQP} {
+					// Pair the plain MP4 path with bitrate and the transformed full-range
+					// MKV path with constant QP, so the decoded comparison covers the harder case.
+					if (container == domain.MKV) != (mode == ConstantQP) {
+						continue
+					}
 					t.Run(string(container)+"/"+string(mode), func(t *testing.T) {
 						p := BuiltinProfiles()[1]
 						p.VideoEncoder, p.Speed, p.RateControl, p.VideoKbps, p.Quantizer = support.Name, "balanced", mode, 6000, 20

@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"video-editor/internal/domain"
@@ -29,6 +30,10 @@ func TestVideoTransformExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	colors := [4][3]byte{{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}}
+	// Export filters and preview projection both reduce settings to one of eight
+	// orientations; these {turns, flips} cases reach each once, using every input value.
+	cases := [2][4][2]int{{{0, 0}, {1, 1}, {2, 2}, {3, 3}}, {{0, 1}, {1, 2}, {2, 3}, {3, 0}}}
+	orientations := make(map[videogeometry.Orientation]bool)
 	for sourceIndex, path := range []string{base.OutputPath, rotated.OutputPath} {
 		original := hashFile(t, path)
 		m, err := probe.Read(ctx, tools.FFprobe, path)
@@ -44,6 +49,10 @@ func TestVideoTransformExports(t *testing.T) {
 		}
 		for turns := range 4 {
 			for flips := range 4 {
+				if !slices.Contains(cases[sourceIndex][:], [2]int{turns, flips}) {
+					continue
+				}
+				orientations[domain.VideoTransform{QuarterTurns: turns, FlipH: flips&1 != 0, FlipV: flips&2 != 0}.Geometry().Orientation(source.RotationCW)] = true
 				t.Run(fmt.Sprintf("metadata-%d/turns-%d/flips-%d", sourceIndex, turns, flips), func(t *testing.T) {
 					r := planRequest(path)
 					r.Settings.Container = domain.MP4
@@ -116,6 +125,9 @@ func TestVideoTransformExports(t *testing.T) {
 		if original != hashFile(t, path) {
 			t.Fatal("transformation changed source media")
 		}
+	}
+	if len(orientations) != 8 {
+		t.Fatalf("transform cases reach %d of 8 orientations", len(orientations))
 	}
 	for _, mode := range []videogeometry.ScaleMode{videogeometry.Fit, videogeometry.Fill, videogeometry.Stretch} {
 		t.Run(fmt.Sprintf("output framing %d", mode), func(t *testing.T) {

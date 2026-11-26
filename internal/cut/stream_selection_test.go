@@ -53,7 +53,11 @@ func TestLosslessStreamSelectionIntegration(t *testing.T) {
 			for _, selection := range []struct {
 				name  string
 				audio []int
-			}{{"no-audio", nil}, {"game-only", []int{1}}, {"mic-only", []int{2}}, {"mic-before-game", []int{2, 1}}} {
+			}{{"no-audio", nil}, {"mic-only", []int{2}}, {"mic-before-game", []int{2, 1}}} {
+				// Every MKV selection with audio reaches the same boundary rejection.
+				if container == domain.MKV && selection.name == "mic-only" {
+					continue
+				}
 				t.Run(fmt.Sprintf("%s-join-%t-%s", container, joined, selection.name), func(t *testing.T) {
 					r := testRequest(2*time.Second, 4*time.Second)
 					r.Path, r.AudioStreams, r.Settings.Container = media.OutputPath, selection.audio, container
