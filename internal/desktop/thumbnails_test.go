@@ -31,7 +31,7 @@ func TestThumbnailReplacementRetainsVisibleDecode(t *testing.T) {
 			}
 			t.Cleanup(worker.stopBatch)
 			worker.requests <- thumbnailBatch{ctx: pending, source: 1, times: []time.Duration{3 * at}}
-			worker.replace(test.source, "source.mp4", 0, test.times)
+			worker.replace(test.source, "source.mp4", 0, "", test.times)
 
 			if pending.Err() == nil || (active.Err() == nil) != test.keep {
 				t.Fatalf("unexpected cancellation: pending=%v active=%v", pending.Err(), active.Err())

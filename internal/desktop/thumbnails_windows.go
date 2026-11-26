@@ -12,6 +12,8 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/ffmpeg"
+	"video-editor/internal/probe"
+	"video-editor/internal/videofilter"
 )
 
 type thumbnailTexture struct {
@@ -147,23 +149,24 @@ func (v *Preview) updateTimelineThumbnails(slots []thumbnailSlot) {
 			return
 		}
 		source := v.Source()
-		stream := -1
-		for _, candidate := range source.Metadata.Streams {
-			if candidate.Video == nil || candidate.Video.AttachedPicture {
+		var stream *probe.Stream
+		for i := range source.Metadata.Streams {
+			candidate := &source.Metadata.Streams[i]
+			if candidate.Index < 0 || candidate.Video == nil || candidate.Video.AttachedPicture {
 				continue
 			}
-			if stream < 0 || candidate.Default {
-				stream = candidate.Index
+			if stream == nil || candidate.Default {
+				stream = candidate
 			}
 			if candidate.Default {
 				break
 			}
 		}
-		if source.Loading || source.Error != "" || stream < 0 {
+		if source.Loading || source.Error != "" || stream == nil {
 			t.hide()
 			return
 		}
-		t.worker.replace(t.generation, source.Metadata.Path, stream, missing)
+		t.worker.replace(t.generation, source.Metadata.Path, stream.Index, videofilter.RGBInputFilter(*stream.Video), missing)
 	}
 }
 

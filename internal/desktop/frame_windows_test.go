@@ -15,8 +15,47 @@ import (
 
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/reencode"
+	"video-editor/internal/testmedia"
 	"video-editor/internal/videogeometry"
 )
+
+func TestPreviewSourceColorMatrix(t *testing.T) {
+	executable := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
+	if executable == "" || os.Getenv("VIDEO_EDITOR_MPV_DLL") == "" {
+		t.Skip("set FFmpeg and libmpv paths")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	w, err := ffmpeg.NewWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, fixture := range testmedia.CreateYUVColorFixtures(t, ctx, w, executable) {
+		t.Run(fixture.Name, func(t *testing.T) {
+			h := newPreviewHarness(t, fixture.Path)
+			v := h.v
+			h.wait(func() bool { return v.ready && v.texture != nil })
+			pixels, err := smokePixels(true, []image.Point{fixture.Size.Div(2)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pixel := pixels[0]
+			rgb := [3]int{int(pixel & 255), int(pixel >> 8 & 255), int(pixel >> 16 & 255)}
+			t.Logf("preview RGB=%v, want %v", rgb, fixture.RGB)
+			for channel, value := range rgb {
+				delta := value - fixture.RGB[channel]
+				if delta < -3 || delta > 3 {
+					t.Errorf("preview differs from the source matrix at channel %d", channel)
+				}
+			}
+		})
+	}
+}
 
 func TestSaveFramePNG(t *testing.T) {
 	executable := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
@@ -126,6 +165,10 @@ func TestSaveFramePNG(t *testing.T) {
 	v.frame.request = &r
 	v.finishFramePicker(1, filepath.Join(t.TempDir(), "obsolete.png"), "")
 	v.Open(source.OutputPath)
+	if v.exit.open == nil || v.exit.open.path != source.OutputPath {
+		t.Fatal("source replacement did not ask to discard the current edits")
+	}
+	v.openPending()
 	if v.frame.task == nil || !v.frame.task.discarded {
 		t.Fatal("source replacement did not cancel PNG extraction")
 	}

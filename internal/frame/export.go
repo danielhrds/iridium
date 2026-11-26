@@ -81,9 +81,12 @@ func Export(ctx context.Context, tools mediatools.Paths, request Request, destin
 		origin = *request.Source.StartTime
 	}
 	seconds := float64(timestamp.Ticks)*float64(timestamp.TimeBase.Numerator)/float64(timestamp.TimeBase.Denominator) - origin.Seconds()
+	filter := fmt.Sprintf("settb=%d/%d,trim=start_pts=%d,", timestamp.TimeBase.Numerator, timestamp.TimeBase.Denominator, timestamp.Ticks) + plan.Filter
+	if inputFilter := videofilter.RGBInputFilter(*stream.Video); inputFilter != "" {
+		filter = inputFilter + "," + filter
+	}
 	args := []string{"-copyts", "-ss", fmt.Sprintf("%.9f", max(0, seconds)), "-noaccurate_seek", "-noautorotate", "-display_rotation", "0", "-threads", "2", "-protocol_whitelist", "file", "-i", request.Source.Path,
-		"-map", fmt.Sprintf("0:%d", stream.Index), "-an", "-sn", "-dn", "-frames:v", "1", "-fps_mode", "passthrough", "-filter_threads", "1", "-vf",
-		fmt.Sprintf("settb=%d/%d,trim=start_pts=%d,", timestamp.TimeBase.Numerator, timestamp.TimeBase.Denominator, timestamp.Ticks) + plan.Filter,
+		"-map", fmt.Sprintf("0:%d", stream.Index), "-an", "-sn", "-dn", "-frames:v", "1", "-fps_mode", "passthrough", "-filter_threads", "1", "-vf", filter,
 		"-c:v", "png", "-pix_fmt", "rgb48be", "-threads", "1", "-compression_level", "3", "-f", "image2", "-update", "1"}
 	encoded, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: args, OutputName: "frame.png"})
 	if err != nil {

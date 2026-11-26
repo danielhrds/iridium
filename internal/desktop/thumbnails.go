@@ -58,12 +58,13 @@ func timelineThumbnailSlots(slots []thumbnailSlot, timeline *editing.Timeline, s
 const thumbnailDebounce = 90 * time.Millisecond
 
 type thumbnailBatch struct {
-	ctx    context.Context
-	ready  time.Time
-	source uint64
-	path   string
-	stream int
-	times  []time.Duration
+	ctx         context.Context
+	ready       time.Time
+	source      uint64
+	path        string
+	stream      int
+	inputFilter string
+	times       []time.Duration
 }
 
 type thumbnailResult struct {
@@ -122,7 +123,7 @@ func (w *thumbnailWorker) stopBatch() {
 	w.activeMu.Unlock()
 }
 
-func (w *thumbnailWorker) replace(source uint64, path string, stream int, times []time.Duration) {
+func (w *thumbnailWorker) replace(source uint64, path string, stream int, inputFilter string, times []time.Duration) {
 	w.cancelPending()
 	w.activeMu.Lock()
 	active := w.active
@@ -143,7 +144,7 @@ func (w *thumbnailWorker) replace(source uint64, path string, stream int, times 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancel = cancel
-	w.requests <- thumbnailBatch{ctx: ctx, ready: time.Now().Add(thumbnailDebounce), source: source, path: path, stream: stream, times: times}
+	w.requests <- thumbnailBatch{ctx: ctx, ready: time.Now().Add(thumbnailDebounce), source: source, path: path, stream: stream, inputFilter: inputFilter, times: times}
 }
 
 func (w *thumbnailWorker) close() {
@@ -192,7 +193,7 @@ func (w *thumbnailWorker) decode(batch thumbnailBatch, executable string, at tim
 	var pixels []byte
 	if executable != "" {
 		ctx, cancel := context.WithTimeout(decode, 8*time.Second)
-		pixels, _ = ffmpeg.ReadThumbnail(ctx, executable, batch.path, batch.stream, at)
+		pixels, _ = ffmpeg.ReadThumbnail(ctx, executable, batch.path, batch.stream, batch.inputFilter, at)
 		cancel()
 	}
 	select {

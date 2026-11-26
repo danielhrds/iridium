@@ -15,9 +15,12 @@ const (
 )
 
 // ReadThumbnail decodes one frame into a fixed-size RGBA canvas.
-func ReadThumbnail(ctx context.Context, executable, path string, stream int, at time.Duration) ([]byte, error) {
+func ReadThumbnail(ctx context.Context, executable, path string, stream int, inputFilter string, at time.Duration) ([]byte, error) {
 	filter := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad=%d:%d:(ow-iw)/2:(oh-ih)/2",
 		ThumbnailWidth, ThumbnailHeight, ThumbnailWidth, ThumbnailHeight)
+	if inputFilter != "" {
+		filter = inputFilter + "," + filter
+	}
 	command := exec.CommandContext(ctx, executable, "-hide_banner", "-nostdin", "-v", "error",
 		"-protocol_whitelist", "file", "-threads", "1", "-ss", fmt.Sprintf("%.9f", at.Seconds()), "-i", path,
 		"-map", "0:"+strconv.Itoa(stream), "-frames:v", "1", "-filter_threads", "1", "-vf", filter,
