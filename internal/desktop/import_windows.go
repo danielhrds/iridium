@@ -21,7 +21,14 @@ import (
 )
 
 // Open requests a source replacement on the render thread. Only the latest path is retained.
+// Unsaved edits or a running direct export are confirmed first.
 func (v *Preview) Open(path string) {
+	if v.confirmOpen(path, false) {
+		v.openVideo(path)
+	}
+}
+
+func (v *Preview) openVideo(path string) {
 	v.cancelProject()
 	v.replaceSource(path, nil)
 }

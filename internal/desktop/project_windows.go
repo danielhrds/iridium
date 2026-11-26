@@ -110,8 +110,9 @@ func (v *Preview) finishProjectPicker(action projectAction, status int, path, di
 	}
 	switch action {
 	case projectOpen:
-		v.project.missing = nil
-		v.openProject(path, "", nil)
+		if v.confirmOpen(path, true) {
+			v.openProjectFile(path)
+		}
 	case projectLocate:
 		if pending := v.project.missing; pending != nil {
 			v.openProject(pending.path, path, &pending.load.document)
@@ -136,6 +137,11 @@ func (v *Preview) startProjectTask(work func(context.Context) projectResult) {
 		task.result <- result
 		C.host_wake()
 	}()
+}
+
+func (v *Preview) openProjectFile(path string) {
+	v.project.missing = nil
+	v.openProject(path, "", nil)
 }
 
 func (v *Preview) openProject(path, replacement string, pending *project.Document) {
