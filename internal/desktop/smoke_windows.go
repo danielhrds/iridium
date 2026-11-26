@@ -23,7 +23,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
-	"time"
 	"unsafe"
 
 	"github.com/AllenDang/cimgui-go/imgui"
@@ -332,12 +331,3 @@ func smokeRender(discard bool) (bool, error) {
 	return code > 0, nil
 }
 func smokeSwap() { C.smoke_report_swap() }
-
-// smokeFatalDialog returns the text of the editor's fatal error dialog and dismisses it.
-func smokeFatalDialog(timeout time.Duration) (string, bool) {
-	var text [4096]C.char
-	if C.smoke_fatal_dialog(&text[0], C.int(len(text)), C.uint(timeout.Milliseconds())) == 0 {
-		return "", false
-	}
-	return C.GoString(&text[0]), true
-}

@@ -211,7 +211,13 @@ extern "C" int host_open(void *context) {
     if (!renderer_ready) { snprintf(error_text, sizeof(error_text), "ImGui DX11 initialization failed"); return 0; }
     wake_window.store(window);
     DragAcceptFiles(window, TRUE);
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+    // Tests own focus through messages, so the desktop stays usable while they run.
+    ShowWindow(window, SW_SHOWNOACTIVATE);
+    SendMessageW(window, WM_SETFOCUS, 0, 0);
+#else
     ShowWindow(window, SW_SHOW);
+#endif
     return 1;
 }
 extern "C" int host_events(unsigned timeout_ms) {
@@ -271,8 +277,12 @@ extern "C" int host_take_close_request() {
 }
 extern "C" void host_restore() {
     if (!window) return;
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+    if (IsIconic(window)) ShowWindow(window, SW_SHOWNOACTIVATE);
+#else
     if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
     SetForegroundWindow(window);
+#endif
 }
 extern "C" int host_focused() { return focused; }
 extern "C" int host_take_drop(char **path) {

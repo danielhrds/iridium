@@ -40,13 +40,12 @@ extern "C" void smoke_mouse(int x, int y, int down) {
 }
 extern "C" int smoke_has_capture() { return GetCapture() == (HWND)host_window_handle(); }
 extern "C" int smoke_lose_capture() {
+    // Releasing capture delivers the same WM_CAPTURECHANGED as another window taking it,
+    // without requiring this test window to be in the foreground.
     HWND owner=(HWND)host_window_handle();
-    HWND other=CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 1, 1, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
-    if (!other) return 0;
-    SetCapture(other);
-    bool captured=GetCapture() == other;
-    DestroyWindow(other);
-    return captured && GetFocus() == owner;
+    if (GetCapture() != owner) return 0;
+    ReleaseCapture();
+    return GetCapture() != owner;
 }
 namespace {
 struct monitor_list { smoke_monitor *items; int capacity, count; };
@@ -70,19 +69,13 @@ extern "C" int smoke_place_window(int x, int y, int width, int height) {
         MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) == MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST);
 }
 
+// Focus changes are delivered as messages instead of taking Windows focus, so
+// tests do not depend on, or interfere with, what the user is doing.
 extern "C" int smoke_focus(int focused) {
-    static HWND other;
     HWND owner=(HWND)host_window_handle();
-    if (focused) {
-        if (other) { DestroyWindow(other); other=nullptr; }
-        SetActiveWindow(owner); SetFocus(owner);
-        return GetFocus()==owner;
-    }
-    if (!other) other=CreateWindowExW(0,L"STATIC",L"Video Editor focus test",WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT,CW_USEDEFAULT,200,100,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-    if (!other) return 0;
-    ShowWindow(other,SW_SHOWNOACTIVATE); SetActiveWindow(other); SetFocus(other);
-    return GetFocus()==other;
+    if (!owner) return 0;
+    SendMessageW(owner, focused ? WM_SETFOCUS : WM_KILLFOCUS, 0, 0);
+    return host_focused() == focused;
 }
 
 extern "C" int smoke_drop(const char *first, const char *second) {
@@ -233,12 +226,24 @@ extern "C" void smoke_report_swap() { if (renderer) mpv_render_context_report_sw
 extern "C" void smoke_window(int action,int width,int height) {
     HWND window=(HWND)host_window_handle();
     if (action==0) SetWindowPos(window,nullptr,0,0,width,height,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
-    if (action==1) ShowWindow(window,SW_MINIMIZE);
-    if (action==2) ShowWindow(window,SW_RESTORE);
+    // Window state changes never activate the window or the desktop behind it.
+    static RECT before_fill; static bool filled;
+    if (action==1) ShowWindow(window,SW_SHOWMINNOACTIVE);
+    if (action==2) {
+        ShowWindow(window,SW_SHOWNOACTIVATE);
+        if (filled) SetWindowPos(window,nullptr,before_fill.left,before_fill.top,before_fill.right-before_fill.left,before_fill.bottom-before_fill.top,SWP_NOZORDER|SWP_NOACTIVATE);
+        filled=false;
+    }
     if (action==3) PostMessageW(window,WM_CLOSE,0,0);
     if (action==4) SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
     if (action==5) SendMessageW(window,WM_EXITSIZEMOVE,0,0);
-    if (action==6) ShowWindow(window,SW_MAXIMIZE);
+    if (action==6) {
+        if (!filled) filled=GetWindowRect(window,&before_fill);
+        MONITORINFO monitor={sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor);
+        const RECT &area=monitor.rcWork;
+        SetWindowPos(window,nullptr,area.left,area.top,area.right-area.left,area.bottom-area.top,SWP_NOZORDER|SWP_NOACTIVATE);
+    }
     // Ends the host without the close confirmation, like a destroyed window.
     if (action==7) PostMessageW(window,WM_DESTROY,0,0);
 }
@@ -283,25 +288,4 @@ extern "C" uint32_t smoke_pixel(int x,int y) {
     smoke_point point={x,y}; uint32_t pixel=0;
     smoke_pixels(0, &point, &pixel, 1);
     return pixel;
-}
-static BOOL CALLBACK smoke_find_fatal(HWND window, LPARAM result) {
-    DWORD process=0; wchar_t name[16], title[32];
-    GetWindowThreadProcessId(window,&process);
-    if (process!=GetCurrentProcessId() || !GetClassNameW(window,name,16) || wcscmp(name,L"#32770")) return TRUE;
-    if (!GetWindowTextW(window,title,32) || wcscmp(title,L"Video Editor")) return TRUE;
-    *(HWND*)result=window; return FALSE;
-}
-extern "C" int smoke_fatal_dialog(char *text,int capacity,unsigned timeout_ms) {
-    ULONGLONG deadline=GetTickCount64()+timeout_ms;
-    HWND dialog=nullptr;
-    while (!dialog && GetTickCount64()<deadline) {
-        EnumWindows(smoke_find_fatal,(LPARAM)&dialog);
-        if (!dialog) Sleep(20);
-    }
-    if (!dialog) return 0;
-    wchar_t wide[1024]={};
-    GetDlgItemTextW(dialog,0xFFFF,wide,1024);
-    if (!WideCharToMultiByte(CP_UTF8,0,wide,-1,text,capacity,nullptr,nullptr)) text[0]=0;
-    PostMessageW(dialog,WM_COMMAND,IDOK,0);
-    return 1;
 }
