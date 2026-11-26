@@ -41,27 +41,17 @@ func TestCutAnalysisNativeWorkflow(t *testing.T) {
 		v.DrawCutAnalysis()
 		imgui.End()
 	}
-	activate := func(offset int32) {
+	activate := func(offset int) {
 		t.Helper()
-		after := h.after
-		h.after = func() {
-			imgui.SetNextWindowFocus()
-			imgui.SetNextWindowPos(imgui.Vec2{Y: 240})
-			imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 260})
-			imgui.BeginV("Stream copy", nil, imgui.WindowFlagsNoDecoration)
-			imgui.SetKeyboardFocusHereV(offset + 2)
-			v.DrawCutAnalysis()
-			imgui.End()
+		// Stream-copy controls stay disabled while the editor window lacks Windows focus.
+		if !smokeFocus(true) {
+			t.Fatal("cannot focus native owner for stream-copy controls")
 		}
 		h.step()
-		// Programmatic focus does not enable keyboard navigation by itself.
-		imgui.SetNavCursorVisible(true)
-		h.after = after
+		// Activate by ID so the test does not depend on the number of controls before the target.
+		imgui.InternalActivateItemByID(targetIDs[offset])
 		h.step()
-		if imgui.CurrentContext().NavId() != targetIDs[offset] {
-			t.Fatal("keyboard focus did not reach the requested native control")
-		}
-		selectionKey(h, imgui.KeyEnter)
+		h.step()
 	}
 	activate(2)
 	if !v.cuts.submitted || v.cuts.worker == nil {

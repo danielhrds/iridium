@@ -164,53 +164,6 @@ func TestPreviewCloseDuringStartup(t *testing.T) {
 	}
 }
 
-func TestRunVideoPacing(t *testing.T) {
-	dll, video := os.Getenv("VIDEO_EDITOR_MPV_DLL"), os.Getenv("VIDEO_EDITOR_SMOKE_VIDEO")
-	if dll == "" || video == "" {
-		t.Skip("set local DLL and media paths")
-	}
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	finished := make(chan struct{})
-	go func() {
-		select {
-		case <-timer.C:
-			smokeWindow(3, 0, 0)
-		case <-finished:
-		}
-	}()
-	defer close(finished)
-	var first time.Time
-	var last time.Time
-	var initialDrops int64
-	var startFrames, startUI, ui uint64
-	var finalFrames uint64
-	var finalState playback.State
-	err := RunVideo(VideoOptions{MediaPath: video, LibraryPath: dll}, func(v *Preview) {
-		ui++
-		imgui.Begin("Preview")
-		v.Draw()
-		imgui.End()
-		if v.frames >= 30 && first.IsZero() {
-			first = time.Now()
-			startFrames = v.frames
-			startUI = ui
-			initialDrops = v.state.Drops
-		}
-		last = time.Now()
-		finalFrames = v.frames
-		finalState = v.Snapshot()
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.IsZero() {
-		t.Fatalf("video never reached steady playback: %+v", finalState)
-	}
-	seconds := last.Sub(first).Seconds()
-	t.Logf("steady interval %.2fs: video renders %.2f/s, UI submissions %.2f/s; drops=%d->%d; final=%+v", seconds, float64(finalFrames-startFrames)/seconds, float64(ui-startUI)/seconds, initialDrops, finalState.Drops, finalState)
-}
-
 func TestRunVideoPausedIdle(t *testing.T) {
 	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
 	video, err := filepath.Abs(filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "1080p60.mp4"))

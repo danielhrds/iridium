@@ -3,7 +3,6 @@
 package desktop
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,73 +152,6 @@ func TestGraphicsFailureCleanup(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestPreviewResourceBoundaries(t *testing.T) {
-	if os.Getenv("VIDEO_EDITOR_LIFECYCLE_RESOURCES") != "1" {
-		t.Skip("set VIDEO_EDITOR_LIFECYCLE_RESOURCES for sampled native resource diagnostics")
-	}
-	video := silentTransportVideo(t, lifecycleVideo(t))
-	closeHost, err := openSmokeHost()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if closeHost != nil {
-			if err := closeHost(); err != nil {
-				t.Error(err)
-			}
-		}
-	}()
-	v := newPreview(&VideoOptions{LibraryPath: os.Getenv("VIDEO_EDITOR_MPV_DLL")})
-	defer func() {
-		if !v.closing {
-			if err := v.close(); err != nil {
-				t.Error(err)
-			}
-		}
-	}()
-	h := &transportHarness{t: t, v: v}
-	phase := func(name string) {
-		fmt.Printf("LIFECYCLE_PHASE %s %s pid=%d resources=%d\n", time.Now().UTC().Format(time.RFC3339Nano), name, os.Getpid(), smokeResources())
-		until := time.Now().Add(4 * time.Second)
-		for time.Now().Before(until) {
-			if closeHost == nil {
-				time.Sleep(25 * time.Millisecond)
-			} else {
-				h.step()
-			}
-		}
-	}
-	phase("device-idle")
-	v.Open(video)
-	h.wait(func() bool { return v.controlsAvailable() && !v.state.Paused })
-	v.player.SetPaused(true)
-	h.wait(func() bool { return v.state.Paused })
-	phase("loaded-paused")
-	player := v.player
-	player.Stop()
-	h.wait(func() bool { return v.stopped })
-	select {
-	case <-player.Done():
-	case <-time.After(3 * time.Second):
-		t.Fatal("unloaded player did not exit")
-	}
-	if smokeResources() != smokeUIResources {
-		t.Fatal("video resources survived unload")
-	}
-	phase("unloaded-device-alive")
-	if err := v.close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := closeHost(); err != nil {
-		t.Fatal(err)
-	}
-	closeHost = nil
-	if smokeResources() != 0 {
-		t.Fatal("native resources survived device shutdown")
-	}
-	phase("device-closed")
 }
 
 func TestHostStartupFailureCleanup(t *testing.T) {

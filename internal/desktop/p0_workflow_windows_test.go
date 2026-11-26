@@ -21,9 +21,9 @@ import (
 )
 
 func TestP0OBSWorkflow(t *testing.T) {
-	path := os.Getenv("VIDEO_EDITOR_SMOKE_VIDEO")
+	path := os.Getenv("VIDEO_EDITOR_CUT_OBS")
 	if path == "" || os.Getenv("VIDEO_EDITOR_FFMPEG_PATH") == "" || os.Getenv("VIDEO_EDITOR_FFPROBE_PATH") == "" {
-		t.Skip("set VIDEO_EDITOR_SMOKE_VIDEO and media tool paths for the real-recording workflow")
+		t.Skip("set VIDEO_EDITOR_CUT_OBS to a real OBS recording and media tool paths")
 	}
 	path, err := filepath.Abs(path)
 	if err != nil {

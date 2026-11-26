@@ -51,7 +51,7 @@ func queueFixtureDuration(t *testing.T, seconds int64) (context.Context, mediato
 }
 
 func TestQueueCancelAndRetryIntegration(t *testing.T) {
-	ctx, tools, input := queueFixtureDuration(t, 8)
+	_, tools, input := queueFixtureDuration(t, 8)
 	input.Profile.Resolution = reencode.Resolution{Width: 1280, Height: 720}
 	input.Profile.Speed = "fast"
 	input.Request.Settings.FrameRate = &domain.Rational{Numerator: 60, Denominator: 1}
@@ -59,26 +59,8 @@ func TestQueueCancelAndRetryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Run(input.Profile.VideoEncoder, func(t *testing.T) { testQueueEncoderLifecycle(t, tools, input, original) })
-	if runtime.GOOS == "windows" {
-		report, err := encodercaps.Detect(ctx, tools, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, support := range report.Encoders {
-			if !support.Hardware {
-				continue
-			}
-			t.Run(support.Name, func(t *testing.T) {
-				if !support.Available {
-					t.Skip(strings.Split(support.Reason, "\n")[0])
-				}
-				gpu := input
-				gpu.Profile.VideoEncoder, gpu.Profile.Speed, gpu.Profile.RateControl, gpu.Profile.VideoKbps = support.Name, "balanced", reencode.AverageBitrate, 6000
-				testQueueEncoderLifecycle(t, tools, gpu, original)
-			})
-		}
-	}
+	// Queue behaviour is encoder-independent; hardware cancellation has its own process test.
+	testQueueEncoderLifecycle(t, tools, input, original)
 	got, err := os.ReadFile(input.Request.Project.Assets[0].Path)
 	if err != nil || sha256.Sum256(got) != sha256.Sum256(original) {
 		t.Fatalf("queue lifecycle changed the source: %v", err)
