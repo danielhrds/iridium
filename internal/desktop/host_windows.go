@@ -121,6 +121,7 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		}
 		preview.beginFrame()
 		draw(preview)
+		preview.drawExitPrompt()
 		if previewCompositionEnabled && trace != nil {
 			trace.frame.WidgetsNS = trace.advance()
 		}
@@ -149,7 +150,7 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 	resizeFrame = render
 	defer func() { resizeFrame = nil }()
 	redraw := 3
-	for err == nil {
+	for err == nil && !preview.exit.approved {
 		preview.pickFile()
 		if preview.redrawNextFrame {
 			preview.redrawNextFrame = false
@@ -170,7 +171,7 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		if events == -2 {
 			return nativeError()
 		}
-		if events == -1 {
+		if events == -1 || C.host_take_close_request() != 0 && preview.requestClose() {
 			break
 		}
 		if events > 0 {

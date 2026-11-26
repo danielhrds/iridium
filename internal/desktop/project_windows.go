@@ -44,6 +44,7 @@ type projectLoad struct {
 type projectResult struct {
 	path    string
 	load    *projectLoad
+	saved   *project.Document
 	audio   *domain.ImportedAudio
 	missing bool
 	err     error
@@ -102,6 +103,9 @@ func (v *Preview) finishProjectPicker(action projectAction, status int, path, di
 		v.project.status = diagnostic
 	}
 	if status != 1 {
+		if action == projectSave {
+			v.finishCloseSave(false)
+		}
 		return
 	}
 	switch action {
@@ -114,6 +118,9 @@ func (v *Preview) finishProjectPicker(action projectAction, status int, path, di
 		}
 	case projectSave:
 		v.saveProject(path)
+		if v.project.task == nil {
+			v.finishCloseSave(false)
+		}
 	case projectImportAudio:
 		v.inspectImportedAudio(path)
 	}
@@ -252,20 +259,14 @@ func (v *Preview) saveProject(path string) {
 	v.encoding.initialize()
 	v.syncTimeline()
 	s, e := v.Source(), &v.encoding
-	document := project.Document{
-		Source: s.Path, Ranges: v.segments.list.Ranges(), Selection: v.selection.rangeValue.interval,
-		Video:         v.videoTransform(),
-		Selected:      min(v.segments.selected, v.segments.list.Len()-1),
-		Audio:         v.segments.list.AudioMutes(),
-		Gains:         v.segments.list.AudioGains(),
-		Detachments:   v.segments.list.AudioDetachments(),
-		ImportedAudio: v.importedAudio.references(),
-		Export: project.Export{
-			Container: v.cuts.format, Mode: e.mode, Profile: e.profile, Preset: e.preset, FPS: e.fps,
-			LimitSize: e.limitSize, SizePresetMB: e.sizePresetMB, CustomSizeLimit: e.customSizeLimit, CustomMaxMB: e.customMaxMB,
-			CustomResolution: e.customResolution, CustomSize: e.customSize,
-			AudioOutput: e.audioOutput,
-		},
+	document := v.projectEdits()
+	document.Selection = v.selection.rangeValue.interval
+	document.Selected = min(v.segments.selected, v.segments.list.Len()-1)
+	document.Export = project.Export{
+		Container: v.cuts.format, Mode: e.mode, Profile: e.profile, Preset: e.preset, FPS: e.fps,
+		LimitSize: e.limitSize, SizePresetMB: e.sizePresetMB, CustomSizeLimit: e.customSizeLimit, CustomMaxMB: e.customMaxMB,
+		CustomResolution: e.customResolution, CustomSize: e.customSize,
+		AudioOutput: e.audioOutput,
 	}
 	if document.Export.Mode == "" {
 		document.Export.Mode = domain.StreamCopy
@@ -287,8 +288,22 @@ func (v *Preview) saveProject(path string) {
 	}
 	v.project.status = "Saving project…"
 	v.startProjectTask(func(ctx context.Context) projectResult {
-		return projectResult{path: path, err: project.Save(ctx, path, document)}
+		return projectResult{path: path, saved: &document, err: project.Save(ctx, path, document)}
 	})
+}
+
+// projectEdits returns the edit fields of the project document for the current state.
+func (v *Preview) projectEdits() project.Document {
+	v.syncImportedAudio()
+	return project.Document{
+		Source:        v.Source().Path,
+		Ranges:        v.segments.list.Ranges(),
+		Video:         v.videoTransform(),
+		Audio:         v.segments.list.AudioMutes(),
+		Gains:         v.segments.list.AudioGains(),
+		Detachments:   v.segments.list.AudioDetachments(),
+		ImportedAudio: v.importedAudio.references(),
+	}
 }
 
 func (v *Preview) updateProject() {
@@ -300,6 +315,9 @@ func (v *Preview) updateProject() {
 	case result := <-p.task.result:
 		discarded := p.task.discarded
 		p.task = nil
+		if result.saved != nil {
+			v.finishCloseSave(result.err == nil)
+		}
 		switch {
 		case discarded || v.closing:
 		case result.err != nil:
@@ -317,6 +335,7 @@ func (v *Preview) updateProject() {
 			}
 		case result.load == nil:
 			p.path, p.status = result.path, "Project saved."
+			v.exit.baseline = result.saved
 		case v.exportBusy():
 			p.status = "Wait for the current export before opening a project."
 		default:

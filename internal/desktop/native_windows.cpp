@@ -38,7 +38,7 @@ ID3D11RenderTargetView *backbuffer;
 ID3D11Texture2D *texture;
 ID3D11ShaderResourceView *view;
 UINT resize_width, resize_height;
-bool platform_ready, renderer_ready, closing, minimized, registered;
+bool platform_ready, renderer_ready, closing, close_requested, minimized, registered;
 bool focused;
 std::wstring dropped_path;
 const char *drop_error;
@@ -162,7 +162,11 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         DragFinish(drop);
         return 0;
     }
-    case WM_CLOSE: case WM_DESTROY: closing = true; return 0;
+    case WM_CLOSE: close_requested = true; return 0;
+    case WM_DESTROY: closing = true; return 0;
+#ifdef VIDEO_EDITOR_BASELINE
+    case WM_APP + 2: closing = true; return 0;
+#endif
     }
     return DefWindowProcW(hwnd, message, wparam, lparam);
 }
@@ -170,7 +174,7 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
 extern "C" int host_open(void *context) {
     error_text[0] = 0;
     if (window || device) { snprintf(error_text, sizeof(error_text), "Desktop host is already open"); return 0; }
-    closing = minimized = focused = false;
+    closing = close_requested = minimized = focused = false;
     resize_width = resize_height = 0;
     wake_pending.store(false);
     dropped_path.clear(); drop_error = nullptr;
@@ -256,9 +260,20 @@ extern "C" void host_wake() {
 }
 #ifdef VIDEO_EDITOR_BASELINE
 extern "C" void host_baseline_close() {
-    if (HWND target = wake_window.load()) PostMessageW(target, WM_CLOSE, 0, 0);
+    // Benchmarks end without the interactive close confirmation.
+    if (HWND target = wake_window.load()) PostMessageW(target, WM_APP + 2, 0, 0);
 }
 #endif
+extern "C" int host_take_close_request() {
+    bool requested = close_requested;
+    close_requested = false;
+    return requested;
+}
+extern "C" void host_restore() {
+    if (!window) return;
+    if (IsIconic(window)) ShowWindow(window, SW_RESTORE);
+    SetForegroundWindow(window);
+}
 extern "C" int host_focused() { return focused; }
 extern "C" int host_take_drop(char **path) {
     *path = nullptr;

@@ -37,6 +37,7 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata) {
 	v.thumbnails.clear()
 	v.waveforms.clear()
 	v.importedAudio.clear()
+	v.resetEditBaseline()
 	if metadata == nil {
 		v.source.Load(path)
 	} else {

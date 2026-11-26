@@ -239,6 +239,8 @@ extern "C" void smoke_window(int action,int width,int height) {
     if (action==4) SendMessageW(window,WM_ENTERSIZEMOVE,0,0);
     if (action==5) SendMessageW(window,WM_EXITSIZEMOVE,0,0);
     if (action==6) ShowWindow(window,SW_MAXIMIZE);
+    // Ends the host without the close confirmation, like a destroyed window.
+    if (action==7) PostMessageW(window,WM_DESTROY,0,0);
 }
 extern "C" int smoke_pixels(int video, const smoke_point *points, uint32_t *pixels, int count) {
     if (count <= 0) return 0;

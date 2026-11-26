@@ -15,6 +15,8 @@ uintptr_t host_window_handle(void);
 unsigned host_wait_timeout(void);
 void host_wake(void);
 int host_focused(void);
+int host_take_close_request(void);
+void host_restore(void);
 int host_take_drop(char **path);
 void host_fatal_message(const char *utf8);
 typedef struct file_picker file_picker;

@@ -81,6 +81,7 @@ type Preview struct {
 	destination      destinationControls
 	profiles         profileControls
 	sendTo           sendToControls
+	exit             exitControls
 }
 
 func newPreview(options *VideoOptions) *Preview {
@@ -155,6 +156,7 @@ func (v *Preview) update(skip bool) {
 	v.syncCutAnalysis()
 	v.syncTrim()
 	v.syncEncode()
+	v.captureEditBaseline()
 	if v.retiring {
 		v.retire()
 		return
