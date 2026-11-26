@@ -162,6 +162,10 @@ func TestInteractiveCropOverlay(t *testing.T) {
 				t.Fatalf("crop gesture interrupted playback: paused=%t, area=%+v, source=%+v", v.state.Paused, v.crop.area, v.previewSource())
 			}
 			v.Open(path)
+			if v.exit.open == nil || v.exit.open.path != path {
+				t.Fatal("source replacement did not ask to discard the crop edit")
+			}
+			v.openPending()
 			if v.crop.enabled || v.crop.area != (cropRect{}) || v.crop.drag.edge != 0 {
 				t.Fatal("source replacement retained crop state")
 			}

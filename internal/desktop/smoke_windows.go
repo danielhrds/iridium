@@ -10,6 +10,7 @@ package desktop
 #include "smoke_windows.h"
 void host_test_fail(const char *operation, uint32_t result);
 unsigned host_test_resources(void);
+int host_test_multithread_protected(void);
 int host_test_recovery_dialog(void);
 */
 import "C"
@@ -141,8 +142,11 @@ const (
 	smokeVideoResources uint32 = 16 | 32                             // Texture and SRV.
 )
 
-func smokeDevice() uintptr      { return uintptr(C.host_device()) }
-func smokeResources() uint32    { return uint32(C.host_test_resources()) }
+func smokeDevice() uintptr   { return uintptr(C.host_device()) }
+func smokeResources() uint32 { return uint32(C.host_test_resources()) }
+func smokeMultithreadProtected() bool {
+	return C.host_test_multithread_protected() != 0
+}
 func smokeRecoveryDialog() bool { return C.host_test_recovery_dialog() != 0 }
 func smokeCreateThumbnail() bool {
 	pixel := [4]C.uchar{0, 0, 0, 255}

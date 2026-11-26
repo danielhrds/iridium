@@ -4,7 +4,8 @@
 #include "imgui_impl_dx11.h"
 #include <windows.h>
 #include <shellapi.h>
-#include <d3d11.h>
+#include <d3d11_4.h>
+#include <d3d10.h>
 #include <dxgi.h>
 #include <atomic>
 #include <stdio.h>
@@ -70,6 +71,23 @@ bool checked(HRESULT result, const char *operation) {
                  operation, (unsigned long)result, (unsigned long)removed);
     }
     return false;
+}
+template<typename T> HRESULT verify_multithread_protection(T *multithread, bool enable) {
+    if (enable) multithread->SetMultithreadProtected(TRUE);
+    bool protected_now = multithread->GetMultithreadProtected() != FALSE;
+    multithread->Release();
+    return protected_now ? S_OK : E_FAIL;
+}
+HRESULT multithread_protection(bool enable) {
+    ID3D11Multithread *context_multithread = nullptr;
+    HRESULT result = GRAPHICS_RESULT("QueryInterface(ID3D11Multithread)",
+        immediate->QueryInterface(__uuidof(ID3D11Multithread), (void **)&context_multithread));
+    if (SUCCEEDED(result)) return verify_multithread_protection(context_multithread, enable);
+
+    ID3D10Multithread *device_multithread = nullptr;
+    result = device->QueryInterface(__uuidof(ID3D10Multithread), (void **)&device_multithread);
+    if (FAILED(result)) return result;
+    return verify_multithread_protection(device_multithread, enable);
 }
 bool win_error(const char *operation) {
     snprintf(error_text, sizeof(error_text), "%s failed: Win32 error %lu", operation, GetLastError());
@@ -223,6 +241,9 @@ extern "C" int host_open_graphics() {
     if (!checked(GRAPHICS_RESULT("D3D11CreateDeviceAndSwapChain", D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT, &requested, 1, D3D11_SDK_VERSION, &description,
         &swapchain, &device, nullptr, &immediate)), "D3D11CreateDeviceAndSwapChain")) return 0;
+    // mpv's hardware decoder uses the shared D3D11 device from other threads.
+    if (!checked(GRAPHICS_RESULT("EnableD3D11MultithreadProtection", multithread_protection(true)),
+                 "Enable D3D11 multithread protection (ID3D11Multithread or ID3D10Multithread)")) return 0;
     if (!create_backbuffer()) return 0;
     platform_ready = ImGui_ImplWin32_Init(window);
     if (!platform_ready) { snprintf(error_text, sizeof(error_text), "ImGui Win32 initialization failed"); return 0; }
@@ -417,5 +438,8 @@ extern "C" void host_test_fail(const char *operation, uint32_t result) {
 extern "C" unsigned host_test_resources() {
     return (device ? 1 : 0) | (immediate ? 2 : 0) | (swapchain ? 4 : 0) |
            (backbuffer ? 8 : 0) | (texture ? 16 : 0) | (view ? 32 : 0) | (window ? 64 : 0);
+}
+extern "C" int host_test_multithread_protected() {
+    return device && immediate && SUCCEEDED(multithread_protection(false));
 }
 #endif

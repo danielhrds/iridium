@@ -418,21 +418,86 @@ func TestDeviceLossPreservesSessionIfReloadFails(t *testing.T) {
 }
 
 func TestHostStartupFailureCleanup(t *testing.T) {
-	defer smokeFailGraphics("")
-	smokeFailGraphics("CreateRenderTargetView")
-	err := Run(func() { t.Error("startup failure reached UI drawing") })
-	if err == nil || !strings.Contains(err.Error(), "CreateRenderTargetView") || !strings.Contains(err.Error(), "0x887a0005") {
-		t.Fatalf("missing startup HRESULT: %v", err)
+	for _, tt := range []struct {
+		operation, diagnostic, hresult string
+		result                         uint32
+	}{
+		{"CreateRenderTargetView", "CreateRenderTargetView", "0x887a0005", 0x887a0005},
+		{"EnableD3D11MultithreadProtection", "Enable D3D11 multithread protection", "0x80004002", 0x80004002},
+	} {
+		t.Run(tt.operation, func(t *testing.T) {
+			defer smokeFailGraphics("")
+			smokeFailGraphicsWith(tt.operation, tt.result)
+			err := Run(func() { t.Error("startup failure reached UI drawing") })
+			if err == nil || !strings.Contains(err.Error(), tt.diagnostic) || !strings.Contains(err.Error(), tt.hresult) {
+				t.Fatalf("missing startup HRESULT: %v", err)
+			}
+			if smokeResources() != 0 {
+				t.Fatal("partial startup retained native resources")
+			}
+			closeHost, err := openSmokeHost()
+			if err != nil {
+				t.Fatalf("cannot reopen after startup failure: %v", err)
+			}
+			if err := closeHost(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
-	if smokeResources() != 0 {
-		t.Fatal("partial startup retained native resources")
-	}
-	closeHost, err := openSmokeHost()
-	if err != nil {
-		t.Fatalf("cannot reopen after startup failure: %v", err)
-	}
-	if err := closeHost(); err != nil {
-		t.Fatal(err)
+}
+
+func TestDeviceLossKeepsMultithreadProtection(t *testing.T) {
+	for _, name := range []string{"default", "fallback_to_d3d10"} {
+		t.Run(name, func(t *testing.T) {
+			defer smokeFailGraphics("")
+			failPreferredQuery := func() {
+				if name == "fallback_to_d3d10" {
+					smokeFailGraphicsWith("QueryInterface(ID3D11Multithread)", 0x80004002)
+				}
+			}
+			failPreferredQuery()
+			closeHost, err := openSmokeHost()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := closeHost(); err != nil {
+					t.Error(err)
+				}
+			}()
+			if !smokeMultithreadProtected() {
+				t.Fatal("the window opened without D3D11 multithread protection")
+			}
+
+			v := newPreview(nil)
+			defer func() {
+				if err := v.close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			originalPrompt := showDeviceLoss
+			defer func() { showDeviceLoss = originalPrompt }()
+			showDeviceLoss = func(message string, _, _ bool) int {
+				t.Errorf("unexpected device loss prompt: %s", message)
+				return recoveryClose
+			}
+			smokeFailGraphics("Present")
+			loss, ok := smokePresentDrawn().(deviceLostError)
+			if !ok {
+				t.Fatal("the injected Present failure did not report device loss")
+			}
+			failPreferredQuery()
+			if !v.handleDeviceLoss(loss) || v.deviceRecovery == nil {
+				t.Fatal("the empty window did not recreate its graphics device")
+			}
+			if v.player != nil || !smokeMultithreadProtected() {
+				t.Fatal("the recreated device was not protected before opening media")
+			}
+			v.presented()
+			if v.deviceRecovery != nil {
+				t.Fatal("recovery did not finish")
+			}
+		})
 	}
 }
 
