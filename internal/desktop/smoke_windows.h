@@ -40,6 +40,7 @@ typedef struct smoke_monitor {
 int smoke_monitors(smoke_monitor *monitors, int capacity);
 int smoke_preview_bounds(float bounds[8]);
 int smoke_place_window(int x, int y, int width, int height);
+int smoke_fatal_dialog(char *text, int capacity, unsigned timeout_ms);
 #ifdef __cplusplus
 }
 #endif

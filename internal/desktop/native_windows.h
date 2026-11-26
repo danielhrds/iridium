@@ -16,6 +16,7 @@ unsigned host_wait_timeout(void);
 void host_wake(void);
 int host_focused(void);
 int host_take_drop(char **path);
+void host_fatal_message(const char *utf8);
 typedef struct file_picker file_picker;
 file_picker *picker_create(uintptr_t owner);
 typedef enum { PICKER_MP4, PICKER_MKV, PICKER_PNG, PICKER_PROFILE } picker_format;

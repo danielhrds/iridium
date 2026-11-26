@@ -4,6 +4,7 @@ package desktop
 #cgo CPPFLAGS: -I${SRCDIR}/../../.cache/native/cimgui-go/cwrappers/imgui -I${SRCDIR}/../../.cache/native/cimgui-go/cwrappers/imgui/backends -DIMGUI_USE_WCHAR32 -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS
 #cgo CXXFLAGS: -std=c++17 -O2
 #cgo LDFLAGS: -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -lgdi32 -limm32 -luser32 -lole32 -lshell32 -luuid -static-libgcc -static-libstdc++
+#include <stdlib.h>
 #include "native_windows.h"
 */
 import "C"
@@ -33,6 +34,13 @@ func desktop_resize_frame() {
 func nativeError() error  { return errors.New(C.GoString(C.host_error())) }
 func windowFocused() bool { return C.host_focused() != 0 }
 func requestRedraw()      { C.host_wake() }
+
+// ReportFatal shows err in a blocking dialog because GUI-subsystem builds have no visible stderr.
+func ReportFatal(err error) {
+	message := C.CString(err.Error())
+	defer C.free(unsafe.Pointer(message))
+	C.host_fatal_message(message)
+}
 
 // Run owns Win32, ImGui and D3D11 calls on one OS thread until the window closes.
 // draw constructs Go widgets on that thread and must not block on I/O or player work.

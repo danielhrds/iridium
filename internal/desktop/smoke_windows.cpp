@@ -282,3 +282,24 @@ extern "C" uint32_t smoke_pixel(int x,int y) {
     smoke_pixels(0, &point, &pixel, 1);
     return pixel;
 }
+static BOOL CALLBACK smoke_find_fatal(HWND window, LPARAM result) {
+    DWORD process=0; wchar_t name[16], title[32];
+    GetWindowThreadProcessId(window,&process);
+    if (process!=GetCurrentProcessId() || !GetClassNameW(window,name,16) || wcscmp(name,L"#32770")) return TRUE;
+    if (!GetWindowTextW(window,title,32) || wcscmp(title,L"Video Editor")) return TRUE;
+    *(HWND*)result=window; return FALSE;
+}
+extern "C" int smoke_fatal_dialog(char *text,int capacity,unsigned timeout_ms) {
+    ULONGLONG deadline=GetTickCount64()+timeout_ms;
+    HWND dialog=nullptr;
+    while (!dialog && GetTickCount64()<deadline) {
+        EnumWindows(smoke_find_fatal,(LPARAM)&dialog);
+        if (!dialog) Sleep(20);
+    }
+    if (!dialog) return 0;
+    wchar_t wide[1024]={};
+    GetDlgItemTextW(dialog,0xFFFF,wide,1024);
+    if (!WideCharToMultiByte(CP_UTF8,0,wide,-1,text,capacity,nullptr,nullptr)) text[0]=0;
+    PostMessageW(dialog,WM_COMMAND,IDOK,0);
+    return 1;
+}

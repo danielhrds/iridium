@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -19,20 +20,17 @@ func main() {
 	shortcut := flag.String(sendto.FlagName, "", "Windows Send To shortcut")
 	flag.Parse()
 	if *shortcut == "" && flag.NArg() > 1 {
-		log.Print("usage: video-editor [options] [video]")
-		os.Exit(2)
+		exit(errors.New("usage: video-editor [options] [video]"), 2)
 	}
 	options := desktop.VideoOptions{LibraryPath: *library, FFprobePath: *ffprobe, FFmpegPath: *ffmpeg, ThumbnailCacheCapacity: *thumbnailCache}
 	queuePath, err := exportqueue.DefaultStorePath()
 	if err != nil {
-		log.Print(err)
-		os.Exit(1)
+		exit(err, 1)
 	}
 	options.QueuePath = queuePath
 	options.PreferencesPath, err = preferences.DefaultPath()
 	if err != nil {
-		log.Print(err)
-		os.Exit(1)
+		exit(err, 1)
 	}
 	if *shortcut != "" {
 		options.MediaPath, options.StartupProfile, err = sendto.ParseLaunch(*shortcut, flag.Args())
@@ -43,7 +41,12 @@ func main() {
 		options.MediaPath = flag.Arg(0)
 	}
 	if err := desktop.RunVideo(options, func(preview *desktop.Preview) { preview.DrawEditor() }); err != nil {
-		log.Print(err)
-		os.Exit(1)
+		exit(err, 1)
 	}
+}
+
+func exit(err error, code int) {
+	log.Print(err)
+	desktop.ReportFatal(err)
+	os.Exit(code)
 }

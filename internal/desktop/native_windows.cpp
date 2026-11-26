@@ -337,6 +337,17 @@ extern "C" unsigned host_close() {
     dropped_path.clear(); drop_error = nullptr;
     return remaining;
 }
+extern "C" void host_fatal_message(const char *utf8) {
+    std::wstring text;
+    int size = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
+    if (size > 1) {
+        text.resize(size);
+        if (MultiByteToWideChar(CP_UTF8, 0, utf8, -1, &text[0], size) == size) text.resize(size - 1);
+        else text.clear();
+    }
+    if (text.empty()) text = L"The application stopped because of an unexpected error.";
+    MessageBoxW(nullptr, text.c_str(), L"Video Editor", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+}
 extern "C" uintptr_t signal_create() { return (uintptr_t)CreateEventW(nullptr, FALSE, FALSE, nullptr); }
 extern "C" int signal_set(uintptr_t signal) { return SetEvent((HANDLE)signal); }
 extern "C" int signal_wait(uintptr_t signal, unsigned timeout_ms) { return (int)WaitForSingleObject((HANDLE)signal, timeout_ms); }
