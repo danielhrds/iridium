@@ -144,6 +144,9 @@ const (
 
 func smokeDevice() uintptr   { return uintptr(C.host_device()) }
 func smokeResources() uint32 { return uint32(C.host_test_resources()) }
+func smokeWindowHandle() uintptr {
+	return uintptr(C.host_window_handle())
+}
 func smokeMultithreadProtected() bool {
 	return C.host_test_multithread_protected() != 0
 }

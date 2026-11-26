@@ -209,7 +209,7 @@ func (v *Preview) startPending() {
 
 func (v *Preview) retire() {
 	s := v.player.Snapshot()
-	if v.renderer != nil {
+	if v.renderer != nil && !s.Closing {
 		rendered, err := v.renderer.Render(0, false, true)
 		if err != nil {
 			v.failVideo(err, false)
@@ -218,7 +218,7 @@ func (v *Preview) retire() {
 			v.renderer.ReportSwap()
 		}
 	}
-	if v.renderer == nil || (s.Idle && !s.Video) {
+	if s.Closing || v.renderer == nil || (s.Idle && !s.Video) {
 		v.releaseVideo()
 		v.player.Shutdown()
 	}

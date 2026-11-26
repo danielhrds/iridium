@@ -12,6 +12,19 @@ import "C"
 // SmokeFailNextRender injects one native render error in validation builds only.
 func SmokeFailNextRender() { C.video_test_fail_render() }
 
+var rendererReservedHook func()
+
+// SmokeAfterRendererClientReserved installs a hook on the test's render thread.
+func SmokeAfterRendererClientReserved(hook func()) {
+	rendererReservedHook = hook
+}
+
+func afterRendererClientReserved() {
+	if rendererReservedHook != nil {
+		rendererReservedHook()
+	}
+}
+
 func smokeEventBatches() (maximum, wakeups, result int) {
 	var batch, wakes C.int
 	code := C.video_test_event_batches(&batch, &wakes)

@@ -52,6 +52,88 @@ func TestPreviewCloseAfterRenderError(t *testing.T) {
 	}
 }
 
+func TestRendererReservationDuringPlayerShutdown(t *testing.T) {
+	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
+	if dll == "" {
+		t.Skip("set VIDEO_EDITOR_MPV_DLL")
+	}
+	closeHost, err := openSmokeHost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := closeHost(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	player := playback.New(playback.Options{LibraryPath: dll})
+	defer func() {
+		player.Shutdown()
+		select {
+		case <-player.Done():
+		case <-time.After(5 * time.Second):
+			t.Error("player retained its client after renderer shutdown")
+		}
+	}()
+	waitFor := func(message string, condition func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for !condition() {
+			if time.Now().After(deadline) {
+				t.Fatal(message)
+			}
+			smokeEvents(10)
+		}
+	}
+	waitFor("player did not initialize", func() bool { return player.Snapshot().Ready })
+	assertPending := func() {
+		t.Helper()
+		select {
+		case <-player.Done():
+			t.Fatal("player finished while a renderer held a client reservation")
+		default:
+		}
+	}
+	playback.SmokeAfterRendererClientReserved(func() {
+		player.Shutdown()
+		waitFor("worker did not start closing during renderer creation", func() bool { return player.Snapshot().Closing })
+		assertPending()
+	})
+	defer playback.SmokeAfterRendererClientReserved(nil)
+	renderer, err := player.NewRenderer(smokeDevice(), smokeWindowHandle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer renderer.Close()
+	assertPending()
+	renderer.Close()
+	select {
+	case <-player.Done():
+		if message := player.Snapshot().Error; message != "" {
+			t.Fatalf("player failed during shutdown: %s", message)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker did not finish after the renderer released its reservation")
+	}
+}
+
+func TestPlayerShutdownReleasesPreviewRenderer(t *testing.T) {
+	h := newTransportHarness(t, lifecycleVideo(t))
+	v := h.v
+	h.wait(func() bool { return v.state.Video && v.renderer != nil && v.texture != nil })
+	player := v.player
+	player.Shutdown()
+	h.wait(func() bool {
+		select {
+		case <-player.Done():
+			return v.stopped && v.renderer == nil && v.texture == nil
+		default:
+			return false
+		}
+	})
+}
+
 func TestPreviewRepeatedLifecycle(t *testing.T) {
 	h := newTransportHarness(t, lifecycleVideo(t))
 	v := h.v

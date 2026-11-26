@@ -32,6 +32,7 @@ type nativeVideoState = C.video_state
 
 type State struct {
 	Ready, Loading, Loaded, Idle, Video, Paused bool
+	Closing                                     bool
 	Width, Height, Rotation                     int
 	Aspect                                      float64
 	Decoder, Error                              string
@@ -55,8 +56,8 @@ type Options struct {
 	AudioStream            int
 }
 
-// Player owns one immutable media request. Client calls run only on its worker.
-// Its renderer must be freed on the render thread before Shutdown is called.
+// Player owns one immutable media request. The render thread owns its renderer
+// and must release it when Closing is published so Done can close.
 type Player struct {
 	options             Options
 	context             context.Context
@@ -69,6 +70,7 @@ type Player struct {
 	done                chan struct{}
 	clientMu            sync.Mutex
 	client              *C.video_client
+	clientUsers         sync.WaitGroup
 	transport           transport
 	audioEdit           atomic.Pointer[audioEditRequest]
 	audioEditID         atomic.Uint64
@@ -146,12 +148,21 @@ func (p *Player) Step(direction int) uint64 {
 	return id
 }
 func (p *Player) Moving() bool { moving, _ := p.transport.status(); return moving }
-func (p *Player) signal() {
+func (p *Player) retainClient() *C.video_client {
 	p.clientMu.Lock()
-	if p.client != nil {
-		C.video_signal(p.client)
+	client := p.client
+	if client != nil {
+		p.clientUsers.Add(1)
 	}
 	p.clientMu.Unlock()
+	return client
+}
+
+func (p *Player) signal() {
+	if client := p.retainClient(); client != nil {
+		C.video_signal(client)
+		p.clientUsers.Done()
+	}
 }
 func (p *Player) publish(s State) {
 	previous := p.state.Load().(State)
@@ -270,9 +281,14 @@ func (p *Player) worker() {
 		return
 	}
 	defer func() {
+		// Stop accepting reservations. Closing tells the render thread to
+		// release its renderer before the worker can destroy the client.
 		p.clientMu.Lock()
 		p.client = nil
 		p.clientMu.Unlock()
+		s.Closing = true
+		p.publish(s)
+		p.clientUsers.Wait()
 		if C.video_client_close(client) != 0 {
 			fail(errors.New("libmpv renderer remained active during player shutdown"))
 		}
@@ -467,24 +483,29 @@ func (p *Player) worker() {
 type Renderer struct {
 	native *C.video_renderer
 	client *C.video_client
+	player *Player
 }
 
-func (p *Player) NewRenderer(device, window uintptr) (*Renderer, error) {
+func (p *Player) NewRenderer(device, window uintptr) (renderer *Renderer, err error) {
 	if !p.Snapshot().Ready || p.context.Err() != nil {
 		return nil, errors.New("libmpv player is not ready")
 	}
-	p.clientMu.Lock()
-	client := p.client
-	p.clientMu.Unlock()
+	client := p.retainClient()
 	if client == nil {
 		return nil, errors.New("libmpv player has closed")
 	}
+	defer func() {
+		if renderer == nil {
+			p.clientUsers.Done()
+		}
+	}()
+	afterRendererClientReserved()
 	var message [256]C.char
 	native := C.video_renderer_open(client, C.uintptr_t(device), C.uintptr_t(window), &message[0], C.int(len(message)))
 	if native == nil {
 		return nil, errors.New(C.GoString(&message[0]))
 	}
-	return &Renderer{native, client}, nil
+	return &Renderer{native: native, client: client, player: p}, nil
 }
 func (r *Renderer) Render(target uintptr, force, skip bool) (bool, error) {
 	var f, s C.int
@@ -504,6 +525,8 @@ func (r *Renderer) ReportSwap() { C.video_swap(r.native) }
 func (r *Renderer) Close() {
 	if r != nil && r.native != nil {
 		C.video_renderer_close(r.native)
-		r.native = nil
+		r.native, r.client = nil, nil
+		r.player.clientUsers.Done()
+		r.player = nil
 	}
 }

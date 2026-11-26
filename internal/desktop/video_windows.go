@@ -178,6 +178,14 @@ func (v *Preview) update(skip bool) {
 		return
 	}
 	v.state = v.player.Snapshot()
+	if v.state.Closing {
+		if v.state.Error != "" {
+			v.failVideo(errors.New(v.state.Error), false)
+		}
+		v.releaseVideo()
+		v.stopped = true
+		return
+	}
 	if v.state.Loaded {
 		source := v.Source()
 		v.syncVideoSource(source)
@@ -428,7 +436,7 @@ stopPlayback:
 		default:
 		}
 		s := v.player.Snapshot()
-		if !s.Ready || (s.Idle && !s.Video) {
+		if s.Closing || !s.Ready || (s.Idle && !s.Video) {
 			break
 		}
 		if time.Now().After(deadline) {
