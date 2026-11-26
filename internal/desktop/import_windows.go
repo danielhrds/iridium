@@ -37,6 +37,7 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata) {
 	if v.closing || path == "" || v.source == nil {
 		return
 	}
+	v.deviceRecovery = nil
 	v.resetCutAnalysis()
 	v.resetTrim()
 	v.resetEncode()
@@ -211,7 +212,7 @@ func (v *Preview) retire() {
 	if v.renderer != nil {
 		rendered, err := v.renderer.Render(0, false, true)
 		if err != nil {
-			v.fail(err)
+			v.failVideo(err, false)
 		}
 		if rendered {
 			v.renderer.ReportSwap()

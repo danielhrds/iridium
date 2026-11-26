@@ -31,7 +31,17 @@ func desktop_resize_frame() {
 	}
 }
 
-func nativeError() error  { return errors.New(C.GoString(C.host_error())) }
+type deviceLostError struct{ message string }
+
+func (e deviceLostError) Error() string { return e.message }
+
+func nativeError() error {
+	message := C.GoString(C.host_error())
+	if C.host_graphics_lost() != 0 {
+		return deviceLostError{message: message}
+	}
+	return errors.New(message)
+}
 func windowFocused() bool { return C.host_focused() != 0 }
 func requestRedraw()      { C.host_wake() }
 
@@ -106,16 +116,31 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		if previewCompositionEnabled && trace != nil {
 			trace.frame.SetupNS = trace.advance()
 		}
+		if pending := preview.deviceRecovery; pending != nil && frame > 0 && !frameAvailable {
+			pending.deadline = time.Now().Add(deviceRecoveryTimeout)
+		}
 		frameAvailable = frame > 0
-		switch frame {
-		case -1:
+		if frame < 0 {
 			err = nativeError()
 			return
-		case 0:
-			preview.update(true)
+		}
+		preview.update(!frameAvailable)
+		if lost, ok := preview.failure.(deviceLostError); ok {
+			err = lost
 			return
 		}
-		preview.update(false)
+		if pending := preview.deviceRecovery; pending != nil {
+			err = errors.Join(pending.err, preview.failure)
+			if err != nil {
+				return
+			}
+		}
+		if !frameAvailable {
+			if C.host_graphics_lost() != 0 {
+				err = nativeError()
+			}
+			return
+		}
 		if previewCompositionEnabled && trace != nil {
 			trace.frame.UpdateNS = trace.advance()
 		}
@@ -150,7 +175,28 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 	resizeFrame = render
 	defer func() { resizeFrame = nil }()
 	redraw := 3
-	for err == nil && !preview.exit.approved {
+	for !preview.exit.approved {
+		if err != nil {
+			var lost deviceLostError
+			if preview.deviceRecovery == nil && !errors.As(err, &lost) {
+				break
+			}
+			reopened := preview.handleDeviceLoss(err)
+			err = nil
+			if !reopened {
+				break
+			}
+			redraw = 3
+			continue
+		}
+		var recoveryWait time.Duration
+		if pending := preview.deviceRecovery; pending != nil && frameAvailable {
+			recoveryWait = time.Until(pending.deadline)
+			if recoveryWait <= 0 {
+				err = errors.New("timed out restoring the preview after graphics device loss")
+				continue
+			}
+		}
 		preview.pickFile()
 		if preview.redrawNextFrame {
 			preview.redrawNextFrame = false
@@ -166,8 +212,14 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 			if preview.repeatingTransportKey() || preview.importedAudio.tail.playing() {
 				timeout = 50
 			}
+			if recoveryWait > 0 {
+				timeout = min(timeout, C.uint((recoveryWait+time.Millisecond-1)/time.Millisecond))
+			}
 		}
 		events := C.host_events(timeout)
+		if err != nil {
+			continue
+		}
 		if events == -2 {
 			return nativeError()
 		}

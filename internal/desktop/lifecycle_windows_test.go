@@ -11,6 +11,7 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/playback"
+	"video-editor/internal/project"
 )
 
 func lifecycleVideo(t *testing.T) string {
@@ -92,12 +93,27 @@ func TestPreviewRepeatedLifecycle(t *testing.T) {
 }
 
 func TestGraphicsFailureCleanup(t *testing.T) {
-	for _, operation := range []string{"CreateTexture2D", "CreateShaderResourceView", "ResizeBuffers", "CreateRenderTargetView", "Present"} {
+	for _, operation := range []string{
+		"CreateTexture2D", "CreateShaderResourceView", "CreateThumbnailTexture", "CreateThumbnailView",
+		"ResizeBuffers", "GetBuffer", "CreateRenderTargetView", "Present", "mpv_render_context_render",
+	} {
 		t.Run(operation, func(t *testing.T) {
 			defer smokeFailGraphics("")
+			before := showDeviceLoss
+			defer func() { showDeviceLoss = before }()
 			var player *playback.Player
 			injected := false
-			var previewError error
+			prompted := false
+			showDeviceLoss = func(diagnostic string, canSave, unsaved bool) int {
+				prompted = true
+				if !strings.Contains(diagnostic, operation) || !strings.Contains(diagnostic, "0x887a0005") {
+					t.Errorf("missing HRESULT diagnostic: %s", diagnostic)
+				}
+				if smokeResources() != smokeWindowResource {
+					t.Errorf("graphics resources survived until the prompt: %d", smokeResources())
+				}
+				return recoveryClose
+			}
 			watchdogDone := make(chan struct{})
 			timer := time.AfterFunc(12*time.Second, func() { defer close(watchdogDone); smokeWindow(3, 0, 0) })
 			defer func() {
@@ -109,38 +125,32 @@ func TestGraphicsFailureCleanup(t *testing.T) {
 				imgui.Begin("Preview")
 				v.Draw()
 				imgui.End()
-				if v.failure != nil {
-					previewError = v.failure
-					smokeWindow(3, 0, 0)
-					return
-				}
 				if !v.ready || injected {
 					return
 				}
 				player = v.player
 				injected = true
+				v.nextDeviceRecovery = time.Now().Add(deviceRecoveryGrace)
 				smokeFailGraphics(operation)
 				switch operation {
 				case "CreateTexture2D", "CreateShaderResourceView":
 					v.width = 0
-				case "ResizeBuffers", "CreateRenderTargetView":
+				case "CreateThumbnailTexture", "CreateThumbnailView":
+					if smokeCreateThumbnail() {
+						t.Error("the failed thumbnail appeared to succeed")
+					}
+				case "ResizeBuffers", "GetBuffer", "CreateRenderTargetView":
 					smokeWindow(0, 850, 610)
+				case "mpv_render_context_render":
+					playback.SmokeFailNextRender()
 				}
 				smokeWake()
 			})
-			if !injected {
-				t.Fatal("did not reach failure injection")
+			if err != nil {
+				t.Fatal(err)
 			}
-			// Video allocation failures are reported by the preview, host failures by Run.
-			if strings.HasPrefix(operation, "CreateTexture") || operation == "CreateShaderResourceView" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				if previewError == nil || !strings.Contains(previewError.Error(), operation) || !strings.Contains(previewError.Error(), "0x887a0005") {
-					t.Fatalf("missing preview HRESULT: %v", previewError)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), operation) || !strings.Contains(err.Error(), "0x887a0005") {
-				t.Fatalf("missing HRESULT diagnostic: %v", err)
+			if !injected || !prompted {
+				t.Fatalf("device loss did not reach the prompt (injected %t)", injected)
 			}
 			if smokeResources() != 0 {
 				t.Fatalf("native host resources survived error: %d", smokeResources())
@@ -151,6 +161,259 @@ func TestGraphicsFailureCleanup(t *testing.T) {
 				t.Fatal("worker survived graphics error")
 			}
 		})
+	}
+}
+
+func TestDeviceLossSavesAndReopensPreview(t *testing.T) {
+	defer smokeFailGraphics("")
+	oldPrompt, oldPicker := showDeviceLoss, pickDeviceLossProject
+	defer func() { showDeviceLoss, pickDeviceLossProject = oldPrompt, oldPicker }()
+	path := filepath.Join(t.TempDir(), "recover edição"+project.Extension)
+	picks := 0
+	pickDeviceLossProject = func(name string) (string, error) {
+		picks++
+		if picks == 1 {
+			return path + ".txt", nil // Exercise a failed save without touching the original.
+		}
+		return path, nil
+	}
+	var prior *playback.Player
+	prompts := 0
+	showDeviceLoss = func(message string, canSave, unsaved bool) int {
+		prompts++
+		if !canSave || unsaved != (prompts <= 2) || smokeResources() != smokeWindowResource {
+			t.Errorf("prompt %d: can save %t, unsaved %t, resources %d", prompts, canSave, unsaved, smokeResources())
+		}
+		switch prompts {
+		case 1:
+			if !strings.Contains(message, "0x887a0007") || !strings.Contains(message, "Automatic graphics recovery failed") {
+				t.Errorf("missing RESET or automatic recovery failure diagnostic: %s", message)
+			}
+			return recoverySave
+		case 2:
+			if !strings.Contains(message, "Could not save the project") {
+				t.Errorf("missing save failure: %s", message)
+			}
+			return recoverySave
+		case 3:
+			if !strings.Contains(message, path) {
+				t.Errorf("missing saved project path: %s", message)
+			}
+			smokeFailGraphicsWith("D3D11CreateDeviceAndSwapChain", 0x887a0007)
+			return recoveryReopen
+		case 4:
+			if !strings.Contains(message, "Could not reopen the preview") || !strings.Contains(message, "0x887a0007") {
+				t.Errorf("missing reopen failure: %s", message)
+			}
+			return recoveryReopen
+		default:
+			t.Errorf("unexpected device-loss prompt: %s", message)
+			return recoveryClose
+		}
+	}
+	watchdog := time.AfterFunc(15*time.Second, func() { smokeWindow(7, 0, 0) })
+	defer watchdog.Stop()
+	var reopened bool
+	err := RunVideo(VideoOptions{
+		MediaPath: silentTransportVideo(t, lifecycleVideo(t)), LibraryPath: os.Getenv("VIDEO_EDITOR_MPV_DLL"),
+		FFprobePath: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH"),
+	}, func(v *Preview) {
+		imgui.Begin("Preview")
+		v.Draw()
+		imgui.End()
+		if !v.controlsAvailable() || v.exit.needsBaseline || !v.selection.rangeValue.ready() {
+			return
+		}
+		if prior == nil {
+			prior = v.player
+			v.crop.flipV = true
+			smokeFailGraphicsWith("CreateThumbnailTexture", 0x887a0007)
+			if smokeCreateThumbnail() {
+				t.Error("the failed thumbnail appeared to succeed")
+			}
+			smokeFailGraphicsWith("D3D11CreateDeviceAndSwapChain", 0x887a0007)
+			return
+		}
+		if v.player == prior || !v.crop.flipV || v.unsavedEdits() || smokeResources() != smokeUIResources|smokeVideoResources {
+			t.Errorf("reopen lost the saved session: old player %t, flip %t, dirty %t, resources %d", v.player == prior, v.crop.flipV, v.unsavedEdits(), smokeResources())
+		}
+		reopened = true
+		v.exit.approved = true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reopened || prompts != 4 || picks != 2 || smokeResources() != 0 {
+		t.Fatalf("reopened %t, prompts %d, picks %d, remaining resources %d", reopened, prompts, picks, smokeResources())
+	}
+	document, err := project.Read(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !document.Video.FlipV {
+		t.Fatalf("saved project lost the video edit: %+v", document.Video)
+	}
+	select {
+	case <-prior.Done():
+	default:
+		t.Fatal("the original playback worker is still running")
+	}
+}
+
+func TestDeviceLossDialogControls(t *testing.T) {
+	if !smokeRecoveryDialog() {
+		t.Fatal("could not initialize the native recovery dialog")
+	}
+}
+
+func TestDeviceLossRestoresTransport(t *testing.T) {
+	media := silentTransportVideo(t, lifecycleVideo(t))
+	for _, tc := range []struct {
+		name          string
+		paused        bool
+		sequence      bool
+		repeatFailure bool
+	}{
+		{name: "paused", paused: true},
+		{name: "playing", repeatFailure: true},
+		{name: "edited_sequence", sequence: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldPrompt := showDeviceLoss
+			defer func() { showDeviceLoss = oldPrompt }()
+			defer smokeFailGraphics("")
+			prompts, restoredFrames := 0, 0
+			var original, restored *playback.Player
+			var playhead, end time.Duration
+			var move uint64
+			repeatInjected := false
+			showDeviceLoss = func(message string, canSave, unsaved bool) int {
+				prompts++
+				if !repeatInjected || !canSave || !unsaved || !strings.Contains(message, "0x887a0007") {
+					t.Errorf("unexpected recovery prompt: %s (can save %t, unsaved %t)", message, canSave, unsaved)
+				}
+				return recoveryClose
+			}
+			watchdog := time.AfterFunc(15*time.Second, func() { smokeWindow(7, 0, 0) })
+			defer watchdog.Stop()
+			err := RunVideo(VideoOptions{MediaPath: media, LibraryPath: os.Getenv("VIDEO_EDITOR_MPV_DLL"),
+				FFprobePath: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}, func(v *Preview) {
+				imgui.Begin("Preview")
+				v.Draw()
+				imgui.End()
+				if original != nil && v.deviceRecovery != nil && v.submitted {
+					restoredFrames++
+					delta := v.state.Position - playhead
+					if !v.state.HasPosition || delta < -time.Second/60 || delta > time.Second/60 {
+						t.Errorf("first restored frame: playhead %v, position %v, valid %t", playhead, v.state.Position, v.state.HasPosition)
+					}
+				}
+				if !v.controlsAvailable() || v.exit.needsBaseline || !v.state.Seekable || !v.state.HasDuration {
+					return
+				}
+				const target = time.Second
+				if move == 0 {
+					v.crop.flipV = true
+					if tc.sequence {
+						end = min(v.state.Duration, 3*time.Second)
+						if err := v.segments.list.Add(time.Second/2, end, v.state.Duration); err != nil {
+							t.Fatal(err)
+						}
+						if !v.playSequenceFrom(target) {
+							t.Fatal("could not start the edited sequence")
+						}
+						move = v.sequence.move
+					} else {
+						v.player.SetPaused(tc.paused)
+						move = v.Seek(target)
+						if move == 0 {
+							t.Fatal("could not seek to the test playhead")
+						}
+					}
+					return
+				}
+				if v.state.Moving || v.state.Seeking || v.state.Paused != tc.paused || !v.state.HasPosition {
+					return
+				}
+				if original == nil {
+					if v.state.CompletedMove < move || v.state.Position < target-time.Second/60 {
+						return
+					}
+					original, playhead = v.player, v.cursorPosition()
+					smokeFailGraphics("Present")
+					return
+				}
+				if v.player == original || restored != nil {
+					return
+				}
+				restored = v.player
+				if !v.crop.flipV || !v.unsavedEdits() || v.Source().Path != media {
+					t.Error("recovery changed the current media or unsaved edits")
+				}
+				if tc.sequence && (v.sequence.move == 0 || v.player.RangeEnd() != end) {
+					t.Errorf("edited sequence did not resume: move %d, end %v, want %v", v.sequence.move, v.player.RangeEnd(), end)
+				}
+				if tc.repeatFailure {
+					repeatInjected = true
+					smokeFailGraphicsWith("Present", 0x887a0007)
+					return
+				}
+				v.exit.approved = true
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantPrompts := 0
+			if tc.repeatFailure {
+				wantPrompts = 1
+			}
+			if restored == nil || restoredFrames != 1 || prompts != wantPrompts || smokeResources() != 0 {
+				t.Fatalf("recovered %t, restored frames %d, prompts %d, resources %d", restored != nil, restoredFrames, prompts, smokeResources())
+			}
+			select {
+			case <-original.Done():
+			default:
+				t.Fatal("the original player survived recovery")
+			}
+		})
+	}
+}
+
+func TestDeviceLossPreservesSessionIfReloadFails(t *testing.T) {
+	oldPrompt := showDeviceLoss
+	defer func() { showDeviceLoss = oldPrompt }()
+	defer smokeFailGraphics("")
+	var original *playback.Player
+	var failedReload, prompted bool
+	showDeviceLoss = func(message string, canSave, unsaved bool) int {
+		prompted = true
+		if !failedReload || !canSave || !unsaved || !strings.Contains(message, "0x887a0005") || !strings.Contains(message, "libmpv") {
+			t.Errorf("recovery did not preserve the session and diagnostics: %s (can save %t, unsaved %t)", message, canSave, unsaved)
+		}
+		return recoveryClose
+	}
+	watchdog := time.AfterFunc(15*time.Second, func() { smokeWindow(7, 0, 0) })
+	defer watchdog.Stop()
+	err := RunVideo(VideoOptions{MediaPath: silentTransportVideo(t, lifecycleVideo(t)), LibraryPath: os.Getenv("VIDEO_EDITOR_MPV_DLL"),
+		FFprobePath: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}, func(v *Preview) {
+		imgui.Begin("Preview")
+		v.Draw()
+		imgui.End()
+		if original == nil && v.controlsAvailable() && !v.exit.needsBaseline {
+			original = v.player
+			v.crop.flipV = true
+			smokeFailGraphics("Present")
+		} else if original != nil && !failedReload && v.deviceRecovery != nil && v.renderer != nil && !v.submitted {
+			failedReload = true
+			playback.SmokeFailNextRender()
+			requestRedraw()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !prompted || smokeResources() != 0 {
+		t.Fatalf("recovery prompt shown %t, remaining resources %d", prompted, smokeResources())
 	}
 }
 

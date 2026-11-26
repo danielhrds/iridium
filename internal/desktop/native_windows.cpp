@@ -39,7 +39,7 @@ ID3D11Texture2D *texture;
 ID3D11ShaderResourceView *view;
 UINT resize_width, resize_height;
 bool platform_ready, renderer_ready, closing, close_requested, minimized, registered;
-bool focused;
+bool focused, graphics_lost;
 std::wstring dropped_path;
 const char *drop_error;
 std::atomic<HWND> wake_window{nullptr};
@@ -47,12 +47,13 @@ std::atomic<bool> wake_pending{false};
 char error_text[320];
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
 char test_failure[48];
+HRESULT test_result = DXGI_ERROR_DEVICE_REMOVED;
 bool fail_operation(const char *name) {
     if (strcmp(name, test_failure)) return false;
     test_failure[0] = 0;
     return true;
 }
-#define GRAPHICS_RESULT(name, call) (fail_operation(name) ? DXGI_ERROR_DEVICE_REMOVED : (call))
+#define GRAPHICS_RESULT(name, call) (fail_operation(name) ? test_result : (call))
 #else
 #define GRAPHICS_RESULT(name, call) (call)
 #endif
@@ -63,8 +64,11 @@ template<typename T> void release(T *&object) {
 bool checked(HRESULT result, const char *operation) {
     if (SUCCEEDED(result)) return true;
     HRESULT removed = device ? device->GetDeviceRemovedReason() : S_OK;
-    snprintf(error_text, sizeof(error_text), "%s failed: HRESULT 0x%08lx; device reason 0x%08lx. Restart the application if the graphics device was lost.",
-             operation, (unsigned long)result, (unsigned long)removed);
+    if (!graphics_lost) {
+        graphics_lost = result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET || FAILED(removed);
+        snprintf(error_text, sizeof(error_text), "%s failed: HRESULT 0x%08lx; device reason 0x%08lx.",
+                 operation, (unsigned long)result, (unsigned long)removed);
+    }
     return false;
 }
 bool win_error(const char *operation) {
@@ -83,7 +87,7 @@ int utf8_path(const wchar_t *wide, char **path) {
 }
 bool create_backbuffer() {
     ID3D11Texture2D *buffer = nullptr;
-    if (!checked(swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&buffer), "GetBuffer")) return false;
+    if (!checked(GRAPHICS_RESULT("GetBuffer", swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&buffer)), "GetBuffer")) return false;
     HRESULT result = GRAPHICS_RESULT("CreateRenderTargetView", device->CreateRenderTargetView(buffer, nullptr, &backbuffer));
     release(buffer);
     return checked(result, "CreateRenderTargetView");
@@ -191,24 +195,11 @@ extern "C" int host_open(void *context) {
     window = CreateWindowExW(0, window_class, L"Video Editor", WS_OVERLAPPEDWINDOW,
                             CW_USEDEFAULT, CW_USEDEFAULT, 960, 640, nullptr, nullptr, wc.hInstance, nullptr);
     if (!window) return win_error("CreateWindowExW");
-    DXGI_SWAP_CHAIN_DESC description = {};
-    description.BufferCount = 2; description.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    description.OutputWindow = window; description.SampleDesc.Count = 1;
-    description.Windowed = TRUE; description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    D3D_FEATURE_LEVEL requested = D3D_FEATURE_LEVEL_11_0;
-    if (!checked(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-        D3D11_CREATE_DEVICE_BGRA_SUPPORT, &requested, 1, D3D11_SDK_VERSION, &description,
-        &swapchain, &device, nullptr, &immediate), "D3D11CreateDeviceAndSwapChain")) return 0;
-    if (!create_backbuffer()) return 0;
     scale_style(ImGui_ImplWin32_GetDpiScaleForHwnd(window));
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
     // Settings will own layout persistence; never write into the working directory.
     ImGui::GetIO().IniFilename = nullptr;
-    platform_ready = ImGui_ImplWin32_Init(window);
-    if (!platform_ready) { snprintf(error_text, sizeof(error_text), "ImGui Win32 initialization failed"); return 0; }
-    renderer_ready = ImGui_ImplDX11_Init(device, immediate);
-    if (!renderer_ready) { snprintf(error_text, sizeof(error_text), "ImGui DX11 initialization failed"); return 0; }
+    if (!host_open_graphics()) return 0;
     wake_window.store(window);
     DragAcceptFiles(window, TRUE);
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
@@ -218,6 +209,26 @@ extern "C" int host_open(void *context) {
 #else
     ShowWindow(window, SW_SHOW);
 #endif
+    return 1;
+}
+extern "C" int host_open_graphics() {
+    graphics_lost = false;
+    error_text[0] = 0;
+    DXGI_SWAP_CHAIN_DESC description = {};
+    description.BufferCount = 2; description.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    description.OutputWindow = window; description.SampleDesc.Count = 1;
+    description.Windowed = TRUE; description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    D3D_FEATURE_LEVEL requested = D3D_FEATURE_LEVEL_11_0;
+    if (!checked(GRAPHICS_RESULT("D3D11CreateDeviceAndSwapChain", D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, &requested, 1, D3D11_SDK_VERSION, &description,
+        &swapchain, &device, nullptr, &immediate)), "D3D11CreateDeviceAndSwapChain")) return 0;
+    if (!create_backbuffer()) return 0;
+    platform_ready = ImGui_ImplWin32_Init(window);
+    if (!platform_ready) { snprintf(error_text, sizeof(error_text), "ImGui Win32 initialization failed"); return 0; }
+    renderer_ready = ImGui_ImplDX11_Init(device, immediate);
+    if (!renderer_ready) { snprintf(error_text, sizeof(error_text), "ImGui DX11 initialization failed"); return 0; }
+    resize_width = resize_height = 0;
     return 1;
 }
 extern "C" int host_events(unsigned timeout_ms) {
@@ -234,6 +245,7 @@ extern "C" int host_events(unsigned timeout_ms) {
     return closing ? -1 : (changed ? 1 : 0);
 }
 extern "C" int host_new_frame() {
+    if (graphics_lost) return -1;
     if (minimized) return 0;
     if (resize_width && resize_height) {
         immediate->ClearState(); release(backbuffer);
@@ -244,12 +256,14 @@ extern "C" int host_new_frame() {
     ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame(); return 1;
 }
 extern "C" void host_draw() {
+    if (graphics_lost) return;
     const float black[4] = {0.03f, 0.03f, 0.03f, 1};
     immediate->OMSetRenderTargets(1, &backbuffer, nullptr);
     immediate->ClearRenderTargetView(backbuffer, black);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 }
 extern "C" int host_present() {
+    if (graphics_lost) return 0;
 #ifdef VIDEO_EDITOR_BASELINE
     uint64_t start=baseline_now();
 #endif
@@ -300,6 +314,14 @@ extern "C" unsigned host_wait_timeout() { return ImGui::GetIO().WantTextInput ? 
 extern "C" uintptr_t host_context() { return (uintptr_t)ImGui::GetCurrentContext(); }
 extern "C" uintptr_t host_window_handle() { return (uintptr_t)window; }
 extern "C" const char *host_error() { return error_text; }
+extern "C" int host_graphics_lost() { return graphics_lost; }
+extern "C" int host_check_video_device(int creating) {
+    if (graphics_lost || !device) return graphics_lost;
+    const char *operation = creating ? "mpv_render_context_create" : "mpv_render_context_render";
+    HRESULT reason = GRAPHICS_RESULT(operation, device->GetDeviceRemovedReason());
+    if (FAILED(reason)) checked(reason, operation);
+    return graphics_lost;
+}
 extern "C" void host_clear_state() { immediate->ClearState(); }
 extern "C" void *host_device() { return device; }
 extern "C" void *host_video_texture() { return texture; }
@@ -308,6 +330,7 @@ extern "C" void host_texture_release() {
     release(view); release(texture);
 }
 extern "C" int host_texture(int width, int height, const unsigned char *pixels) {
+    if (graphics_lost) return 0;
     if (width < 1 || height < 1 || width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
         snprintf(error_text, sizeof(error_text), "Unsupported D3D11 texture dimensions"); return 0;
     }
@@ -328,6 +351,7 @@ extern "C" int host_texture(int width, int height, const unsigned char *pixels) 
 }
 extern "C" uintptr_t host_texture_id() { return (uintptr_t)view; }
 extern "C" uintptr_t host_thumbnail_create(int width, int height, const unsigned char *pixels) {
+    if (graphics_lost) return 0;
     D3D11_TEXTURE2D_DESC description = {};
     description.Width = width; description.Height = height;
     description.MipLevels = description.ArraySize = description.SampleDesc.Count = 1;
@@ -337,29 +361,36 @@ extern "C" uintptr_t host_thumbnail_create(int width, int height, const unsigned
     D3D11_SUBRESOURCE_DATA initial = {pixels, static_cast<UINT>(width * 4), 0};
     ID3D11Texture2D *image = nullptr;
     ID3D11ShaderResourceView *image_view = nullptr;
-    if (FAILED(device->CreateTexture2D(&description, &initial, &image))) return 0;
-    HRESULT result = device->CreateShaderResourceView(image, nullptr, &image_view);
+    if (!checked(GRAPHICS_RESULT("CreateThumbnailTexture", device->CreateTexture2D(&description, &initial, &image)), "CreateThumbnailTexture")) return 0;
+    HRESULT result = GRAPHICS_RESULT("CreateThumbnailView", device->CreateShaderResourceView(image, nullptr, &image_view));
     image->Release();
-    return SUCCEEDED(result) ? reinterpret_cast<uintptr_t>(image_view) : 0;
+    return checked(result, "CreateThumbnailView") ? reinterpret_cast<uintptr_t>(image_view) : 0;
 }
 extern "C" void host_thumbnail_release(uintptr_t id) {
     reinterpret_cast<ID3D11ShaderResourceView *>(id)->Release();
+}
+extern "C" unsigned host_close_graphics() {
+    // The DX11 backend tears down ImGui platform windows as well. Reinitialize
+    // both backends on reopen so the main viewport has its Win32 state again.
+    if (renderer_ready) ImGui_ImplDX11_Shutdown();
+    if (platform_ready) ImGui_ImplWin32_Shutdown();
+    renderer_ready = platform_ready = false;
+    host_texture_release();
+    if (immediate && device && device->GetDeviceRemovedReason() == S_OK) immediate->Flush();
+    release(backbuffer); release(swapchain); release(immediate);
+    unsigned remaining = 0;
+    if (device) { remaining = device->Release(); device = nullptr; }
+    return remaining;
 }
 extern "C" unsigned host_close() {
     wake_window.store(nullptr);
     if (window) KillTimer(window, 1);
     if (window) DragAcceptFiles(window, FALSE);
-    if (renderer_ready) ImGui_ImplDX11_Shutdown();
-    if (platform_ready) ImGui_ImplWin32_Shutdown();
-    renderer_ready = platform_ready = false;
-    host_texture_release();
-    if (immediate) immediate->Flush();
-    release(backbuffer); release(swapchain); release(immediate);
-    unsigned remaining = 0;
-    if (device) { remaining = device->Release(); device = nullptr; }
+    unsigned remaining = host_close_graphics();
     if (window) { DestroyWindow(window); window = nullptr; }
     if (registered) { UnregisterClassW(window_class, GetModuleHandleW(nullptr)); registered = false; }
     dropped_path.clear(); drop_error = nullptr;
+    graphics_lost = false;
     return remaining;
 }
 extern "C" void host_fatal_message(const char *utf8) {
@@ -379,7 +410,10 @@ extern "C" int signal_wait(uintptr_t signal, unsigned timeout_ms) { return (int)
 extern "C" int signal_close(uintptr_t signal) { return CloseHandle((HANDLE)signal); }
 
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
-extern "C" void host_test_fail(const char *operation) { snprintf(test_failure, sizeof(test_failure), "%s", operation); }
+extern "C" void host_test_fail(const char *operation, uint32_t result) {
+    snprintf(test_failure, sizeof(test_failure), "%s", operation);
+    test_result = static_cast<HRESULT>(result);
+}
 extern "C" unsigned host_test_resources() {
     return (device ? 1 : 0) | (immediate ? 2 : 0) | (swapchain ? 4 : 0) |
            (backbuffer ? 8 : 0) | (texture ? 16 : 0) | (view ? 32 : 0) | (window ? 64 : 0);

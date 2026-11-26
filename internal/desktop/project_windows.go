@@ -84,18 +84,22 @@ func (v *Preview) requestProjectPicker(action projectAction) {
 		v.importedAudio.pendingOffset, _ = v.editorTimelinePosition()
 	}
 	if action == projectSave {
-		path := v.project.path
-		if path == "" {
-			path = v.Source().Path
-			path = strings.TrimSuffix(path, filepath.Ext(path)) + project.Extension
-		}
-		name = filepath.Base(path)
+		name = v.projectSaveName()
 	}
 	value := C.CString(name)
 	defer C.free(unsafe.Pointer(value))
 	if !v.startPicker(&filePicker{project: action, native: C.picker_create_project(C.host_window_handle(), C.project_picker_mode(action), value)}) {
 		v.project.status = "Cannot allocate project file picker."
 	}
+}
+
+func (v *Preview) projectSaveName() string {
+	path := v.project.path
+	if path == "" {
+		path = v.Source().Path
+		path = strings.TrimSuffix(path, filepath.Ext(path)) + project.Extension
+	}
+	return filepath.Base(path)
 }
 
 func (v *Preview) finishProjectPicker(action projectAction, status int, path, diagnostic string) {
@@ -262,6 +266,14 @@ func (v *Preview) saveProject(path string) {
 	if v.closing || v.project.task != nil || !v.controlsAvailable() || !v.selection.rangeValue.ready() {
 		return
 	}
+	document := v.projectDocument()
+	v.project.status = "Saving project…"
+	v.startProjectTask(func(ctx context.Context) projectResult {
+		return projectResult{path: path, saved: &document, err: project.Save(ctx, path, document)}
+	})
+}
+
+func (v *Preview) projectDocument() project.Document {
 	v.encoding.initialize()
 	v.syncTimeline()
 	s, e := v.Source(), &v.encoding
@@ -292,10 +304,7 @@ func (v *Preview) saveProject(path string) {
 			}
 		}
 	}
-	v.project.status = "Saving project…"
-	v.startProjectTask(func(ctx context.Context) projectResult {
-		return projectResult{path: path, saved: &document, err: project.Save(ctx, path, document)}
-	})
+	return document
 }
 
 // projectEdits returns the edit fields of the project document for the current state.

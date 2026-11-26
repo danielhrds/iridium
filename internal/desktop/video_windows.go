@@ -28,52 +28,54 @@ type VideoOptions struct {
 }
 
 type Preview struct {
-	player        *playback.Player
-	library       *playback.Library
-	renderer      *playback.Renderer
-	texture       *imgui.TextureRef
-	state         playback.State
-	failure       error
-	width, height int
-	ready         bool
-	submitted     bool
-	suspended     bool
-	stopped       bool
-	started       bool
-	playing       bool
-	frames        uint64
-	options       VideoOptions
-	source        *source.Loader
-	pendingPath   string
-	retiring      bool
-	wantDialog    bool
-	picker        *filePicker
-	project       projectControls
-	closing       bool
-	importError   string
-	seekPosition  float32
-	seekTarget    time.Duration
-	scrubbing     bool
-	seekResume    bool
-	seekFinish    uint64
-	sequence      sequencePlayback
-	sequenceStep  sequenceStep
-	importedAudio importedAudioControls
-	selection     selectionControls
-	segments      segmentControls
-	cuts          cutControls
-	trim          trimControls
-	encoding      encodeControls
-	timeline      timelineControls
-	thumbnails    thumbnailControls
-	waveforms     waveformControls
-	layout        editorLayout
-	crop          cropControls
-	frame         frameControls
-	queue         queueControls
-	encoders      encoderSupportControls
-	preferences   *preferences.Worker
-	shortcuts     shortcutControls
+	player             *playback.Player
+	library            *playback.Library
+	renderer           *playback.Renderer
+	texture            *imgui.TextureRef
+	state              playback.State
+	failure            error
+	width, height      int
+	ready              bool
+	submitted          bool
+	suspended          bool
+	stopped            bool
+	started            bool
+	playing            bool
+	frames             uint64
+	deviceRecovery     *deviceRecovery
+	nextDeviceRecovery time.Time
+	options            VideoOptions
+	source             *source.Loader
+	pendingPath        string
+	retiring           bool
+	wantDialog         bool
+	picker             *filePicker
+	project            projectControls
+	closing            bool
+	importError        string
+	seekPosition       float32
+	seekTarget         time.Duration
+	scrubbing          bool
+	seekResume         bool
+	seekFinish         uint64
+	sequence           sequencePlayback
+	sequenceStep       sequenceStep
+	importedAudio      importedAudioControls
+	selection          selectionControls
+	segments           segmentControls
+	cuts               cutControls
+	trim               trimControls
+	encoding           encodeControls
+	timeline           timelineControls
+	thumbnails         thumbnailControls
+	waveforms          waveformControls
+	layout             editorLayout
+	crop               cropControls
+	frame              frameControls
+	queue              queueControls
+	encoders           encoderSupportControls
+	preferences        *preferences.Worker
+	shortcuts          shortcutControls
 
 	appearance       preferences.Appearance
 	textScalePending bool
@@ -129,6 +131,16 @@ func (v *Preview) fail(err error) {
 		}
 	}
 }
+func (v *Preview) failVideo(err error, creating bool) {
+	var creatingRenderer C.int
+	if creating {
+		creatingRenderer = 1
+	}
+	if C.host_check_video_device(creatingRenderer) != 0 {
+		err = nativeError()
+	}
+	v.fail(err)
+}
 func (v *Preview) releaseVideo() {
 	if v.renderer != nil {
 		v.renderer.Close()
@@ -180,11 +192,17 @@ func (v *Preview) update(skip bool) {
 	v.syncPreviewAudio()
 	v.updateImportedAudio(time.Now())
 	if v.state.Error != "" {
-		v.fail(errors.New(v.state.Error))
+		v.failVideo(errors.New(v.state.Error), false)
 	}
 	if v.failure != nil {
+		if C.host_graphics_lost() != 0 {
+			return
+		}
 		if v.renderer != nil {
-			rendered, _ := v.renderer.Render(0, false, true)
+			rendered, err := v.renderer.Render(0, false, true)
+			if err != nil {
+				C.host_check_video_device(0)
+			}
 			if rendered {
 				v.renderer.ReportSwap()
 			}
@@ -208,7 +226,7 @@ func (v *Preview) update(skip bool) {
 	if v.renderer == nil {
 		renderer, err := v.player.NewRenderer(uintptr(C.host_device()), uintptr(C.host_window_handle()))
 		if err != nil {
-			v.fail(err)
+			v.failVideo(err, true)
 			return
 		}
 		v.renderer = renderer
@@ -231,6 +249,9 @@ func (v *Preview) update(skip bool) {
 		dirty = true
 	}
 	discard := skip || v.texture == nil || v.sequenceStep.move != 0
+	if recovery := v.deviceRecovery; recovery != nil {
+		discard = v.waitingForRecoveryFrame(recovery) || discard
+	}
 	trace := previewComposition
 	var renderStart uint64
 	if previewCompositionEnabled && trace != nil {
@@ -243,7 +264,7 @@ func (v *Preview) update(skip bool) {
 	}
 	v.suspended = discard
 	if err != nil {
-		v.fail(err)
+		v.failVideo(err, false)
 		return
 	}
 	if rendered {
@@ -258,9 +279,16 @@ func (v *Preview) update(skip bool) {
 	}
 }
 func (v *Preview) presented() {
-	if v.submitted {
+	submitted := v.submitted
+	if submitted {
 		v.renderer.ReportSwap()
 		v.submitted = false
+	}
+	if recovery := v.deviceRecovery; recovery != nil {
+		if recovery.media == "" || submitted {
+			v.finishDeviceRecovery(recovery)
+		}
+		return
 	}
 	if v.ready && v.state.Loaded && !v.playing {
 		if v.project.startPaused && (v.state.AudioEdit < v.timeline.audioRequest || v.player.Moving()) {
@@ -280,6 +308,10 @@ func (v *Preview) presented() {
 func (v *Preview) Draw() {
 	if !v.controlsAvailable() {
 		v.crop.drag = cropGesture{}
+	}
+	if v.deviceRecovery != nil && !v.ready && v.deviceRecovery.media != "" {
+		imgui.TextUnformatted("Restoring preview…")
+		return
 	}
 	if v.retiring || v.pendingPath != "" {
 		imgui.TextUnformatted("Loading video...")
@@ -388,7 +420,13 @@ func (v *Preview) close() (err error) {
 	if v.player != nil {
 		v.player.Stop()
 	}
+stopPlayback:
 	for v.player != nil {
+		select {
+		case <-v.player.Done():
+			break stopPlayback
+		default:
+		}
 		s := v.player.Snapshot()
 		if !s.Ready || (s.Idle && !s.Video) {
 			break

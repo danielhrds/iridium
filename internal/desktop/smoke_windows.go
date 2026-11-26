@@ -8,8 +8,9 @@ package desktop
 #include <stdlib.h>
 #include "native_windows.h"
 #include "smoke_windows.h"
-void host_test_fail(const char *operation);
+void host_test_fail(const char *operation, uint32_t result);
 unsigned host_test_resources(void);
+int host_test_recovery_dialog(void);
 */
 import "C"
 
@@ -135,16 +136,31 @@ func smokeReleaseTexture() { C.host_texture_release() }
 func smokeWake()           { C.host_wake() }
 
 const (
-	smokeUIResources    uint32 = 1 | 2 | 4 | 8 | 64 // Device, context, swapchain, backbuffer, HWND.
-	smokeVideoResources uint32 = 16 | 32            // Texture and SRV.
+	smokeWindowResource uint32 = 64
+	smokeUIResources    uint32 = 1 | 2 | 4 | 8 | smokeWindowResource // Device, context, swapchain, backbuffer, HWND.
+	smokeVideoResources uint32 = 16 | 32                             // Texture and SRV.
 )
 
-func smokeDevice() uintptr   { return uintptr(C.host_device()) }
-func smokeResources() uint32 { return uint32(C.host_test_resources()) }
+func smokeDevice() uintptr      { return uintptr(C.host_device()) }
+func smokeResources() uint32    { return uint32(C.host_test_resources()) }
+func smokeRecoveryDialog() bool { return C.host_test_recovery_dialog() != 0 }
+func smokeCreateThumbnail() bool {
+	pixel := [4]C.uchar{0, 0, 0, 255}
+	id := C.host_thumbnail_create(1, 1, &pixel[0])
+	if id == 0 {
+		return false
+	}
+	C.host_thumbnail_release(id)
+	return true
+}
 func smokeFailGraphics(operation string) {
+	smokeFailGraphicsWith(operation, 0x887a0005)
+}
+
+func smokeFailGraphicsWith(operation string, result uint32) {
 	name := C.CString(operation)
 	defer C.free(unsafe.Pointer(name))
-	C.host_test_fail(name)
+	C.host_test_fail(name, C.uint32_t(result))
 }
 func smokeSignal() uintptr         { return uintptr(C.signal_create()) }
 func smokeSet(signal uintptr) bool { return C.signal_set(C.uintptr_t(signal)) != 0 }
