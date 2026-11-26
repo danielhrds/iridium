@@ -67,19 +67,11 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 		mode = "Average bitrate"
 	}
 	if selected, ok := choice("Rate control", mode, rateControls); ok {
-		e.limitSize = selected == "Maximum file size"
-		if !e.limitSize {
-			e.profile.RateControl = reencode.Quality
-			if e.profile.Hardware() {
-				e.profile.RateControl = reencode.ConstantQP
-			}
-			if selected == "Average bitrate" {
-				e.profile.RateControl = reencode.AverageBitrate
-				if e.profile.VideoKbps == 0 {
-					e.profile.VideoKbps = 6000
-				}
-			}
+		control := reencode.Quality
+		if selected == "Average bitrate" {
+			control = reencode.AverageBitrate
 		}
+		e.setRateControl(selected == "Maximum file size", control)
 		changed, manual = true, true
 	}
 	if !e.limitSize && !e.profile.Hardware() {

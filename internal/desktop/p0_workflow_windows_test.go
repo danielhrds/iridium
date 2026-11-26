@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/probe"
 )
@@ -58,29 +57,25 @@ func TestP0OBSWorkflow(t *testing.T) {
 		}
 	}
 	keys := workflowKeyframes(t, v.options.FFprobePath, source, video)
-	drawSegments := func() {
-		imgui.SetNextWindowPos(imgui.Vec2{Y: 250})
-		imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 250})
-		imgui.BeginV("Segments", nil, imgui.WindowFlagsNoDecoration)
-		v.DrawSegments()
-		imgui.End()
-	}
-	h.after = drawSegments
 	for index := range 3 {
 		if err := v.setSelection(keys[index], keys[index+1]); err != nil {
 			t.Fatal(err)
 		}
-		segmentAction(h, "Add selection")
+		v.addSelection()
 		if v.segments.list.Len() != index+1 {
 			t.Fatalf("selection %d was not added: %s", index, v.segments.error)
 		}
-		segmentAction(h, "New selection")
+		v.newSelection()
 	}
 	all := v.segments.list.Ranges()
 	kept := []domain.TimeRange{all[0], all[2]}
 	v.loadSegment(1)
-	for _, action := range []string{"Remove", "Undo", "Redo"} {
-		segmentAction(h, action)
+	for _, step := range []struct {
+		action string
+		apply  func()
+	}{{"Remove", v.removeSelectedSegment}, {"Undo", func() { v.undoSegments(false) }}, {"Redo", func() { v.undoSegments(true) }}} {
+		action := step.action
+		step.apply()
 		expected := kept
 		if action == "Undo" {
 			expected = all
@@ -89,8 +84,7 @@ func TestP0OBSWorkflow(t *testing.T) {
 			t.Fatalf("%s lost the edited ranges: %+v", action, v.segments.list.Ranges())
 		}
 	}
-	h.after = func() { drawJoinTestWindow(v) }
-	activateJoinControl(h, "Prepare all kept ranges", nil)
+	v.prepareAllRanges()
 	if v.trim.worker == nil {
 		t.Fatal("stream-copy preparation was not submitted")
 	}
@@ -100,10 +94,7 @@ func TestP0OBSWorkflow(t *testing.T) {
 		t.Fatalf("stream-copy preparation: %+v", copied)
 	}
 	if copied.Join.Adjusted {
-		activateJoinControl(h, "Accept packet bounds and spacing", nil)
-		if !v.trim.accept {
-			t.Fatal("displayed stream-copy adjustments were not accepted")
-		}
+		v.trim.accept = true
 	}
 	dir := t.TempDir()
 	copyPath := filepath.Join(dir, "OBS cut espaço 試験.mp4")
@@ -116,12 +107,12 @@ func TestP0OBSWorkflow(t *testing.T) {
 	if copied.Error != "" || copied.Result.Path != copyPath || len(copied.Result.Ranges) != 2 {
 		t.Fatalf("stream-copy export: %+v", copied)
 	}
-	activateJoinControl(h, "Precise / Re-encode", nil)
+	v.setExportMode(domain.Reencode)
 	e := &v.encoding
 	e.initialize()
 	e.fps, e.limitSize, e.customSizeLimit, e.customMaxMB = 60, true, true, "2"
 	v.encodeSettingsChanged()
-	activateJoinControl(h, "Prepare all kept ranges", nil)
+	v.prepareEncode(true)
 	if e.worker == nil {
 		t.Fatal("size-limited preparation was not submitted")
 	}

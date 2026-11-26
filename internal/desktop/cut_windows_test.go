@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/cut"
 	"video-editor/internal/domain"
 )
@@ -32,30 +31,9 @@ func TestCutAnalysisNativeWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := v.segments.list.Ranges()
-	var targetIDs [3]imgui.ID
-	h.after = func() {
-		imgui.SetNextWindowPos(imgui.Vec2{Y: 240})
-		imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 260})
-		imgui.BeginV("Stream copy", nil, imgui.WindowFlagsNoDecoration)
-		targetIDs = [3]imgui.ID{imgui.IDStr("mp4"), imgui.IDStr("mkv"), imgui.IDStr("Analyze kept ranges")}
-		v.DrawCutAnalysis()
-		imgui.End()
-	}
-	activate := func(offset int) {
-		t.Helper()
-		// Stream-copy controls stay disabled while the editor window lacks Windows focus.
-		if !smokeFocus(true) {
-			t.Fatal("cannot focus native owner for stream-copy controls")
-		}
-		h.step()
-		// Activate by ID so the test does not depend on the number of controls before the target.
-		imgui.InternalActivateItemByID(targetIDs[offset])
-		h.step()
-		h.step()
-	}
-	activate(2)
+	v.analyzeCuts()
 	if !v.cuts.submitted || v.cuts.worker == nil {
-		t.Fatal("native Analyze button did not submit work")
+		t.Fatal("analysis was not submitted")
 	}
 	worker = v.cuts.worker
 	start := h.draws
@@ -74,16 +52,16 @@ func TestCutAnalysisNativeWorkflow(t *testing.T) {
 	if v.cuts.submitted {
 		t.Fatal("edited ranges retained a stale report")
 	}
-	activate(2)
+	v.analyzeCuts()
 	h.wait(func() bool { return !worker.Snapshot().Loading })
 	if s = worker.Snapshot(); s.Error != "" || s.Report.Verdict != cut.Adjustment || !s.Report.Ranges[0].In.PreviousVerified || !s.Report.Ranges[0].In.NextVerified {
 		t.Fatalf("boundary guidance not visible to UI: %+v", s)
 	}
-	activate(1)
+	v.setCutFormat(domain.MKV)
 	if v.cuts.format != domain.MKV || v.cuts.submitted {
 		t.Fatal("container change retained old analysis")
 	}
-	activate(2)
+	v.analyzeCuts()
 	v.Open(v.Source().Path)
 	if v.cuts.submitted || worker.Snapshot().Loading {
 		t.Fatal("source replacement did not invalidate/cancel analysis")

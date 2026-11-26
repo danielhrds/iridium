@@ -364,3 +364,18 @@ func TestOBSSeekResponsiveness(t *testing.T) {
 	}
 	t.Logf("32 alternating OBS seeks; UI draws while busy=%d; longest draw including message wait/Present=%s; final=%s; decoder=%s; drops=%d", busyDraws, maximum, v.state.Position, v.state.Decoder, v.state.Drops)
 }
+
+type timelineTestMouse struct {
+	position imgui.Vec2
+	down     bool
+}
+
+func newTimelineTestMouse(h *transportHarness) *timelineTestMouse {
+	mouse := &timelineTestMouse{}
+	io := imgui.CurrentIO()
+	h.input = func() {
+		io.AddMousePosEvent(mouse.position.X, mouse.position.Y)
+		io.AddMouseButtonEvent(int32(imgui.MouseButtonLeft), mouse.down)
+	}
+	return mouse
+}

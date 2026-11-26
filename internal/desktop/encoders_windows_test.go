@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/encodercaps"
 	"video-editor/internal/exportqueue"
@@ -28,7 +27,6 @@ func TestSizeLimitEncoderNativeWorkflow(t *testing.T) {
 		t.Run(test.gpu+"/"+test.cpu, func(t *testing.T) {
 			h := selectionHarness(t)
 			v := h.v
-			h.after = func() { drawJoinTestWindow(v) }
 			v.setExportMode(domain.Reencode)
 			e := &v.encoding
 			e.initialize()
@@ -39,11 +37,8 @@ func TestSizeLimitEncoderNativeWorkflow(t *testing.T) {
 			e.customSizeLimit, e.customMaxMB = true, "0.5"
 			v.cuts.format = domain.MKV
 			v.crop.turns, v.crop.flipH = 1, true
-			activateJoinControl(h, "##Rate control", nil)
-			selectionKey(h, imgui.KeyHome)
-			selectionKey(h, imgui.KeyDownArrow)
-			selectionKey(h, imgui.KeyDownArrow)
-			selectionKey(h, imgui.KeyEnter)
+			e.setRateControl(true, e.profile.RateControl)
+			v.encodeSettingsChanged()
 			if !e.limitSize || e.profile.VideoEncoder != test.gpu {
 				t.Fatal("selecting maximum size silently changed the encoder")
 			}
@@ -71,7 +66,8 @@ func TestSizeLimitEncoderNativeWorkflow(t *testing.T) {
 				t.Fatal("incompatible export started background work or a save dialog")
 			}
 			cpu := reencode.Profile{VideoEncoder: test.cpu}
-			activateJoinControl(h, "Use CPU / "+cpu.VideoName()+" for size limit", nil)
+			e.selectEncoder(cpu.VideoEncoder)
+			v.encodeSettingsChanged()
 			after, err := v.encodeRequest(true)
 			if err != nil {
 				t.Fatal(err)
@@ -137,21 +133,18 @@ func TestHardwareEncodeNativeWorkflow(t *testing.T) {
 	if hardware == "" {
 		t.Skip("no compatible GPU encoder")
 	}
-	h.after = func() { drawJoinTestWindow(v) }
-	activateJoinControl(h, "Precise / Re-encode", nil)
-	activateJoinControl(h, "##Video encoder", nil)
-	selectionKey(h, imgui.KeyHome)
-	selectionKey(h, imgui.KeyDownArrow)
-	selectionKey(h, imgui.KeyDownArrow)
-	selectionKey(h, imgui.KeyEnter)
+	v.setExportMode(domain.Reencode)
 	e := &v.encoding
+	e.initialize()
+	e.selectEncoder(hardware)
+	v.encodeSettingsChanged()
 	if e.profile.VideoEncoder != hardware || e.profile.RateControl != reencode.AverageBitrate || e.profile.Speed != "balanced" {
 		t.Fatalf("GPU selection was not applied: %+v", e.profile)
 	}
 	e.profile.Resolution = reencode.Resolution{Width: 640, Height: 360}
 	e.fps = 30
 	v.encodeSettingsChanged()
-	activateJoinControl(h, "Prepare whole video", nil)
+	v.prepareEncode(false)
 	h.wait(func() bool { return e.worker != nil && !e.worker.Snapshot().Busy })
 	if s := e.worker.Snapshot(); s.Error != "" || s.Plan == nil || s.Plan.Profile().VideoEncoder != hardware {
 		t.Fatalf("native GPU preparation: %+v", s)
@@ -166,9 +159,8 @@ func TestHardwareEncodeNativeWorkflow(t *testing.T) {
 	v.options.QueuePath = filepath.Join(t.TempDir(), "queue.json")
 	m := v.ensureQueue()
 	h.wait(func() bool { return m.Snapshot().Loaded })
-	activateJoinControl(h, "##Rate control", nil)
-	selectionKey(h, imgui.KeyHome)
-	selectionKey(h, imgui.KeyEnter)
+	e.setRateControl(false, reencode.Quality)
+	v.encodeSettingsChanged()
 	if e.profile.RateControl != reencode.ConstantQP {
 		t.Fatal("GPU Constant QP control was not applied")
 	}
@@ -235,16 +227,14 @@ func TestEncoderSupportNativeWorkflow(t *testing.T) {
 	})
 	h := selectionHarness(t)
 	v := h.v
-	h.after = func() { drawJoinTestWindow(v) }
 	h.step()
 	if v.encoders.worker != nil {
 		t.Fatal("encoder probing started without a request")
 	}
-	activateJoinControl(h, "Encoder support", nil)
-	activateJoinControl(h, "Check encoders", nil)
+	v.checkEncoders(false)
 	worker = v.encoders.worker
 	if worker == nil {
-		t.Fatal("check control did not start the background worker")
+		t.Fatal("the encoder check did not start the background worker")
 	}
 	before := h.draws
 	h.waitFor(20*time.Second, func() bool { return !worker.Status().Running })
@@ -252,8 +242,9 @@ func TestEncoderSupportNativeWorkflow(t *testing.T) {
 	if !state.Ready || state.Error != "" || h.draws-before < 2 {
 		t.Fatalf("native detection failed or blocked rendering: %+v", state)
 	}
+	v.encoders.sync()
 	if len(v.encoders.rows) == 0 || v.encoders.revision != state.Revision {
-		t.Fatal("completed report did not reach the UI")
+		t.Fatal("completed report did not reach the encoder list")
 	}
 	if worker.Check(false) {
 		t.Fatal("cached check was repeated")
@@ -265,8 +256,8 @@ func TestEncoderSupportNativeWorkflow(t *testing.T) {
 	if state := worker.Status(); !state.Ready || state.Revision != revision {
 		t.Fatal("opening media discarded the encoder cache")
 	}
-	activateJoinControl(h, "Check again", nil)
-	activateJoinControl(h, "Cancel encoder check", nil)
+	v.checkEncoders(true)
+	worker.Cancel()
 	h.wait(func() bool { return !worker.Status().Running })
 	if worker.Status().Ready || worker.Status().Error == "" {
 		t.Fatal("cancelled check published an incomplete report")

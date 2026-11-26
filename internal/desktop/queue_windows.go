@@ -364,21 +364,13 @@ func (v *Preview) drawQueue() {
 			imgui.EndDisabled()
 			imgui.BeginDisabledV(selected.State != exportqueue.Pending && selected.State != exportqueue.Running || selected.ID == state.RunningID && state.Cancelling)
 			if imgui.Button("Cancel job") {
-				if m.Cancel(selected.ID) {
-					q.error = ""
-				}
+				v.cancelQueueJob(selected.ID)
 			}
 			imgui.EndDisabled()
 			imgui.SameLine()
 			imgui.BeginDisabledV(selected.State != exportqueue.Failed && selected.State != exportqueue.Cancelled)
 			if imgui.Button("Retry job") {
-				id, err := m.Retry(selected.ID)
-				if err != nil {
-					q.error = err.Error()
-				} else {
-					q.error = ""
-					v.selectQueueJob(id)
-				}
+				v.retryQueueJob(selected.ID)
 			}
 			imgui.EndDisabled()
 			imgui.TextDisabled("Retry adds a new attempt at the end with the same settings and destination.")
@@ -411,4 +403,21 @@ func (v *Preview) drawQueue() {
 		}
 	}
 	imgui.End()
+}
+
+func (v *Preview) cancelQueueJob(id uint64) {
+	if v.queue.manager.Cancel(id) {
+		v.queue.error = ""
+	}
+}
+
+// retryQueueJob adds a new attempt for id and selects it.
+func (v *Preview) retryQueueJob(id uint64) {
+	retry, err := v.queue.manager.Retry(id)
+	if err != nil {
+		v.queue.error = err.Error()
+		return
+	}
+	v.queue.error = ""
+	v.selectQueueJob(retry)
 }

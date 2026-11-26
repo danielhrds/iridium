@@ -36,10 +36,9 @@ func TestTrimNativeWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.segments.selected = 0
-	h.after = func() { drawJoinTestWindow(v) }
-	activateJoinControl(h, "Prepare selected range", nil)
+	v.prepareTrim()
 	if v.trim.worker == nil {
-		t.Fatal("Prepare control did not start planning")
+		t.Fatal("preparing the selected range did not start planning")
 	}
 	worker = v.trim.worker
 	before := h.draws
@@ -85,7 +84,7 @@ func TestTrimNativeWorkflow(t *testing.T) {
 }
 
 func TestAutomaticSelectionEditInvalidatesPreparedTrim(t *testing.T) {
-	h := segmentsHarness(t)
+	h := selectionHarness(t)
 	v := h.v
 	v.options.FFmpegPath = os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
 	h.wait(func() bool { return !v.Source().Loading && v.Source().Error == "" })
@@ -98,17 +97,17 @@ func TestAutomaticSelectionEditInvalidatesPreparedTrim(t *testing.T) {
 	if s := v.trim.worker.Snapshot(); s.Error != "" || s.Plan == nil {
 		t.Fatalf("could not prepare the original range: %+v", s)
 	}
-	segmentText(h, selectionOut, "00:00:05.000")
+	v.setSelectionEdge(selectionOut, 5*time.Second)
 	if _, end := v.segments.list.At(0); end != 5*time.Second || v.trim.worker.Snapshot().Plan != nil {
 		t.Fatal("automatic edit left the previous export plan usable")
 	}
-	segmentText(h, selectionOut, "00:00:06.000")
+	v.setSelectionEdge(selectionOut, 6*time.Second)
 	v.prepareTrim()
 	h.wait(func() bool { return !v.trim.worker.Snapshot().Busy })
 	if v.trim.worker.Snapshot().Plan == nil {
 		t.Fatal("restored range did not prepare")
 	}
-	segmentAction(h, "New selection")
+	v.newSelection()
 	h.step()
 	if v.segments.selected != -1 || v.trim.worker.Snapshot().Plan != nil {
 		t.Fatal("starting a new selection retained the selected range's export plan")

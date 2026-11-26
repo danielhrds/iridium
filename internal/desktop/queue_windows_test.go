@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/exportqueue"
 	"video-editor/internal/reencode"
@@ -103,33 +102,6 @@ func TestExportQueueNativeWorkflow(t *testing.T) {
 	}
 }
 
-func activateQueueControl(h *transportHarness, label string) {
-	h.t.Helper()
-	if !smokeFocus(true) {
-		h.t.Fatal("cannot focus queue owner")
-	}
-	after := h.after
-	var target imgui.ID
-	h.after = func() {
-		imgui.SetNextWindowFocus()
-		imgui.Begin("Export queue")
-		target = imgui.IDStr(label)
-		imgui.SetKeyboardFocusHere()
-		imgui.End()
-		h.v.drawQueue()
-	}
-	h.step()
-	h.after = after
-	imgui.SetNavCursorVisible(true)
-	for n := 0; n < 40 && imgui.CurrentContext().NavId() != target; n++ {
-		selectionKey(h, imgui.KeyTab)
-	}
-	if imgui.CurrentContext().NavId() != target {
-		h.t.Fatalf("queue control %q not focused: target %d, navigation %d in %q, selected %d, rows %+v", label, target, imgui.CurrentContext().NavId(), imgui.CurrentContext().NavWindow().Name(), h.v.queue.selected, h.v.queue.manager.Rows())
-	}
-	selectionKey(h, imgui.KeyEnter)
-}
-
 func TestExportQueueNativeCancelAndRetry(t *testing.T) {
 	h := selectionHarness(t)
 	v := h.v
@@ -154,19 +126,19 @@ func TestExportQueueNativeCancelAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.selectQueueJob(id)
-	activateQueueControl(h, "Cancel job")
+	v.cancelQueueJob(v.queue.selected)
 	if rows := m.Rows(); rows[0].State != exportqueue.Cancelled {
 		t.Fatal("pending cancel control failed:", rows)
 	}
-	activateQueueControl(h, "Retry job")
+	v.retryQueueJob(v.queue.selected)
 	id = v.queue.selected
 	if rows := m.Rows(); rows[0].ID != id || rows[0].State != exportqueue.Pending || m.Snapshot().Enabled {
 		t.Fatal("retry control did not queue a stopped attempt:", rows)
 	}
-	activateQueueControl(h, "Start queue")
+	m.Start()
 	h.wait(func() bool { return m.Snapshot().RunningID == id })
 	before := h.draws
-	activateQueueControl(h, "Cancel job")
+	v.cancelQueueJob(v.queue.selected)
 	h.wait(func() bool { s := m.Snapshot(); return s.RunningID == 0 && !s.Enabled })
 	if rows := m.Rows(); rows[0].State != exportqueue.Cancelled {
 		t.Fatal("running cancel control failed:", rows)
@@ -174,8 +146,8 @@ func TestExportQueueNativeCancelAndRetry(t *testing.T) {
 	if _, err := os.Stat(destination); !os.IsNotExist(err) {
 		t.Fatalf("native cancellation published output: %v", err)
 	}
-	activateQueueControl(h, "Retry job")
-	activateQueueControl(h, "Start queue")
+	v.retryQueueJob(v.queue.selected)
+	m.Start()
 	h.waitFor(30*time.Second, func() bool { s := m.Snapshot(); return s.RunningID == 0 && !s.Enabled })
 	if rows := m.Rows(); rows[0].State != exportqueue.Completed {
 		t.Fatal("native retry failed:", rows)

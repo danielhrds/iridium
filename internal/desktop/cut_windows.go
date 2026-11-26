@@ -125,11 +125,7 @@ func (v *Preview) DrawCutAnalysis() {
 	}
 	for _, format := range []domain.Container{domain.MP4, domain.MKV} {
 		if imgui.RadioButtonBool(string(format), v.cuts.format == format) && focused {
-			v.cuts.format = format
-			v.resetCutAnalysis()
-			v.resetTrim()
-			v.encodeSettingsChanged()
-			v.rememberExportPreferences()
+			v.setCutFormat(format)
 		}
 		imgui.SameLine()
 	}
@@ -142,6 +138,14 @@ func (v *Preview) DrawCutAnalysis() {
 	}
 	imgui.TextDisabled("Size limits and FPS changes require Precise / Re-encode.")
 	v.drawStreamCopyAnalysis(focused)
+}
+
+func (v *Preview) setCutFormat(format domain.Container) {
+	v.cuts.format = format
+	v.resetCutAnalysis()
+	v.resetTrim()
+	v.encodeSettingsChanged()
+	v.rememberExportPreferences()
 }
 
 func (v *Preview) drawStreamCopyAnalysis(focused bool) {

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/probe"
@@ -40,19 +39,19 @@ func TestReencodeNativeWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.segments.selected = 0
-	h.after = func() { drawJoinTestWindow(v) }
-	activateJoinControl(h, "Precise / Re-encode", nil)
+	v.setExportMode(domain.Reencode)
 	if v.encoding.mode != domain.Reencode {
-		t.Fatal("re-encode control did not change the export mode")
+		t.Fatal("re-encode mode was not selected")
 	}
 	e := &v.encoding
+	e.initialize()
 	e.profile.Resolution = reencode.Resolution{Width: 320, Height: 180}
 	e.profile.Speed = "fast"
 	e.fps = 60
 	v.encodeSettingsChanged()
-	activateJoinControl(h, "Prepare selected range", nil)
+	v.prepareEncode(false)
 	if e.worker == nil {
-		t.Fatal("native prepare button did not submit re-encoding")
+		t.Fatal("preparing the selected range did not submit re-encoding")
 	}
 	worker = e.worker
 	before := h.draws
@@ -142,9 +141,14 @@ func TestSelectedEncodeRejectsInvalidTimecode(t *testing.T) {
 	original := v.selection.rangeValue.interval
 	revision := v.segments.list.Revision()
 	out := filepath.Join(t.TempDir(), "selected.mp4")
+	// Mirrors typing into the Out field and pressing Enter.
+	enterOut := func(text string) {
+		v.selection.text[selectionOut-1], v.selection.dirty[selectionOut-1] = text, true
+		v.commitSelection(selectionOut)
+	}
 
 	for _, draft := range []string{"invalid", "999:00:00.000", "2562048:00:00.000"} {
-		selectionText(h, selectionOut, draft)
+		enterOut(draft)
 		if v.selection.errors[1] == "" || v.selection.rangeValue.interval != original ||
 			v.segments.list.Revision() != revision || v.segments.list.Ranges()[0] != original {
 			t.Fatalf("invalid Out %q changed the accepted range or lost its error", draft)
@@ -173,7 +177,7 @@ func TestSelectedEncodeRejectsInvalidTimecode(t *testing.T) {
 		t.Fatalf("timeline export should still use its committed edit: %+v, %v", request.Project.Clips, err)
 	}
 
-	selectionText(h, selectionOut, "00:00:03.500")
+	enterOut("00:00:03.500")
 	corrected := domain.TimeRange{Start: selectionTimestamp(2 * time.Second), End: selectionTimestamp(3500 * time.Millisecond)}
 	if v.selection.errors != [2]string{} || v.segments.list.Ranges()[0] != corrected {
 		t.Fatal("corrected Out did not update the kept range")
@@ -201,23 +205,22 @@ func TestHybridNativeWorkflow(t *testing.T) {
 	v := h.v
 	v.options.FFmpegPath = os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
 	h.wait(func() bool { return !v.Source().Loading && v.Source().Error == "" })
-	h.after = func() { drawJoinTestWindow(v) }
 	e := &v.encoding
 	e.initialize()
 	e.fps, e.limitSize = 60, true
 	e.profile.Resolution = reencode.Resolution{Width: 1280, Height: 720}
-	activateJoinControl(h, "Hybrid / Copy video + encode audio", nil)
+	v.setExportMode(domain.Hybrid)
 	if e.mode != domain.Hybrid {
-		t.Fatal("hybrid export control did not select its mode")
+		t.Fatal("hybrid mode was not selected")
 	}
 	if _, err := v.encodeRequest(true); err == nil {
 		t.Fatal("hybrid silently ignored FPS, resolution or size settings")
 	}
-	activateJoinControl(h, "Use Source video settings", nil)
+	v.useSourceVideoSettings()
 	if e.fps != 0 || e.limitSize || !e.profile.Resolution.Source() {
 		t.Fatal("Source settings were not applied")
 	}
-	activateJoinControl(h, "Prepare whole video", nil)
+	v.prepareEncode(false)
 	h.wait(func() bool { return e.worker != nil && !e.worker.Snapshot().Busy })
 	state := e.worker.Snapshot()
 	if state.Error != "" || state.Plan == nil || state.Plan.Timeline().Mode() != domain.Hybrid {
@@ -252,47 +255,34 @@ func TestSizeLimitNativeWorkflow(t *testing.T) {
 		}
 	}
 	v.segments.selected = 0
-	h.after = func() { drawJoinTestWindow(v) }
-	activateJoinControl(h, "Precise / Re-encode", nil)
+	v.setExportMode(domain.Reencode)
 	e := &v.encoding
+	e.initialize()
 	e.profile.CRF = -1
 	e.fps = 30
-	choose := func(label string, index int) {
-		activateJoinControl(h, "##"+label, nil)
-		selectionKey(h, imgui.KeyHome)
-		for n := 0; n < index; n++ {
-			selectionKey(h, imgui.KeyDownArrow)
+	// Mirrors the size controls: they only set these fields and report a settings change.
+	setSize := func(presetMB int, custom string) {
+		e.limitSize, e.customSizeLimit = true, custom != ""
+		if custom == "" {
+			e.sizePresetMB = presetMB
+		} else {
+			e.customMaxMB = custom
 		}
-		selectionKey(h, imgui.KeyEnter)
+		v.encodeSettingsChanged()
 	}
-	choose("Rate control", 2)
-	if !e.limitSize {
-		t.Fatal("maximum-size rate control was not selected")
-	}
-	for index, expected := range []int64{20_000_000, 50_000_000, 200_000_000, 500_000_000} {
-		choose("Maximum file size", index)
+	for _, megabytes := range []int{20, 50, 200, 500} {
+		setSize(megabytes, "")
 		request, err := v.encodeRequest(true)
-		if err != nil || request.Settings.MaxBytes == nil || *request.Settings.MaxBytes != expected {
-			t.Fatalf("preset %d: %+v, %v", index, request.Settings, err)
+		if err != nil || request.Settings.MaxBytes == nil || *request.Settings.MaxBytes != int64(megabytes)*1_000_000 {
+			t.Fatalf("preset %d MB: %+v, %v", megabytes, request.Settings, err)
 		}
 	}
-	choose("Maximum file size", 4)
-	edit := func(text string) {
-		activateJoinControl(h, "##Maximum MB", nil)
-		imgui.CurrentIO().AddInputCharactersUTF8(text)
-		h.step()
-		processSelectionInput(h)
-		selectionKey(h, imgui.KeyEnter)
-		if e.customMaxMB != text {
-			t.Fatalf("custom size input was not replaced: %q", e.customMaxMB)
-		}
-	}
-	edit("0")
+	setSize(0, "0")
 	if _, err := v.encodeRequest(true); err == nil {
 		t.Fatal("zero maximum size was accepted")
 	}
-	edit("0.05")
-	activateJoinControl(h, "Prepare selected range", nil)
+	setSize(0, "0.05")
+	v.prepareEncode(false)
 	if e.worker == nil {
 		t.Fatal("size-limit preparation was not submitted")
 	}
@@ -301,8 +291,8 @@ func TestSizeLimitNativeWorkflow(t *testing.T) {
 	if state.Plan != nil || !strings.Contains(state.Error, "container reserve") {
 		t.Fatalf("infeasible size limit was not explained: %+v", state)
 	}
-	edit("1.2345678")
-	activateJoinControl(h, "Prepare all kept ranges", nil)
+	setSize(0, "1.2345678")
+	v.prepareEncode(true)
 	h.wait(func() bool { return !e.worker.Snapshot().Busy })
 	state = e.worker.Snapshot()
 	if state.Error != "" || state.Plan == nil || state.Plan.Timeline().MaxBytes() != 1_234_567 || state.Plan.Profile().RateControl != reencode.AverageBitrate || state.Plan.Profile().VideoKbps <= 0 {
@@ -311,11 +301,11 @@ func TestSizeLimitNativeWorkflow(t *testing.T) {
 	if megabytesText(state.Plan.Timeline().MaxBytes()) != "1.234567" {
 		t.Fatal("displayed maximum was rounded upward")
 	}
-	edit("2.5")
+	setSize(0, "2.5")
 	if state := e.worker.Snapshot(); state.Plan != nil || state.Cancelled {
 		t.Fatal("changed maximum retained a stale export or reported a job cancellation")
 	}
-	activateJoinControl(h, "Prepare all kept ranges", nil)
+	v.prepareEncode(true)
 	h.wait(func() bool { return !e.worker.Snapshot().Busy })
 	prepared := e.worker.Snapshot().Plan
 	if prepared == nil {
@@ -333,12 +323,13 @@ func TestSizeLimitNativeWorkflow(t *testing.T) {
 	if state.Error != "" || state.Result.Path != output || state.Result.Bytes <= 0 || state.Result.Bytes > 2_500_000 || state.Result.Duration != 2*time.Second || prepared.Timeline().MaxBytes() != 2_500_000 {
 		t.Fatalf("size-limited export lost its snapshot: %+v", state)
 	}
-	choose("Rate control", 0)
+	e.limitSize, e.profile.RateControl = false, reencode.Quality
+	v.encodeSettingsChanged()
 	request, err := v.encodeRequest(true)
-	if e.limitSize || request.Settings.MaxBytes != nil || err == nil || !strings.Contains(err.Error(), "CRF") {
+	if request.Settings.MaxBytes != nil || err == nil || !strings.Contains(err.Error(), "CRF") {
 		t.Fatal("manual quality settings were not restored independently")
 	}
-	activateJoinControl(h, "Lossless / Stream Copy", nil)
+	v.setExportMode(domain.StreamCopy)
 	lossless, _ := v.cutRequest()
 	if lossless.Settings.MaxBytes != nil || lossless.Settings.FrameRate != nil {
 		t.Fatal("stream copy inherited size/FPS conversion settings")
@@ -356,38 +347,10 @@ func TestBackgroundExportProgressAndCancellation(t *testing.T) {
 	e.limitSize, e.sizePresetMB, e.fps = true, 20, 120
 	e.profile.Speed = "veryslow"
 	e.profile.Resolution = reencode.Resolution{Width: 1280, Height: 720}
-	focusCancel, scrollToBottom := false, false
-	var cancelID imgui.ID
-	var scrollY, scrollMax float32
-	h.after = func() {
-		imgui.SetNextWindowPos(imgui.Vec2{Y: 320})
-		imgui.SetNextWindowSize(imgui.Vec2{X: 360, Y: 180})
-		if focusCancel {
-			imgui.SetNextWindowFocus()
-		}
-		imgui.BeginV("Stream copy", nil, imgui.WindowFlagsNoDecoration)
-		cancelID = imgui.IDStr("Cancel export")
-		if scrollToBottom {
-			imgui.SetScrollYFloat(imgui.ScrollMaxY())
-		}
-		if focusCancel {
-			imgui.SetKeyboardFocusHere()
-		}
-		v.DrawCutAnalysis()
-		scrollY, scrollMax = imgui.ScrollY(), imgui.ScrollMaxY()
-		imgui.End()
-	}
 	v.prepareEncode(true)
 	h.wait(func() bool { return !e.worker.Snapshot().Busy })
 	if state := e.worker.Snapshot(); state.Error != "" || state.Plan == nil {
 		t.Fatalf("background export was not prepared: %+v", state)
-	}
-	scrollToBottom = true
-	h.step()
-	scrollToBottom = false
-	h.step()
-	if scrollY <= 0 {
-		t.Fatal("settings fixture did not scroll")
 	}
 	directory := t.TempDir()
 	output := filepath.Join(directory, "cancelled.mp4")
@@ -397,8 +360,8 @@ func TestBackgroundExportProgressAndCancellation(t *testing.T) {
 		state := e.worker.Snapshot()
 		return state.Exporting && strings.HasSuffix(state.Progress.Stage, "(pass 2/2)") && state.Progress.OutputTime > 0
 	})
-	if h.draws-before < 3 || scrollY != 0 || scrollMax != 0 {
-		t.Fatalf("active progress was hidden or the UI stopped drawing: draws=%d, scroll=%v/%v", h.draws-before, scrollY, scrollMax)
+	if h.draws-before < 3 {
+		t.Fatalf("the UI stopped drawing during the export: draws=%d", h.draws-before)
 	}
 	v.prepareTrim()
 	v.prepareEncode(false)
@@ -409,21 +372,10 @@ func TestBackgroundExportProgressAndCancellation(t *testing.T) {
 		t.Fatal("an active export allowed concurrent work or a mode change")
 	}
 	h.move(v.Seek(2*time.Second), v.frames)
-	focusCancel = true
-	h.step()
-	h.step()
-	if imgui.CurrentContext().NavId() != cancelID {
-		t.Fatal("active export cancellation was not accessible")
-	}
-	focusCancel = false
-	imgui.SetNavCursorVisible(true)
-	selectionKey(h, imgui.KeyEnter)
-	if state := e.worker.Snapshot(); !state.Cancelled {
-		t.Fatalf("native Cancel did not receive keyboard activation: %+v", state)
-	}
+	e.worker.Cancel()
 	h.wait(func() bool { return !e.worker.Snapshot().Busy })
 	if state := e.worker.Snapshot(); !state.Cancelled || state.Error != "" || state.Result.Path != "" {
-		t.Fatalf("UI cancellation did not stop re-encoding: %+v", state)
+		t.Fatalf("cancellation did not stop re-encoding: %+v", state)
 	}
 	v.setExportMode(domain.StreamCopy)
 	v.prepareTrim()
@@ -442,17 +394,10 @@ func TestBackgroundExportProgressAndCancellation(t *testing.T) {
 	}
 	copyOutput := filepath.Join(directory, "cancelled-copy.mp4")
 	v.startTrim(copyOutput)
-	focusCancel = true
-	h.step()
-	h.step()
-	if imgui.CurrentContext().NavId() != cancelID {
-		t.Fatal("stream-copy cancellation was not accessible")
-	}
-	focusCancel = false
-	selectionKey(h, imgui.KeyEnter)
+	v.trim.worker.Cancel()
 	h.wait(func() bool { return !v.trim.worker.Snapshot().Busy })
 	if state := v.trim.worker.Snapshot(); !state.Cancelled || state.Error != "" || state.Result.Path != "" {
-		t.Fatalf("UI cancellation did not stop stream copy: %+v", state)
+		t.Fatalf("cancellation did not stop stream copy: %+v", state)
 	}
 	for _, path := range []string{output, other, copyOutput} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {

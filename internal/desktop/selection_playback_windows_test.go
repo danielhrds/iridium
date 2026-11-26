@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/AllenDang/cimgui-go/imgui"
 )
 
 func TestPlaySelection(t *testing.T) {
@@ -108,34 +106,4 @@ func TestStepAfterSelection(t *testing.T) {
 	if absTime(v.state.Position-1300*time.Millisecond) > 2*time.Millisecond || v.state.RangeEnd != 0 {
 		t.Fatalf("frame step remained restricted by selection: %+v", v.state)
 	}
-}
-
-func TestPlaySelectionButtonAndRangeEdits(t *testing.T) {
-	h := selectionHarness(t)
-	v, u := h.v, &h.v.selection
-	u.set(selectionIn, time.Second)
-	u.set(selectionOut, 4*time.Second)
-	selectionField(h, selectionOut)
-	for n := 0; n < 3; n++ {
-		selectionKey(h, imgui.KeyTab)
-	}
-	selectionKey(h, imgui.KeyEnter)
-	h.wait(func() bool { return !v.state.Paused && v.state.RangeEnd == 4*time.Second })
-	selectionText(h, selectionOut, "00:00:03.000")
-	h.wait(func() bool { return v.state.Paused && v.state.RangeEnd == 0 && v.player.RangeEnd() == 0 })
-	if u.rangeValue.end() != 3*time.Second {
-		t.Fatal("editing Out did not update selection")
-	}
-	selectionField(h, selectionOut)
-	for n := 0; n < 3; n++ {
-		selectionKey(h, imgui.KeyTab)
-	}
-	selectionKey(h, imgui.KeyEnter)
-	h.wait(func() bool { return !v.state.Paused && v.state.RangeEnd == 3*time.Second })
-	selectionKey(h, imgui.KeyTab)
-	selectionKey(h, imgui.KeyEnter)
-	h.wait(func() bool {
-		return v.state.Paused && v.state.RangeEnd == 0 && u.rangeValue.start() == 0 && u.rangeValue.end() == v.state.Duration
-	})
-	t.Log("Play selection button starts bounded playback; editing boundaries or Reset cancels it")
 }

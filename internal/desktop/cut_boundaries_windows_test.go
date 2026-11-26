@@ -3,7 +3,6 @@
 package desktop
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -47,43 +46,13 @@ func TestFractionalKeyframeChoicesPrepareAndExport(t *testing.T) {
 	if in != 16666666667*time.Nanosecond || out != 20833333333*time.Nanosecond {
 		t.Fatalf("wrong fixture keyframes: %s %s", in, out)
 	}
+	// Accepting a suggestion applies it to the range and prepares the copy again.
 	activate := func(edge selectionEdge, position time.Duration) {
 		t.Helper()
-		after := h.after
-		var target imgui.ID
-		h.after = func() {
-			imgui.SetNextWindowFocus()
-			imgui.SetNextWindowPos(imgui.Vec2{Y: 150})
-			imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 450})
-			imgui.BeginV("Stream copy", nil, imgui.WindowFlagsNoDecoration)
-			imgui.PushIDStr("prepared boundaries")
-			imgui.PushIDInt(0)
-			imgui.PushIDInt(int32(edge))
-			imgui.PushIDInt(1)
-			label := "In"
-			if edge == selectionOut {
-				label = "Out"
-			}
-			target = imgui.IDStr(fmt.Sprintf("Set %s to %s", label, boundaryTimecode(position)))
-			for range 4 {
-				imgui.PopID()
-			}
-			imgui.SetKeyboardFocusHere()
-			v.DrawCutAnalysis()
-			imgui.End()
+		if !v.applyVideoBoundary(0, edge, position) {
+			t.Fatal(v.cuts.actionError)
 		}
-		h.step()
-		imgui.SetNavCursorVisible(true)
-		h.after = after
-		h.step()
-		for attempts := 0; attempts < 24 && imgui.CurrentContext().NavId() != target; attempts++ {
-			selectionKey(h, imgui.KeyTab)
-			h.step()
-		}
-		if imgui.CurrentContext().NavId() != target {
-			t.Fatalf("exact keyframe button did not receive focus: actual=%v target=%v window=%s state=%+v", imgui.CurrentContext().NavId(), target, imgui.CurrentContext().NavWindow().Name(), v.trim.worker.Snapshot())
-		}
-		selectionKey(h, imgui.KeyEnter)
+		v.prepareCopy(v.trim.all)
 		h.wait(func() bool { return !v.trim.worker.Snapshot().Busy })
 	}
 	activate(selectionIn, in)

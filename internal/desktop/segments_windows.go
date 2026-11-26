@@ -37,6 +37,41 @@ func (v *Preview) loadSegment(index int) {
 	}
 }
 
+// addSelection keeps the current In/Out selection as a new range and selects it.
+func (v *Preview) addSelection() bool {
+	u := &v.segments
+	if err := u.list.Add(v.selection.rangeValue.start(), v.selection.rangeValue.end(), v.selection.rangeValue.duration); err != nil {
+		u.error = err.Error()
+		return false
+	}
+	u.selected, u.error = u.list.Len()-1, ""
+	v.selectChangedSegment()
+	return true
+}
+
+// selectChangedSegment loads the selected range after the list changed.
+func (v *Preview) selectChangedSegment() {
+	u := &v.segments
+	u.selected = min(max(0, u.selected), u.list.Len()-1)
+	v.loadSegment(u.selected)
+	if u.selected >= 0 {
+		v.followSelectionEdge(selectionIn)
+	}
+}
+
+func (v *Preview) removeSelectedSegment() {
+	if v.segments.list.Remove(v.segments.selected) {
+		v.segments.error = ""
+		v.selectChangedSegment()
+	}
+}
+
+// newSelection detaches In/Out from the selected range so the next edit starts a new one.
+func (v *Preview) newSelection() {
+	v.segments.list.EndUpdate()
+	v.segments.selected, v.segments.error = -1, ""
+}
+
 func (v *Preview) DrawSegments() {
 	u := &v.segments
 	available := v.controlsAvailable() && v.state.HasDuration && v.selection.rangeValue.ready()
@@ -46,18 +81,12 @@ func (v *Preview) DrawSegments() {
 	imgui.BeginDisabledV(!available)
 	imgui.BeginDisabledV(v.selection.hasDraft() || u.selected >= 0)
 	if imgui.Button("Add selection") && focused {
-		if err := u.list.Add(v.selection.rangeValue.start(), v.selection.rangeValue.end(), v.selection.rangeValue.duration); err != nil {
-			u.error = err.Error()
-		} else {
-			u.selected, u.error = u.list.Len()-1, ""
-			changed = true
-		}
+		v.addSelection()
 	}
 	imgui.EndDisabled()
 	sameLineIfFits("New selection")
 	if imgui.Button("New selection") && focused {
-		u.list.EndUpdate()
-		u.selected, u.error = -1, ""
+		v.newSelection()
 	}
 	imgui.BeginDisabledV(u.selected <= 0)
 	if imgui.Button("Up") && focused && u.list.Move(u.selected, u.selected-1) {
@@ -76,9 +105,8 @@ func (v *Preview) DrawSegments() {
 	imgui.EndDisabled()
 	sameLineIfFits("Remove")
 	imgui.BeginDisabledV(u.selected < 0)
-	if imgui.Button("Remove") && focused && u.list.Remove(u.selected) {
-		u.error = ""
-		changed = true
+	if imgui.Button("Remove") && focused {
+		v.removeSelectedSegment()
 	}
 	imgui.EndDisabled()
 	sameLineIfFits("Undo")
@@ -97,11 +125,7 @@ func (v *Preview) DrawSegments() {
 	imgui.EndDisabled()
 	imgui.EndDisabled()
 	if changed {
-		u.selected = min(max(0, u.selected), u.list.Len()-1)
-		v.loadSegment(u.selected)
-		if u.selected >= 0 {
-			v.followSelectionEdge(selectionIn)
-		}
+		v.selectChangedSegment()
 	}
 	v.syncTimeline()
 	outputDuration := timecode(v.timelineDuration(), available)

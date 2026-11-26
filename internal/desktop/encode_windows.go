@@ -82,6 +82,25 @@ func (e *encodeControls) selectEncoder(name string) {
 	e.preset, e.profile.Name = -1, "Custom"
 }
 
+// setRateControl selects a maximum file size, an average bitrate or the encoder's quality mode.
+func (e *encodeControls) setRateControl(limitSize bool, control reencode.RateControl) {
+	e.limitSize = limitSize
+	if limitSize {
+		return
+	}
+	if control == reencode.AverageBitrate {
+		e.profile.RateControl = reencode.AverageBitrate
+		if e.profile.VideoKbps == 0 {
+			e.profile.VideoKbps = 6000
+		}
+		return
+	}
+	e.profile.RateControl = reencode.Quality
+	if e.profile.Hardware() {
+		e.profile.RateControl = reencode.ConstantQP
+	}
+}
+
 func (v *Preview) exportBusy() bool {
 	return v.frame.pending || v.frame.task != nil || v.trim.worker != nil && v.trim.worker.Snapshot().Busy || v.encoding.worker != nil && v.encoding.worker.Snapshot().Busy
 }

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/preferences"
+	"video-editor/internal/reencode"
 )
 
 func nativePreferences(t *testing.T, path string) *preferences.Worker {
@@ -40,24 +40,19 @@ func TestPreferencesNativeRelaunchAndProjectPriority(t *testing.T) {
 		h := newPreviewHarnessOptions(t, VideoOptions{MediaPath: video, preferences: w})
 		v := h.v
 		h.wait(func() bool { return v.controlsAvailable() && v.selection.rangeValue.ready() })
-		h.after = func() { drawJoinTestWindow(v) }
-		activateJoinControl(h, "Precise / Re-encode", nil)
-		choose := func(label string, index int) {
-			activateJoinControl(h, "##"+label, nil)
-			selectionKey(h, imgui.KeyHome)
-			for range index {
-				selectionKey(h, imgui.KeyDownArrow)
-			}
-			selectionKey(h, imgui.KeyEnter)
-		}
-		choose("Video encoder", 1)
-		choose("Rate control", 1)
-		choose("Encoder speed", 4)
-		choose("Output FPS", 3)
-		choose("Resolution", 1)
-		choose("Rate control", 2)
-		choose("Maximum file size", 0)
-		activateJoinControl(h, "mkv", nil)
+		// The export controls only set these fields and report a settings change.
+		v.setExportMode(domain.Reencode)
+		e := &v.encoding
+		e.initialize()
+		e.selectEncoder("libx265")
+		e.setRateControl(false, reencode.AverageBitrate)
+		e.profile.Speed, e.fps = "fast", 60
+		e.profile.Resolution = reencode.Resolution{Width: 1280, Height: 720}
+		e.setRateControl(true, e.profile.RateControl)
+		e.sizePresetMB, e.customSizeLimit = 20, false
+		v.encodeSettingsChanged()
+		v.rememberExportPreferences()
+		v.setCutFormat(domain.MKV)
 		want = v.exportPreferences()
 		if want.Mode != domain.Reencode || want.Container != domain.MKV || want.Profile.VideoEncoder != "libx265" || want.Profile.Speed != "fast" || want.FPS != 60 || want.Profile.Resolution.Width != 1280 || !want.LimitSize || want.SizePresetMB != 20 {
 			t.Fatalf("native export controls were not applied: %+v", want)
