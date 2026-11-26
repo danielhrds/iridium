@@ -3,10 +3,48 @@
 package playback
 
 /*
-#cgo CXXFLAGS: -DVIDEO_EDITOR_BASELINE
+#cgo CPPFLAGS: -DVIDEO_EDITOR_BASELINE
 #include "baseline_windows.h"
 */
 import "C"
+
+import (
+	"math"
+	"sync/atomic"
+	"time"
+)
+
+const previewAudioClocks = true
+
+type audioClockState struct{ current atomic.Value }
+
+// AudioClock contains property delivery timestamps on the BaselineNowNS clock.
+type AudioClock struct {
+	PlaybackTime, AudioPTS          time.Duration
+	PlaybackReceived, AudioReceived uint64
+	WASAPI                          bool
+	OutputRate                      int
+}
+
+func (p *Player) AudioClock() AudioClock {
+	clock, _ := p.clock.current.Load().(AudioClock)
+	return clock
+}
+
+func (p *Player) publishAudioClock(s *nativeVideoState) {
+	if s.clock_enabled == 0 {
+		return
+	}
+	clock := AudioClock{
+		PlaybackTime:     time.Duration(math.Round(float64(s.clock_playback) * float64(time.Second))),
+		AudioPTS:         time.Duration(math.Round(float64(s.audio_pts) * float64(time.Second))),
+		PlaybackReceived: uint64(s.clock_playback_at), AudioReceived: uint64(s.audio_received),
+		WASAPI: s.clock_wasapi != 0, OutputRate: int(s.clock_rate),
+	}
+	if p.AudioClock() != clock {
+		p.clock.current.Store(clock)
+	}
+}
 
 // BaselineCounters is available only in the opt-in diagnostic build.
 type BaselineCounters struct {

@@ -20,10 +20,19 @@ typedef struct video_state {
     uint64_t pause_reply, move_reply, restart;
     double aspect, position, duration;
     char decoder[32];
+    double audio_pts;
+    uint64_t audio_received, audio_delivery_ns;
+    int audio_updated, state_changed;
+#ifdef VIDEO_EDITOR_BASELINE
+    double clock_playback;
+    uint64_t clock_playback_at;
+    int clock_enabled, clock_wasapi, clock_rate;
+#endif
 } video_state;
 video_client *video_client_open(const char *path, char *error, int capacity);
 int video_option(video_client *client, const char *name, const char *value);
 int video_initialize(video_client *client, int audio_only);
+int video_observe_audio_clock(video_client *client, int enabled);
 int video_command(video_client *client, uint64_t request, const char *a, const char *b, const char *c);
 int video_audio_tracks(video_client *client, video_audio_track *tracks, int capacity);
 int video_set_property(video_client *client, const char *name, const char *value);

@@ -28,6 +28,8 @@ import (
 //go:embed runtime.json
 var runtimeJSON []byte
 
+type nativeVideoState = C.video_state
+
 type State struct {
 	Ready, Loading, Loaded, Idle, Video, Paused bool
 	Width, Height, Rotation                     int
@@ -60,6 +62,9 @@ type Player struct {
 	context             context.Context
 	cancel              context.CancelFunc
 	state               atomic.Value
+	clock               audioClockState
+	audioClockRequested atomic.Bool
+	audioPosition       audioPositionClock
 	begin, resume, stop atomic.Bool
 	done                chan struct{}
 	clientMu            sync.Mutex
@@ -78,6 +83,7 @@ func New(options Options) *Player {
 		p.ownsLibrary = true
 	}
 	p.state.Store(State{Loading: true, Idle: true, DefaultAudioStream: -1})
+	p.audioClockRequested.Store(options.AudioOnly)
 	go p.worker()
 	return p
 }
@@ -293,13 +299,27 @@ func (p *Player) worker() {
 	}
 	s.Ready = true
 	p.publish(s)
-	var native C.video_state
+	var native nativeVideoState
 	started, stopping := false, false
 	var controls transportWorker
 	var audio audioWorker
 	audioSelected := !p.options.AudioOnly
 	audioInspected := false
+	clockEnabled := false
+	var previousAudioClock audioClockSample
 	for p.context.Err() == nil {
+		if wantClock := p.audioClockRequested.Load(); wantClock != clockEnabled {
+			clockEnabled = wantClock
+			var enabled C.int
+			if clockEnabled {
+				enabled = 1
+			} else {
+				p.audioPosition.store(0, 0)
+				previousAudioClock = audioClockSample{}
+			}
+			// A missing audio clock leaves the preview on its timeline clock.
+			C.video_observe_audio_clock(client, enabled)
+		}
 		if p.stop.Swap(false) {
 			stopping = true
 			p.begin.Store(false)
@@ -342,6 +362,26 @@ func (p *Player) worker() {
 		}
 		polled := C.video_poll(client, &native, forwardStep)
 		if polled > 0 {
+			if clockEnabled && native.audio_updated != 0 {
+				position, valid := secondsDuration(float64(native.audio_pts))
+				var sample audioClockSample
+				if valid && native.audio_received != 0 && native.paused == 0 && native.seeking == 0 {
+					sample = audioClockSample{position, time.Since(audioClockEpoch) - time.Duration(native.audio_delivery_ns)}
+				}
+				// A seek can publish audio-pts while the device is still starting.
+				// Use the clock only after it has advanced with monotonic time.
+				if sample.follows(previousAudioClock) {
+					p.audioPosition.store(sample.position, sample.observedAt)
+				} else {
+					p.audioPosition.store(0, 0)
+				}
+				previousAudioClock = sample
+			}
+			if previewAudioClocks {
+				p.publishAudioClock(&native)
+			}
+		}
+		if native.state_changed != 0 {
 			s.Idle = native.idle != 0
 			s.Video = native.video != 0
 			s.Paused = native.paused != 0

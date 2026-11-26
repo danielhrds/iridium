@@ -71,14 +71,25 @@ func (v *Preview) stepAudioTail(direction int) {
 }
 
 const (
-	audioPreviewPreroll   = time.Second
-	audioPreviewTolerance = 120 * time.Millisecond
-	audioPreviewSettle    = 350 * time.Millisecond
+	audioPreviewPreroll            = time.Second
+	audioPreviewTolerance          = 50 * time.Millisecond
+	audioPreviewUnclockedTolerance = 120 * time.Millisecond
+	audioPreviewSettle             = 350 * time.Millisecond
+	audioPreviewConfirmDrift       = 100 * time.Millisecond
+	audioPreviewClockWait          = 100 * time.Millisecond
+	// An already-loaded audio-only player reaches the requested position about
+	// 16 ms after PlayRange on the measured WASAPI path.
+	audioPreviewStartLead = 16 * time.Millisecond
 )
+
+var traceImportedAudioRange func(track uint64, timeline, target, actual time.Duration, move uint64, correction bool)
 
 func (v *Preview) updateImportedAudio(now time.Time) {
 	a := &v.importedAudio
 	v.syncTimeline()
+	if v.player != nil {
+		v.player.SetAudioClockEnabled(len(a.tracks) != 0)
+	}
 	if !a.retireDone() || !v.controlsAvailable() {
 		return
 	}
@@ -100,6 +111,15 @@ func (v *Preview) updateImportedAudio(now time.Time) {
 	playingVideo := !a.tail.active && !sourceSelection && !v.player.Paused() && !v.state.Paused && !v.player.Moving() && !v.state.Seeking
 	playing := onTimeline && !v.scrubbing && (a.tail.playing() || playingVideo)
 	a.wasPlaying = playing && !a.tail.active
+	var clockOffset time.Duration
+	clocked := false
+	if playing && playingVideo && len(a.tracks) != 0 {
+		if sourceAudio, ok := v.player.AudioPositionAt(now); ok {
+			clockOffset = sourceAudio - v.cursorPosition()
+			// Samples from across a discontinuity cannot map to the current clip.
+			clocked = clockOffset >= -audioPreviewConfirmDrift && clockOffset <= audioPreviewConfirmDrift
+		}
+	}
 	for i := range a.tracks {
 		track := &a.tracks[i]
 		index := sort.Search(len(track.spans), func(i int) bool { return track.spans[i].End() > position })
@@ -132,6 +152,8 @@ func (v *Preview) updateImportedAudio(now time.Time) {
 			track.gain, track.muted, track.monitorGain, track.hasEdit = span.GainDB, muted, monitorGain, true
 		}
 		if !playing || !inside {
+			track.outOfSyncSince = time.Time{}
+			track.waitForClock = time.Time{}
 			if track.move != 0 {
 				track.player.SetPaused(true)
 				track.move = 0
@@ -147,14 +169,57 @@ func (v *Preview) updateImportedAudio(now time.Time) {
 			continue
 		}
 		sameRange := track.scheduled.Offset == span.Offset && track.scheduled.SourceStart == span.SourceStart && track.scheduled.Out() == span.Out()
-		if track.move != 0 && sameRange {
-			drift := s.Position - target
-			if now.Before(track.realignAfter) || track.player.Moving() || s.Seeking || !s.HasPosition || s.EOF || drift >= -audioPreviewTolerance && drift <= audioPreviewTolerance {
+		correction := track.move != 0 && sameRange
+		if !correction && !clocked && playingVideo && v.state.DefaultAudioStream >= 0 {
+			if track.waitForClock.IsZero() {
+				track.waitForClock = now.Add(audioPreviewClockWait)
+			}
+			if now.Before(track.waitForClock) {
 				continue
 			}
 		}
+		if correction {
+			if now.Before(track.realignAfter) || track.player.Moving() || s.Seeking || !s.HasPosition || s.EOF {
+				track.outOfSyncSince = time.Time{}
+				continue
+			}
+			if !track.needsRealignment(now, s.Position-target, target+clockOffset, clocked) {
+				continue
+			}
+		}
+		if clocked {
+			aligned := target + clockOffset + audioPreviewStartLead
+			if aligned < span.SourceStart {
+				continue
+			}
+			if aligned < limit {
+				target = aligned
+			}
+		}
 		track.move = track.player.PlayRange(target, limit)
+		if previewCompositionEnabled && traceImportedAudioRange != nil {
+			traceImportedAudioRange(track.id, position, target, s.Position, track.move, correction)
+		}
 		track.scheduled = span
 		track.realignAfter = now.Add(audioPreviewSettle)
+		track.outOfSyncSince = time.Time{}
+		track.waitForClock = time.Time{}
 	}
+}
+
+func (track *importedAudioTrack) needsRealignment(now time.Time, timelineError, audioTarget time.Duration, clocked bool) bool {
+	position, fresh := track.player.AudioPositionAt(now)
+	if !clocked || !fresh {
+		track.outOfSyncSince = time.Time{}
+		return timelineError < -audioPreviewUnclockedTolerance || timelineError > audioPreviewUnclockedTolerance
+	}
+	err := position - audioTarget
+	if err >= -audioPreviewTolerance && err <= audioPreviewTolerance {
+		track.outOfSyncSince = time.Time{}
+		return false
+	}
+	if track.outOfSyncSince.IsZero() {
+		track.outOfSyncSince = now
+	}
+	return now.Sub(track.outOfSyncSince) >= audioPreviewConfirmDrift
 }

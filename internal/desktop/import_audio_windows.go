@@ -23,19 +23,21 @@ import (
 )
 
 type importedAudioTrack struct {
-	id           uint64
-	name         string
-	spans        []domain.ImportedAudio
-	clips        []domain.ImportedAudio
-	player       *playback.Player
-	move         uint64
-	realignAfter time.Time
-	scheduled    domain.ImportedAudio
-	hasEdit      bool
-	gain         int
-	muted        bool
-	audioRequest uint64
-	monitorGain  float64
+	id             uint64
+	name           string
+	spans          []domain.ImportedAudio
+	clips          []domain.ImportedAudio
+	player         *playback.Player
+	move           uint64
+	realignAfter   time.Time
+	outOfSyncSince time.Time
+	waitForClock   time.Time
+	scheduled      domain.ImportedAudio
+	hasEdit        bool
+	gain           int
+	muted          bool
+	audioRequest   uint64
+	monitorGain    float64
 }
 
 type importedAudioControls struct {
