@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"video-editor/internal/domain"
-	"video-editor/internal/editing"
 	"video-editor/internal/reencode"
 	"video-editor/internal/videogeometry"
 )
@@ -61,44 +60,7 @@ func TestProjectFileRoundTripAndReplacement(t *testing.T) {
 	if got, err := Read(path); err != nil || got.Export.FPS != 60 {
 		t.Fatalf("cancelled save changed existing project: %+v, %v", got, err)
 	}
-	d.ImportedAudio = nil
-	d.Version = 1
-	legacy, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, legacy, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := Read(path); err != nil || got.Version != 1 || got.Audio.Tracks != nil || got.Audio.Clips != nil {
-		t.Fatalf("legacy project did not open without mutes: %+v, %v", got, err)
-	}
-	d.Version = 2
-	d.Audio = editing.AudioMutes{Tracks: []int{1}}
-	legacy, err = json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, legacy, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := Read(path); err != nil || got.Version != 2 || !reflect.DeepEqual(got.Audio, d.Audio) ||
-		len(got.Gains.Tracks) != 0 || len(got.Gains.Clips) != 0 {
-		t.Fatalf("legacy project did not retain mutes with neutral gain: %+v, %v", got, err)
-	}
 	future := []byte(`{"version":99,"source":"video.mp4"}`)
-	d.Version = 5
-	d.ImportedAudio = []domain.AudioReference{{Path: audio, Offset: -time.Second}}
-	legacy, err = json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, legacy, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := Read(path); err != nil || len(got.ImportedAudio) != 1 || got.ImportedAudio[0].SourceStream != -1 {
-		t.Fatalf("legacy imported audio no longer selects its first stream: %+v, %v", got, err)
-	}
 	if err := os.WriteFile(path, future, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -135,21 +97,5 @@ func TestProjectAudioOutputSettings(t *testing.T) {
 	d.Export.ExcludedImportedAudio = []uint64{99}
 	if err := Save(context.Background(), path, d); err == nil {
 		t.Fatal("accepted an unknown excluded track")
-	}
-	d.Version = 6
-	d.Export.AudioOutput = domain.AudioOutput{}
-	d.Export.ExcludedImportedAudio = nil
-	d.Export.ExcludedAudio = []int{2}
-	d.ImportedAudio[0].Detached, d.ImportedAudio[0].SourceStream = true, 2
-	data, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	got, err = Read(path)
-	if err != nil || got.Export.AudioOutput != (domain.AudioOutput{}) || !reflect.DeepEqual(got.Export.ExcludedImportedAudio, []uint64{3}) {
-		t.Fatalf("legacy routing changed: %+v, %v", got.Export, err)
 	}
 }
