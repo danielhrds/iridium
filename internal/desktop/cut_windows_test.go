@@ -62,7 +62,12 @@ func TestCutAnalysisNativeWorkflow(t *testing.T) {
 		t.Fatal("container change retained old analysis")
 	}
 	v.analyzeCuts()
-	v.Open(v.Source().Path)
+	path := v.Source().Path
+	v.Open(path)
+	if v.exit.open == nil || v.exit.open.path != path {
+		t.Fatal("source replacement did not ask to discard edited ranges")
+	}
+	v.openPending()
 	if v.cuts.submitted || worker.Snapshot().Loading {
 		t.Fatal("source replacement did not invalidate/cancel analysis")
 	}

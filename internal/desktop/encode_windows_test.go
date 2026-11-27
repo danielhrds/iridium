@@ -116,7 +116,12 @@ func TestReencodeNativeWorkflow(t *testing.T) {
 	e.profile.Resolution = reencode.Resolution{}
 	v.encodeSettingsChanged()
 	v.prepareEncode(false)
-	v.Open(v.Source().Path)
+	path := v.Source().Path
+	v.Open(path)
+	if v.exit.open == nil || v.exit.open.path != path {
+		t.Fatal("source replacement did not ask to discard edited ranges")
+	}
+	v.openPending()
 	h.wait(func() bool { return !worker.Snapshot().Busy })
 	if worker.Snapshot().Plan != nil {
 		t.Fatal("source replacement retained a stale software export")
