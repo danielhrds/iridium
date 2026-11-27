@@ -44,7 +44,7 @@ void video_signal(video_client *client);
 int video_wait(video_client *client, unsigned milliseconds);
 int video_client_close(video_client *client);
 video_renderer *video_renderer_open(video_client *client, uintptr_t device, uintptr_t window, char *error, int capacity);
-int video_render(video_renderer *renderer, uintptr_t target, int force, int skip);
+int video_render(video_renderer *renderer, uintptr_t target, int force, int skip, int wait_for_target);
 void video_swap(video_renderer *renderer);
 void video_renderer_close(video_renderer *renderer);
 #ifdef __cplusplus

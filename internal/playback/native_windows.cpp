@@ -414,7 +414,7 @@ extern "C" video_renderer *video_renderer_open(video_client *c,uintptr_t device,
     c->mpv_render_context_set_update_callback_fn(r->context,render_wake,r);
     return r;
 }
-extern "C" int video_render(video_renderer *r,uintptr_t target,int force,int skip) {
+extern "C" int video_render(video_renderer *r,uintptr_t target,int force,int skip,int wait_for_target) {
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
     if (test_render_failure) { test_render_failure=false; return MPV_ERROR_GENERIC; }
 #endif
@@ -424,7 +424,8 @@ extern "C" int video_render(video_renderer *r,uintptr_t target,int force,int ski
     if (!frame && (!force || skip)) return 0;
     r->immediate->ClearState();
     mpv_d3d11_fbo fbo={(void*)target}; int yes=1,no=0;
-    mpv_render_param draw[]={{MPV_RENDER_PARAM_D3D11_FBO,&fbo},{MPV_RENDER_PARAM_INVALID,nullptr}};
+    mpv_render_param draw[]={{MPV_RENDER_PARAM_D3D11_FBO,&fbo},
+        {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,&wait_for_target},{MPV_RENDER_PARAM_INVALID,nullptr}};
     mpv_render_param discard[]={{MPV_RENDER_PARAM_SKIP_RENDERING,&yes},{MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,&no},{MPV_RENDER_PARAM_INVALID,nullptr}};
     int result=c->mpv_render_context_render_fn(r->context,skip?discard:draw);
 #ifdef VIDEO_EDITOR_BASELINE

@@ -508,14 +508,17 @@ func (p *Player) NewRenderer(device, window uintptr) (renderer *Renderer, err er
 	return &Renderer{native: native, client: client, player: p}, nil
 }
 func (r *Renderer) Render(target uintptr, force, skip bool) (bool, error) {
-	var f, s C.int
+	var f, s, waitForTarget C.int
 	if force {
 		f = 1
 	}
 	if skip {
 		s = 1
+	} else if !r.player.Paused() {
+		// Use the transport's pause intent because mpv briefly unpauses during a forward step.
+		waitForTarget = 1
 	}
-	code := C.video_render(r.native, C.uintptr_t(target), f, s)
+	code := C.video_render(r.native, C.uintptr_t(target), f, s, waitForTarget)
 	if code < 0 {
 		return false, clientError(r.client, code)
 	}
