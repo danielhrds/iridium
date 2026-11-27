@@ -4,6 +4,7 @@
 #include "imgui_impl_dx11.h"
 #include <windows.h>
 #include <shellapi.h>
+#include <dwmapi.h>
 #include <d3d11_4.h>
 #include <d3d10.h>
 #include <dxgi.h>
@@ -40,6 +41,8 @@ ID3D11Texture2D *texture;
 ID3D11ShaderResourceView *view;
 UINT resize_width, resize_height;
 bool platform_ready, renderer_ready, closing, close_requested, minimized, registered;
+bool cloaked, resizing;
+HWINEVENTHOOK cloak_hook;
 bool focused, graphics_lost;
 std::wstring dropped_path;
 const char *drop_error;
@@ -49,6 +52,7 @@ char error_text[320];
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
 char test_failure[48];
 HRESULT test_result = DXGI_ERROR_DEVICE_REMOVED;
+std::atomic<uint64_t> test_frames, test_presents;
 bool fail_operation(const char *name) {
     if (strcmp(name, test_failure)) return false;
     test_failure[0] = 0;
@@ -110,6 +114,22 @@ bool create_backbuffer() {
     release(buffer);
     return checked(result, "CreateRenderTargetView");
 }
+bool refresh_cloak() {
+    DWORD flags = 0;
+    // Keep rendering if the DWM query fails or there is no hook to wake us.
+    bool hidden = SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &flags, sizeof(flags))) && cloak_hook && flags != 0;
+    if (cloaked == hidden) return false;
+    cloaked = hidden;
+    if (resizing) {
+        if (cloaked) KillTimer(window, 1);
+        else SetTimer(window, 1, 16, nullptr);
+    }
+    return true;
+}
+void CALLBACK window_cloak_changed(HWINEVENTHOOK hook, DWORD event, HWND hwnd, LONG object, LONG child, DWORD, DWORD) {
+    if (hook != cloak_hook || hwnd != window || object != OBJID_WINDOW || child != 0) return;
+    if (refresh_cloak() || event == EVENT_OBJECT_UNCLOAKED) host_wake();
+}
 void scale_style(float scale) {
     auto &style = ImGui::GetStyle();
     float text_scale = style.FontScaleMain;
@@ -137,10 +157,19 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
         }
         return 0;
     case WM_APP + 1: wake_pending.store(false); return 0;
-    case WM_ENTERSIZEMOVE: SetTimer(hwnd, 1, 16, nullptr); return 0;
-    case WM_EXITSIZEMOVE: KillTimer(hwnd, 1); return 0;
+    case WM_ENTERSIZEMOVE:
+        resizing = true;
+        if (!cloaked) SetTimer(hwnd, 1, 16, nullptr);
+        return 0;
+    case WM_EXITSIZEMOVE:
+        resizing = false;
+        KillTimer(hwnd, 1);
+        return 0;
     case WM_TIMER:
-        if (wparam == 1) { desktop_resize_frame(); return 0; }
+        if (wparam == 1) {
+            if (!cloaked) desktop_resize_frame();
+            return 0;
+        }
         break;
     case WM_PAINT: {
         PAINTSTRUCT paint;
@@ -196,7 +225,7 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
 extern "C" int host_open(void *context) {
     error_text[0] = 0;
     if (window || device) { snprintf(error_text, sizeof(error_text), "Desktop host is already open"); return 0; }
-    closing = close_requested = minimized = focused = false;
+    closing = close_requested = minimized = focused = cloaked = resizing = false;
     resize_width = resize_height = 0;
     wake_pending.store(false);
     dropped_path.clear(); drop_error = nullptr;
@@ -249,6 +278,9 @@ extern "C" int host_open_graphics() {
     if (!platform_ready) { snprintf(error_text, sizeof(error_text), "ImGui Win32 initialization failed"); return 0; }
     renderer_ready = ImGui_ImplDX11_Init(device, immediate);
     if (!renderer_ready) { snprintf(error_text, sizeof(error_text), "ImGui DX11 initialization failed"); return 0; }
+    cloak_hook = SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr,
+                                 window_cloak_changed, GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
+    refresh_cloak();
     resize_width = resize_height = 0;
     return 1;
 }
@@ -266,8 +298,11 @@ extern "C" int host_events(unsigned timeout_ms) {
     return closing ? -1 : (changed ? 1 : 0);
 }
 extern "C" int host_new_frame() {
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+    ++test_frames;
+#endif
     if (graphics_lost) return -1;
-    if (minimized) return 0;
+    if (minimized || cloaked) return 0;
     if (resize_width && resize_height) {
         immediate->ClearState(); release(backbuffer);
         if (!checked(GRAPHICS_RESULT("ResizeBuffers", swapchain->ResizeBuffers(0, resize_width, resize_height, DXGI_FORMAT_UNKNOWN, 0)), "ResizeBuffers")) return -1;
@@ -289,6 +324,9 @@ extern "C" int host_present() {
     uint64_t start=baseline_now();
 #endif
     int success=checked(GRAPHICS_RESULT("Present", swapchain->Present(1, 0)), "Present");
+#ifdef VIDEO_EDITOR_NATIVE_TESTS
+    ++test_presents;
+#endif
 #ifdef VIDEO_EDITOR_BASELINE
     uint64_t end=baseline_now();
     if (success) { baseline_present_ns.fetch_add(end-start); baseline_last_present.store(end); ++baseline_presents; }
@@ -331,7 +369,7 @@ extern "C" int host_take_drop(char **path) {
     dropped_path.clear();
     return result;
 }
-extern "C" unsigned host_wait_timeout() { return ImGui::GetIO().WantTextInput ? 50 : INFINITE; }
+extern "C" unsigned host_wait_timeout() { return !cloaked && ImGui::GetIO().WantTextInput ? 50 : INFINITE; }
 extern "C" uintptr_t host_context() { return (uintptr_t)ImGui::GetCurrentContext(); }
 extern "C" uintptr_t host_window_handle() { return (uintptr_t)window; }
 extern "C" const char *host_error() { return error_text; }
@@ -391,6 +429,10 @@ extern "C" void host_thumbnail_release(uintptr_t id) {
     reinterpret_cast<ID3D11ShaderResourceView *>(id)->Release();
 }
 extern "C" unsigned host_close_graphics() {
+    if (cloak_hook) {
+        UnhookWinEvent(cloak_hook);
+        cloak_hook = nullptr;
+    }
     // The DX11 backend tears down ImGui platform windows as well. Reinitialize
     // both backends on reopen so the main viewport has its Win32 state again.
     if (renderer_ready) ImGui_ImplDX11_Shutdown();
@@ -441,5 +483,19 @@ extern "C" unsigned host_test_resources() {
 }
 extern "C" int host_test_multithread_protected() {
     return device && immediate && SUCCEEDED(multithread_protection(false));
+}
+extern "C" void host_test_render_counts(uint64_t *frames, uint64_t *presents) {
+    *frames = test_frames.load();
+    *presents = test_presents.load();
+}
+extern "C" int host_test_cloak_hook_active() {
+    return cloak_hook != nullptr;
+}
+extern "C" uint32_t host_test_set_cloak(uintptr_t hwnd, int cloak) {
+    BOOL value = cloak ? TRUE : FALSE;
+    return DwmSetWindowAttribute((HWND)hwnd, DWMWA_CLOAK, &value, sizeof(value));
+}
+extern "C" void host_test_end_window(uintptr_t hwnd) {
+    PostMessageW((HWND)hwnd, WM_DESTROY, 0, 0);
 }
 #endif

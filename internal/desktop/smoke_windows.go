@@ -12,6 +12,10 @@ void host_test_fail(const char *operation, uint32_t result);
 unsigned host_test_resources(void);
 int host_test_multithread_protected(void);
 int host_test_recovery_dialog(void);
+void host_test_render_counts(uint64_t *frames, uint64_t *presents);
+int host_test_cloak_hook_active(void);
+uint32_t host_test_set_cloak(uintptr_t hwnd, int cloak);
+void host_test_end_window(uintptr_t hwnd);
 */
 import "C"
 
@@ -147,6 +151,24 @@ func smokeResources() uint32 { return uint32(C.host_test_resources()) }
 func smokeWindowHandle() uintptr {
 	return uintptr(C.host_window_handle())
 }
+func smokeRenderCounts() (frames, presents uint64) {
+	var nativeFrames, nativePresents C.uint64_t
+	C.host_test_render_counts(&nativeFrames, &nativePresents)
+	return uint64(nativeFrames), uint64(nativePresents)
+}
+func smokeCloakHookActive() bool { return C.host_test_cloak_hook_active() != 0 }
+func smokeCloseGraphics() uint32 { return uint32(C.host_close_graphics()) }
+func smokeSetCloaked(hwnd uintptr, cloaked bool) error {
+	var value C.int
+	if cloaked {
+		value = 1
+	}
+	if code := C.host_test_set_cloak(C.uintptr_t(hwnd), value); code != 0 {
+		return fmt.Errorf("DWMWA_CLOAK: HRESULT 0x%08x", uint32(code))
+	}
+	return nil
+}
+func smokeEndWindow(hwnd uintptr) { C.host_test_end_window(C.uintptr_t(hwnd)) }
 func smokeMultithreadProtected() bool {
 	return C.host_test_multithread_protected() != 0
 }
