@@ -103,6 +103,8 @@ func TestStepAfterSelection(t *testing.T) {
 	h.wait(func() bool { return v.state.CompletedMove >= id && v.state.Paused && v.state.EOF })
 	before := v.frames
 	h.move(v.Step(1), before)
+	// Wait for mpv to pause again after the step's temporary unpause.
+	h.wait(func() bool { return v.state.Paused })
 	if absTime(v.state.Position-1300*time.Millisecond) > 2*time.Millisecond || v.state.RangeEnd != 0 {
 		t.Fatalf("frame step remained restricted by selection: %+v", v.state)
 	}

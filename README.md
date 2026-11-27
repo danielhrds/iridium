@@ -34,6 +34,12 @@ The build creates `bin/video-editor.exe` and copies the supplied libmpv DLL into
 
 To open a video on startup, append its path: `.\bin\video-editor.exe 'C:\Videos\clip.mp4'`.
 
+## Run checks
+
+Run `.\scripts\check.ps1 @tools` from the repository root. The standard suite requires FFmpeg, ffprobe and libmpv in `bin` and generated media fixtures. The script prints the generation command if fixtures are missing.
+
+Use `-Quick` for formatting, vet and unit tests, or `-Full` to include configured opt-in tests.
+
 ## Use
 
 1. Open a video with **File → Open Video** or drag-and-drop.

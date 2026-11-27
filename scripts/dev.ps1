@@ -11,30 +11,43 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\dev.ps1 cut-
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('check', 'cut-check', 'reencode-check', 'build', 'native-check', 'baseline-build')]
+    [ValidateSet('check', 'cut-check', 'reencode-check', 'build', 'native-check', 'baseline-build', 'check-suites')]
     [string]$Task = 'check',
 
-    [string]$GoExecutable = 'go',
+    [string]$GoExecutable,
 
-    [Parameter(Mandatory = $true)]
     [string]$ToolchainDirectory,
 
     [string]$MpvDLL,
 
     [string]$FFmpegExecutable,
-    [string]$FFprobeExecutable
+    [string]$FFprobeExecutable,
+
+    [ValidateSet('Quick', 'Standard', 'Full')]
+    [string]$CheckMode = 'Standard'
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$goCommand = Get-Command -Name $GoExecutable -CommandType Application -ErrorAction SilentlyContinue
+if (-not $GoExecutable) { $GoExecutable = $env:VIDEO_EDITOR_GO_EXECUTABLE }
+if (-not $GoExecutable) { $GoExecutable = 'go' }
+$goCommand = Get-Command -Name $GoExecutable -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $goCommand) {
     throw 'Go was not found. Install Go 1.27.3 or provide -GoExecutable with its executable path.'
 }
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$compilerDirectory = (Resolve-Path -LiteralPath (Join-Path $ToolchainDirectory 'bin')).Path
+if (-not $ToolchainDirectory) { $ToolchainDirectory = $env:VIDEO_EDITOR_TOOLCHAIN_DIRECTORY }
+if ($ToolchainDirectory) {
+    $compilerDirectory = (Resolve-Path -LiteralPath (Join-Path $ToolchainDirectory 'bin')).Path
+} else {
+    $compilerCommand = Get-Command -Name 'gcc.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $compilerCommand) {
+        throw 'w64devkit was not found. Provide its root with -ToolchainDirectory or VIDEO_EDITOR_TOOLCHAIN_DIRECTORY, or put its bin directory on PATH.'
+    }
+    $compilerDirectory = Split-Path -Parent $compilerCommand.Source
+}
 $toolchain = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'toolchain-inputs.json') | ConvertFrom-Json
 foreach ($compiler in $toolchain.executables) {
     $compilerPath = Join-Path $compilerDirectory $compiler.name
@@ -116,7 +129,9 @@ try {
     [IO.File]::WriteAllText((Join-Path $telemetryDirectory 'mode'), 'off')
 
     Invoke-Go -Arguments @('version')
-    if ($Task -eq 'native-check') {
+    if ($Task -eq 'check-suites') {
+        & (Join-Path $PSScriptRoot 'check-suites.ps1') -Mode $CheckMode -GoExecutable $goCommand.Source
+    } elseif ($Task -eq 'native-check') {
         Invoke-Go -Arguments @('vet', '-mod=readonly', '-tags=native_smoke', './internal/desktop', './internal/playback')
         Invoke-Go -Arguments @('test', '-mod=readonly', '-tags=native_smoke', '-count=1', '-v', '-timeout=120s', './internal/desktop', './internal/playback')
     } elseif ($Task -eq 'baseline-build') {
