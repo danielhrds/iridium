@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func TestFractionalKeyframeChoicesPrepareAndExport(t *testing.T) {
@@ -16,6 +18,7 @@ func TestFractionalKeyframeChoicesPrepareAndExport(t *testing.T) {
 	if path == "" {
 		t.Skip("set VIDEO_EDITOR_FRACTIONAL_VIDEO to a silent AV1 MP4 with fractional keyframes")
 	}
+	require.AllowMissing(t)
 	h := newTransportHarness(t, path)
 	v := h.v
 	v.options.FFmpegPath = os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")

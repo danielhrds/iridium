@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func TestMissingMpvDLL(t *testing.T) {
@@ -160,10 +162,7 @@ func TestNativeCompositionAndLifecycle(t *testing.T) {
 }
 
 func TestMpvD3D11Smoke(t *testing.T) {
-	dll, video := os.Getenv("VIDEO_EDITOR_MPV_DLL"), os.Getenv("VIDEO_EDITOR_SMOKE_VIDEO")
-	if dll == "" || video == "" {
-		t.Skip("set VIDEO_EDITOR_MPV_DLL and VIDEO_EDITOR_SMOKE_VIDEO for local media integration")
-	}
+	dll, video := require.MPV(t), require.SmokeVideo(t)
 	closeHost, err := openSmokeHost()
 	if err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 
 	"video-editor/internal/domain"
 	"video-editor/internal/reencode"
+	"video-editor/internal/testmedia/require"
 	"video-editor/internal/videogeometry"
 )
 
@@ -19,9 +20,7 @@ func TestProjectReopenAndLocate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(fixture); err != nil {
-		t.Skip("media fixture unavailable")
-	}
+	require.Fixture(t, fixture)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "edição com espaços.veproj")
 	original := filepath.Join(dir, "gravação.mp4")

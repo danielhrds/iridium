@@ -13,13 +13,11 @@ import (
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestTrimExportIntegration(t *testing.T) {
-	tools := mediatools.Paths{FFmpeg: os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), FFprobe: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}
-	if tools.FFmpeg == "" || tools.FFprobe == "" {
-		t.Skip("set media tool paths")
-	}
+	tools := require.Tools(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	w, err := ffmpeg.NewWorkspace(t.TempDir())

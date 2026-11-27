@@ -11,6 +11,7 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/playback"
+	"video-editor/internal/testmedia/require"
 )
 
 type timelineSeekSample struct {
@@ -27,6 +28,7 @@ func TestTimelineSeekProfile(t *testing.T) {
 		t.Skip("set VIDEO_EDITOR_SEEK_PROFILE and VIDEO_EDITOR_SMOKE_VIDEO")
 	}
 	marked := os.Getenv("VIDEO_EDITOR_SEEK_MARKERS") == "1"
+	require.AllowMissing(t)
 	h := newPreviewHarness(t, media)
 	smokeWindow(2, 0, 0)
 	smokeFocus(true)

@@ -3,13 +3,13 @@
 package desktop
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/shortcuts"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestRunRepeatsHeldFrameKeys(t *testing.T) {
@@ -31,10 +31,7 @@ func testRunRepeatsHeldFrameKeys(t *testing.T, custom bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
-	if dll == "" {
-		t.Skip("set VIDEO_EDITOR_MPV_DLL")
-	}
+	dll := require.MPV(t)
 	video = silentTransportVideo(t, video)
 	watchdogDone := make(chan struct{})
 	watchdog := time.AfterFunc(8*time.Second, func() { smokeWindow(3, 0, 0); close(watchdogDone) })

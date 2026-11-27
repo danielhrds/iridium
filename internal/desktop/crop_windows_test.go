@@ -5,20 +5,17 @@ package desktop
 import (
 	"context"
 	"math"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/ffmpeg"
+	"video-editor/internal/testmedia/require"
 	"video-editor/internal/videogeometry"
 )
 
 func TestInteractiveCropOverlay(t *testing.T) {
-	executable := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if executable == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH")
-	}
+	executable := require.FFmpeg(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	w, err := ffmpeg.NewWorkspace(t.TempDir())

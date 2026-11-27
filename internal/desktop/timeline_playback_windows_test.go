@@ -4,18 +4,16 @@ package desktop
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func TestTimelineSequencePlayback(t *testing.T) {
-	ffmpeg := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if ffmpeg == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH")
-	}
+	ffmpeg := require.FFmpeg(t)
 	video := filepath.Join(t.TempDir(), "timeline.mp4")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

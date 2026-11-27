@@ -22,6 +22,7 @@ import (
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 	"video-editor/internal/reencode"
+	"video-editor/internal/testmedia/require"
 )
 
 func queueFixture(t *testing.T) (context.Context, mediatools.Paths, Input) {
@@ -31,10 +32,7 @@ func queueFixture(t *testing.T) (context.Context, mediatools.Paths, Input) {
 
 func queueFixtureDuration(t *testing.T, seconds int64) (context.Context, mediatools.Paths, Input) {
 	t.Helper()
-	tools := mediatools.Paths{FFmpeg: os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), FFprobe: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}
-	if tools.FFmpeg == "" || tools.FFprobe == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH and VIDEO_EDITOR_FFPROBE_PATH")
-	}
+	tools := require.Tools(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	input := queueInput(t.TempDir(), "output")

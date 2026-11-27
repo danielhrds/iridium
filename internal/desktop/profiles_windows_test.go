@@ -18,6 +18,7 @@ import (
 	"video-editor/internal/preferences"
 	"video-editor/internal/probe"
 	"video-editor/internal/reencode"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestImportProfileNativeConflict(t *testing.T) {
@@ -138,11 +139,7 @@ func TestSendToStartupLoadsProfile(t *testing.T) {
 
 func TestSendToStartupWithMissingProfile(t *testing.T) {
 	fixture := filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "long-gop-60.mp4")
-	if _, err := os.Stat(fixture); os.IsNotExist(err) {
-		t.Skip("media fixtures unavailable")
-	} else if err != nil {
-		t.Fatal(err)
-	}
+	require.Fixture(t, fixture)
 	video := silentTransportVideo(t, fixture)
 	dir := t.TempDir()
 	w := nativePreferences(t, filepath.Join(dir, "settings.json"))
@@ -177,9 +174,7 @@ func TestExportProfileNativeWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(fixture); err != nil {
-		t.Skip("media fixtures unavailable")
-	}
+	require.Fixture(t, fixture)
 	dir := t.TempDir()
 	alternateFolder := t.TempDir()
 	h := newPreviewHarness(t, fixture)

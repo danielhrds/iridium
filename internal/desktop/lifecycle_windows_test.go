@@ -12,17 +12,13 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/playback"
 	"video-editor/internal/project"
+	"video-editor/internal/testmedia/require"
 )
 
 func lifecycleVideo(t *testing.T) string {
 	t.Helper()
-	video := os.Getenv("VIDEO_EDITOR_SMOKE_VIDEO")
-	if video == "" {
-		t.Skip("set VIDEO_EDITOR_SMOKE_VIDEO")
-	}
-	if os.Getenv("VIDEO_EDITOR_MPV_DLL") == "" {
-		t.Skip("set VIDEO_EDITOR_MPV_DLL")
-	}
+	video := require.SmokeVideo(t)
+	require.MPV(t)
 	return video
 }
 
@@ -53,10 +49,7 @@ func TestPreviewCloseAfterRenderError(t *testing.T) {
 }
 
 func TestRendererReservationDuringPlayerShutdown(t *testing.T) {
-	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
-	if dll == "" {
-		t.Skip("set VIDEO_EDITOR_MPV_DLL")
-	}
+	dll := require.MPV(t)
 	closeHost, err := openSmokeHost()
 	if err != nil {
 		t.Fatal(err)

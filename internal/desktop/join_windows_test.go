@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"video-editor/internal/cut"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestJoinNativeWorkflow(t *testing.T) {
@@ -144,6 +145,7 @@ func TestJoinNativeSourceEnd(t *testing.T) {
 	if path == "" {
 		t.Skip("set VIDEO_EDITOR_FRACTIONAL_VIDEO")
 	}
+	require.AllowMissing(t)
 	h := newTransportHarness(t, path)
 	v := h.v
 	v.options.FFmpegPath = os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")

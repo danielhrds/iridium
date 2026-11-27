@@ -4,7 +4,6 @@ package desktop
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -12,13 +11,12 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestImportedAudioPreviewAndProject(t *testing.T) {
-	ffmpeg := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if ffmpeg == "" || os.Getenv("VIDEO_EDITOR_FFPROBE_PATH") == "" {
-		t.Skip("set native media tool paths")
-	}
+	ffmpeg := require.FFmpeg(t)
+	require.FFprobe(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	dir := t.TempDir()

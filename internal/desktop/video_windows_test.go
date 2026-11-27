@@ -10,13 +10,11 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/playback"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestProductionPreview(t *testing.T) {
-	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
-	if dll == "" {
-		t.Skip("set VIDEO_EDITOR_MPV_DLL for native preview tests")
-	}
+	dll := require.MPV(t)
 	malformed := filepath.Join(t.TempDir(), "invalid media.mp4")
 	if err := os.WriteFile(malformed, []byte("invalid media"), 0600); err != nil {
 		t.Fatal(err)
@@ -30,12 +28,10 @@ func TestProductionPreview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := os.Stat(path); err == nil {
-			cases = append(cases, struct {
-				name, path string
-				invalid    bool
-			}{name, path, false})
-		}
+		cases = append(cases, struct {
+			name, path string
+			invalid    bool
+		}{name, path, false})
 	}
 	if path := os.Getenv("VIDEO_EDITOR_SMOKE_VIDEO"); path != "" {
 		cases = append(cases, struct {
@@ -45,6 +41,9 @@ func TestProductionPreview(t *testing.T) {
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
+			if !test.invalid {
+				require.Fixture(t, test.path)
+			}
 			closeHost, err := openSmokeHost()
 			if err != nil {
 				t.Fatal(err)
@@ -140,10 +139,7 @@ func TestProductionPreview(t *testing.T) {
 }
 
 func TestPreviewCloseDuringStartup(t *testing.T) {
-	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
-	if dll == "" {
-		t.Skip("set VIDEO_EDITOR_MPV_DLL")
-	}
+	dll := require.MPV(t)
 	closeHost, err := openSmokeHost()
 	if err != nil {
 		t.Fatal(err)
@@ -165,17 +161,12 @@ func TestPreviewCloseDuringStartup(t *testing.T) {
 }
 
 func TestRunVideoPausedIdle(t *testing.T) {
-	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
+	dll := require.MPV(t)
 	video, err := filepath.Abs(filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "1080p60.mp4"))
-	if dll == "" {
-		t.Skip("set VIDEO_EDITOR_MPV_DLL")
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(video); err != nil {
-		t.Skip("1080p60 fixture not available")
-	}
+	require.Fixture(t, video)
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	finished := make(chan struct{})

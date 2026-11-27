@@ -5,21 +5,18 @@ package desktop
 import (
 	"context"
 	"math"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"video-editor/internal/domain"
-	"video-editor/internal/mediatools"
 	"video-editor/internal/reencode"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestTimelineAudioGainPreviewAndExport(t *testing.T) {
-	tools := mediatools.Paths{FFmpeg: os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), FFprobe: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}
-	if tools.FFmpeg == "" || tools.FFprobe == "" || os.Getenv("VIDEO_EDITOR_MPV_DLL") == "" {
-		t.Skip("set native media tool paths")
-	}
+	tools := require.Tools(t)
+	require.MPV(t)
 	dir := t.TempDir()
 	source := filepath.Join(dir, "tracks.mkv")
 	capture := filepath.Join(dir, "preview.wav")

@@ -5,22 +5,19 @@ package desktop
 import (
 	"context"
 	"encoding/binary"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"video-editor/internal/domain"
-	"video-editor/internal/mediatools"
 	"video-editor/internal/reencode"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestTimelineAudioMutePreviewAndExport(t *testing.T) {
-	tools := mediatools.Paths{FFmpeg: os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), FFprobe: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}
-	if tools.FFmpeg == "" || tools.FFprobe == "" || os.Getenv("VIDEO_EDITOR_MPV_DLL") == "" {
-		t.Skip("set native media tool paths")
-	}
+	tools := require.Tools(t)
+	require.MPV(t)
 	dir := t.TempDir()
 	source := filepath.Join(dir, "game-and-mic.mkv")
 	singleSource := filepath.Join(dir, "game-only.mkv")

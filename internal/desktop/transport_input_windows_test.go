@@ -3,12 +3,13 @@
 package desktop
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func TestTransportKeyboardFocus(t *testing.T) {
@@ -16,9 +17,7 @@ func TestTransportKeyboardFocus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(video); err != nil {
-		t.Skip("media fixtures unavailable")
-	}
+	require.Fixture(t, video)
 	h := newTransportHarness(t, video)
 	v := h.v
 	h.wait(func() bool { return v.controlsAvailable() && !v.state.Paused })

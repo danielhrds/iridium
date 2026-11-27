@@ -8,18 +8,16 @@ import (
 	"fmt"
 	"image/png"
 	"math"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func TestSteppedFrameComposition(t *testing.T) {
-	ffmpeg := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if ffmpeg == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH")
-	}
+	ffmpeg := require.FFmpeg(t)
 	invoke := func(args ...string) []byte {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

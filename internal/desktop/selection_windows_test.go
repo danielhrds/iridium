@@ -5,7 +5,6 @@ package desktop
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,13 +12,11 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/ffmpeg"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestWholeSourceSelectionUsesProbedDuration(t *testing.T) {
-	executable := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if executable == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH")
-	}
+	executable := require.FFmpeg(t)
 	workspace, err := ffmpeg.NewWorkspace(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -146,9 +143,7 @@ func selectionHarness(t *testing.T) *transportHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(video); err != nil {
-		t.Skip("media fixtures unavailable")
-	}
+	require.Fixture(t, video)
 	h := newTransportHarness(t, video)
 	h.wait(func() bool { return h.v.controlsAvailable() && h.v.selection.rangeValue.ready() && !h.v.state.Paused })
 	h.v.player.SetPaused(true)

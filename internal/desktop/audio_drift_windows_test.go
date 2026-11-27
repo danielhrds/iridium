@@ -14,6 +14,7 @@ import (
 
 	"video-editor/internal/domain"
 	"video-editor/internal/playback"
+	"video-editor/internal/testmedia/require"
 )
 
 const driftSamplePeriod = 20 * time.Millisecond
@@ -119,6 +120,7 @@ func runImportedAudioClock(t *testing.T, verifyAlignment bool) {
 			t.Error(err)
 		}
 	}()
+	require.AllowMissing(t)
 	h := newPreviewHarness(t, main)
 	v := h.v
 	v.project.startPaused = true

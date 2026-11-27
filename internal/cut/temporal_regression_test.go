@@ -13,16 +13,14 @@ import (
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
+	"video-editor/internal/testmedia/require"
 )
 
 func newCutRegressionWorkspace(t *testing.T) (context.Context, mediatools.Paths, *ffmpeg.Workspace) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
-	tools := mediatools.Paths{FFmpeg: os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), FFprobe: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}
-	if tools.FFmpeg == "" || tools.FFprobe == "" {
-		t.Skip("set media tool paths or run scripts/dev.ps1 cut-check")
-	}
+	tools := require.Tools(t)
 	w, err := ffmpeg.NewWorkspace(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

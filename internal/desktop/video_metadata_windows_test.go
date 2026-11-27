@@ -8,7 +8,6 @@ import (
 	"image"
 	"image/png"
 	"math"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -16,14 +15,12 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/reencode"
+	"video-editor/internal/testmedia/require"
 	"video-editor/internal/videogeometry"
 )
 
 func TestPreviewMetadataComposition(t *testing.T) {
-	ffmpeg, dll := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), os.Getenv("VIDEO_EDITOR_MPV_DLL")
-	if ffmpeg == "" || dll == "" {
-		t.Skip("set FFmpeg and libmpv paths")
-	}
+	ffmpeg, dll := require.FFmpeg(t), require.MPV(t)
 	directory := t.TempDir()
 	invoke := func(args ...string) []byte {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -139,10 +136,7 @@ func sampleRGB(frame image.Image, u, v float64) [3]uint32 {
 }
 
 func TestVideoTransformPreview(t *testing.T) {
-	ffmpeg := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if ffmpeg == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH")
-	}
+	ffmpeg := require.FFmpeg(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	invoke := func(args ...string) []byte {

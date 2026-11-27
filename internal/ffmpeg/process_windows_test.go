@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func assertProcessExited(t *testing.T, pid int) {
@@ -41,10 +43,7 @@ func TestWindowsCancellationReapsProcess(t *testing.T) {
 const abruptExitDirectory = "VIDEO_EDITOR_TEST_ABRUPT_FFMPEG_EXIT"
 
 func TestWindowsFFmpegExitsWithOwner(t *testing.T) {
-	ffmpeg := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if ffmpeg == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH to run real FFmpeg lifecycle checks")
-	}
+	ffmpeg := require.FFmpeg(t)
 	if dir := os.Getenv(abruptExitDirectory); dir != "" {
 		workspace, err := NewWorkspace(dir)
 		if err != nil {

@@ -3,18 +3,16 @@
 package desktop
 
 import (
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func TestConcurrentSeekBurstKeepsFinalTarget(t *testing.T) {
-	video := os.Getenv("VIDEO_EDITOR_SMOKE_VIDEO")
-	if video == "" {
-		t.Skip("set VIDEO_EDITOR_SMOKE_VIDEO")
-	}
+	video := require.SmokeVideo(t)
 	h := newTransportHarness(t, video)
 	v := h.v
 	h.wait(func() bool { return v.controlsAvailable() && !v.state.Paused })

@@ -10,18 +10,15 @@ import (
 	"time"
 
 	"video-editor/internal/ffmpeg"
-	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 	"video-editor/internal/testmedia"
+	"video-editor/internal/testmedia/require"
 	"video-editor/internal/videofilter"
 	"video-editor/internal/videogeometry"
 )
 
 func TestRGBExportsUseSourceColorMatrix(t *testing.T) {
-	tools := mediatools.Paths{FFmpeg: os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), FFprobe: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}
-	if tools.FFmpeg == "" || tools.FFprobe == "" {
-		t.Skip("set FFmpeg and ffprobe paths")
-	}
+	tools := require.Tools(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	w, err := ffmpeg.NewWorkspace(t.TempDir())

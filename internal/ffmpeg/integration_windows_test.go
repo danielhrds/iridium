@@ -10,13 +10,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func TestFFmpegIntegration(t *testing.T) {
-	executable := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if executable == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH to run real FFmpeg lifecycle checks")
-	}
+	executable := require.FFmpeg(t)
 	executable, err := filepath.Abs(executable)
 	if err != nil {
 		t.Fatal(err)

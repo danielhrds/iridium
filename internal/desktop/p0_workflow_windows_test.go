@@ -17,6 +17,7 @@ import (
 
 	"video-editor/internal/domain"
 	"video-editor/internal/probe"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestP0OBSWorkflow(t *testing.T) {
@@ -34,6 +35,7 @@ func TestP0OBSWorkflow(t *testing.T) {
 			t.Error("P0 workflow changed the original recording")
 		}
 	})
+	require.AllowMissing(t)
 	h := newPreviewHarness(t, path)
 	v := h.v
 	v.options.FFmpegPath = os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")

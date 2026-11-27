@@ -14,14 +14,11 @@ import (
 
 	"video-editor/internal/domain"
 	"video-editor/internal/ffmpeg"
-	"video-editor/internal/mediatools"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestLosslessStreamSelectionIntegration(t *testing.T) {
-	tools := mediatools.Paths{FFmpeg: os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), FFprobe: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}
-	if tools.FFmpeg == "" || tools.FFprobe == "" {
-		t.Skip("set media tool paths or run scripts/dev.ps1 cut-check")
-	}
+	tools := require.Tools(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	w, err := ffmpeg.NewWorkspace(t.TempDir())

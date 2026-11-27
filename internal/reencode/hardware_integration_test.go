@@ -12,12 +12,14 @@ import (
 	"video-editor/internal/domain"
 	"video-editor/internal/encodercaps"
 	"video-editor/internal/ffmpeg"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestHardwareExportIntegration(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows GPU export")
 	}
+	require.AllowMissing(t)
 	ctx, tools, w := integrationWorkspace(t)
 	report, err := encodercaps.Detect(ctx, tools, nil)
 	if err != nil {

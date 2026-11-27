@@ -7,14 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"video-editor/internal/mediatools"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestEncoderDetectionIntegration(t *testing.T) {
-	tools := mediatools.Paths{FFmpeg: os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"), FFprobe: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")}
-	if tools.FFmpeg == "" || tools.FFprobe == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH and VIDEO_EDITOR_FFPROBE_PATH")
-	}
+	tools := require.Tools(t)
 	directory := t.TempDir()
 	for _, variable := range []string{"TEMP", "TMP", "TMPDIR"} {
 		t.Setenv(variable, directory)

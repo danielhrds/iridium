@@ -3,16 +3,14 @@ package playback
 import (
 	"context"
 	"errors"
-	"os"
 	"syscall"
 	"testing"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func TestSharedLibraryLifetime(t *testing.T) {
-	path := os.Getenv("VIDEO_EDITOR_MPV_DLL")
-	if path == "" {
-		t.Skip("set VIDEO_EDITOR_MPV_DLL")
-	}
+	path := require.MPV(t)
 	library := NewLibrary(path)
 	t.Cleanup(func() {
 		if err := library.Close(); err != nil {

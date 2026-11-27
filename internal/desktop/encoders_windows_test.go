@@ -14,6 +14,7 @@ import (
 	"video-editor/internal/encodercaps"
 	"video-editor/internal/exportqueue"
 	"video-editor/internal/reencode"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestSizeLimitEncoderNativeWorkflow(t *testing.T) {
@@ -117,6 +118,7 @@ func TestSizeLimitEncoderNativeWorkflow(t *testing.T) {
 }
 
 func TestHardwareEncodeNativeWorkflow(t *testing.T) {
+	require.AllowMissing(t)
 	h := selectionHarness(t)
 	v := h.v
 	h.wait(func() bool { return !v.Source().Loading && v.Source().Error == "" })

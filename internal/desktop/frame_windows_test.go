@@ -16,14 +16,13 @@ import (
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/reencode"
 	"video-editor/internal/testmedia"
+	"video-editor/internal/testmedia/require"
 	"video-editor/internal/videogeometry"
 )
 
 func TestPreviewSourceColorMatrix(t *testing.T) {
-	executable := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if executable == "" || os.Getenv("VIDEO_EDITOR_MPV_DLL") == "" {
-		t.Skip("set FFmpeg and libmpv paths")
-	}
+	executable := require.FFmpeg(t)
+	require.MPV(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	w, err := ffmpeg.NewWorkspace(t.TempDir())
@@ -58,10 +57,7 @@ func TestPreviewSourceColorMatrix(t *testing.T) {
 }
 
 func TestSaveFramePNG(t *testing.T) {
-	executable := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if executable == "" {
-		t.Skip("set FFmpeg path")
-	}
+	executable := require.FFmpeg(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	w, err := ffmpeg.NewWorkspace(t.TempDir())

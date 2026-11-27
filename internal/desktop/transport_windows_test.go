@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+
+	"video-editor/internal/testmedia/require"
 )
 
 type transportHarness struct {
@@ -43,10 +45,7 @@ func newPreviewHarness(t *testing.T, video string) *transportHarness {
 
 func newPreviewHarnessOptions(t *testing.T, options VideoOptions) *transportHarness {
 	t.Helper()
-	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
-	if dll == "" {
-		t.Skip("set VIDEO_EDITOR_MPV_DLL")
-	}
+	dll := require.MPV(t)
 	closeHost, err := openSmokeHost()
 	if err != nil {
 		t.Fatal(err)
@@ -70,10 +69,7 @@ func newPreviewHarnessOptions(t *testing.T, options VideoOptions) *transportHarn
 
 func silentTransportVideo(t *testing.T, video string) string {
 	t.Helper()
-	ffmpeg := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if ffmpeg == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH")
-	}
+	ffmpeg := require.FFmpeg(t)
 	path := filepath.Join(t.TempDir(), filepath.Base(video))
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -171,10 +167,7 @@ func (h *transportHarness) move(id, before uint64) {
 
 func fixtureFrameTimes(t *testing.T, video string) []time.Duration {
 	t.Helper()
-	ffprobe := os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")
-	if ffprobe == "" {
-		t.Skip("set VIDEO_EDITOR_FFPROBE_PATH")
-	}
+	ffprobe := require.FFprobe(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	data, err := exec.CommandContext(ctx, ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", "-i", video).Output()
@@ -210,9 +203,7 @@ func TestPreviewTransport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(video); err != nil {
-				t.Skip("media fixture not available")
-			}
+			require.Fixture(t, video)
 			times := fixtureFrameTimes(t, video)
 			h := newTransportHarness(t, video)
 			v := h.v
@@ -292,9 +283,7 @@ func TestTransportSourceReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := filepath.Join(filepath.Dir(first), "mpeg4-24.mkv")
-	if _, err := os.Stat(first); err != nil {
-		t.Skip("fixtures not available")
-	}
+	require.Fixture(t, first)
 	h := newTransportHarness(t, first)
 	v := h.v
 	h.wait(func() bool { return v.controlsAvailable() && v.state.Seekable && !v.state.Paused })
@@ -323,10 +312,7 @@ func TestTransportSourceReplacement(t *testing.T) {
 }
 
 func TestOBSSeekResponsiveness(t *testing.T) {
-	video := os.Getenv("VIDEO_EDITOR_SMOKE_VIDEO")
-	if video == "" {
-		t.Skip("set VIDEO_EDITOR_SMOKE_VIDEO")
-	}
+	video := require.SmokeVideo(t)
 	h := newTransportHarness(t, video)
 	v := h.v
 	h.wait(func() bool {

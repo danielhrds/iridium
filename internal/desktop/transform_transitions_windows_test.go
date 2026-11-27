@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/reencode"
+	"video-editor/internal/testmedia/require"
 	"video-editor/internal/videogeometry"
 )
 
@@ -31,10 +31,7 @@ func (f transitionFrames) rgb(frame, x, y int) [3]uint32 {
 }
 
 func TestPreviewTransformTransitions(t *testing.T) {
-	ffmpeg := os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if ffmpeg == "" {
-		t.Skip("set VIDEO_EDITOR_FFMPEG_PATH")
-	}
+	ffmpeg := require.FFmpeg(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	invoke := func(args ...string) []byte {

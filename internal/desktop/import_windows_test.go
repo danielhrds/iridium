@@ -10,20 +10,21 @@ import (
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+
+	"video-editor/internal/testmedia/require"
 )
 
 func TestImportWorkflow(t *testing.T) {
-	dll, ffprobe := os.Getenv("VIDEO_EDITOR_MPV_DLL"), os.Getenv("VIDEO_EDITOR_FFPROBE_PATH")
-	if dll == "" || ffprobe == "" {
-		t.Skip("set libmpv and ffprobe paths")
-	}
+	dll, ffprobe := require.MPV(t), require.FFprobe(t)
 	fixtures, err := filepath.Abs(filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(fixtures, "two-audio.mkv"))
+	fixture := filepath.Join(fixtures, "two-audio.mkv")
+	require.Fixture(t, fixture)
+	data, err := os.ReadFile(fixture)
 	if err != nil {
-		t.Skip("media fixtures not available")
+		t.Fatal(err)
 	}
 	directory := t.TempDir()
 	unicode := filepath.Join(directory, "vídeo com espaço 試験.mkv")
@@ -138,17 +139,12 @@ func TestImportWorkflow(t *testing.T) {
 }
 
 func TestImportWithoutFFprobePreservesPreview(t *testing.T) {
-	dll := os.Getenv("VIDEO_EDITOR_MPV_DLL")
+	dll := require.MPV(t)
 	video, err := filepath.Abs(filepath.Join("..", "..", ".cache", "media-fixtures", "fnd07-final", "first", "1080p60.mp4"))
-	if dll == "" {
-		t.Skip("set libmpv path")
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(video); err != nil {
-		t.Skip("media fixtures not available")
-	}
+	require.Fixture(t, video)
 	closeHost, err := openSmokeHost()
 	if err != nil {
 		t.Fatal(err)
@@ -190,10 +186,7 @@ func TestImportWithoutFFprobePreservesPreview(t *testing.T) {
 }
 
 func TestRunVideoWhilePickerIsOpen(t *testing.T) {
-	dll, video := os.Getenv("VIDEO_EDITOR_MPV_DLL"), os.Getenv("VIDEO_EDITOR_SMOKE_VIDEO")
-	if dll == "" || video == "" {
-		t.Skip("set local DLL and long media paths")
-	}
+	dll, video := require.MPV(t), require.SmokeVideo(t)
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	finished := make(chan struct{})

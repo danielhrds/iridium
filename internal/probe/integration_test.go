@@ -11,13 +11,11 @@ import (
 	"time"
 
 	"video-editor/internal/ffmpeg"
+	"video-editor/internal/testmedia/require"
 )
 
 func TestProbeIntegration(t *testing.T) {
-	executable, generator := os.Getenv("VIDEO_EDITOR_FFPROBE_PATH"), os.Getenv("VIDEO_EDITOR_FFMPEG_PATH")
-	if executable == "" || generator == "" {
-		t.Skip("set VIDEO_EDITOR_FFPROBE_PATH and VIDEO_EDITOR_FFMPEG_PATH to test real media metadata")
-	}
+	executable, generator := require.FFprobe(t), require.FFmpeg(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	workspace, err := ffmpeg.NewWorkspace(t.TempDir())
