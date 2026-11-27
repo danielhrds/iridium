@@ -7,7 +7,7 @@
 #include <dwmapi.h>
 #include <d3d11_4.h>
 #include <d3d10.h>
-#include <dxgi.h>
+#include <dxgi1_3.h>
 #include <atomic>
 #include <stdio.h>
 #include <stdlib.h>
@@ -387,6 +387,14 @@ extern "C" void *host_video_texture() { return texture; }
 extern "C" void host_texture_release() {
     if (immediate) immediate->ClearState();
     release(view); release(texture);
+}
+extern "C" void host_trim_graphics() {
+    if (!device || !immediate || graphics_lost) return;
+    IDXGIDevice3 *dxgi = nullptr;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi)))) return;
+    immediate->ClearState();
+    dxgi->Trim();
+    dxgi->Release();
 }
 extern "C" int host_texture(int width, int height, const unsigned char *pixels) {
     if (graphics_lost) return 0;

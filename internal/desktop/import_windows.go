@@ -227,6 +227,8 @@ func (v *Preview) retire() {
 		v.player = nil
 		v.state = playback.State{}
 		v.retiring = false
+		// Trim after the old decoder and renderer release their resources.
+		C.host_trim_graphics()
 		v.startPending()
 	default:
 	}
