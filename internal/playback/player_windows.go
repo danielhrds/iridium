@@ -302,6 +302,9 @@ func (p *Player) worker() {
 		audioOnly = 1
 		options = append(options, [2]string{"vid", "no"}, [2]string{"aid", "1"}, [2]string{"sid", "no"},
 			[2]string{"audio-display", "no"}, [2]string{"demuxer-max-bytes", "4MiB"}, [2]string{"demuxer-max-back-bytes", "1MiB"})
+	} else {
+		// libmpv otherwise initializes unused interop backends when creating the renderer.
+		options = append(options, [2]string{"gpu-hwdec-interop", "d3d11va"})
 	}
 	for _, pair := range options {
 		if err := option(client, pair[0], pair[1]); err != nil {
