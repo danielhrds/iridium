@@ -269,7 +269,7 @@ func (v *Preview) waitingForRecoveryFrame(recovery *deviceRecovery) bool {
 		return true
 	}
 	if recovery.restoresRange() {
-		recovery.move = v.player.PlayRange(recovery.position, recovery.rangeEnd)
+		recovery.move = v.player.PrepareRange(recovery.position, recovery.rangeEnd)
 	} else {
 		recovery.move = v.player.Seek(recovery.position)
 	}
@@ -299,6 +299,7 @@ func (v *Preview) finishRestoredPlayback(recovery *deviceRecovery) {
 	if recovery.tail.active {
 		v.setAudioTail(recovery.tail.position, recovery.resume, time.Now())
 	} else if recovery.restoresRange() {
+		v.player.ResumeRange(recovery.move)
 		if recovery.sequence.move != 0 {
 			v.sequence = recovery.sequence
 			v.sequence.move = recovery.move

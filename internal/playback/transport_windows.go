@@ -44,7 +44,7 @@ func (w *transportWorker) update(p *Player, client *C.video_client, native *C.vi
 			if native.move_error < 0 {
 				s.ControlError = clientError(client, native.move_error).Error()
 			}
-			if w.move.kind == moveRange && native.move_error >= 0 {
+			if w.move.kind == moveRange && !w.move.holdRange && native.move_error >= 0 {
 				p.transport.resumeRange(w.move.id)
 			}
 			p.transport.finishMove(w.move.id)

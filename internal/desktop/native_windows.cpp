@@ -36,6 +36,14 @@ HWND window;
 ID3D11Device *device;
 ID3D11DeviceContext *immediate;
 IDXGISwapChain *swapchain;
+constexpr UINT swapchain_flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+HANDLE frame_latency;
+HANDLE device_removed;
+ID3D11Device4 *device_notifications;
+DWORD device_cookie;
+bool device_event_registered;
+// The host thread holds this reservation until Present or swapchain teardown.
+bool frame_reserved;
 ID3D11RenderTargetView *backbuffer;
 ID3D11Texture2D *texture;
 ID3D11ShaderResourceView *view;
@@ -106,6 +114,45 @@ int utf8_path(const wchar_t *wide, char **path) {
         free(*path); *path = nullptr; win_error("Convert file path"); return -1;
     }
     return 1;
+}
+bool setup_graphics_waits() {
+    IDXGISwapChain2 *swapchain2 = nullptr;
+    HRESULT result = GRAPHICS_RESULT("QueryInterface(IDXGISwapChain2)",
+        swapchain->QueryInterface(__uuidof(IDXGISwapChain2), (void **)&swapchain2));
+    if (!checked(result, "QueryInterface(IDXGISwapChain2)")) return false;
+    result = GRAPHICS_RESULT("SetMaximumFrameLatency", swapchain2->SetMaximumFrameLatency(1));
+    if (SUCCEEDED(result)) frame_latency = swapchain2->GetFrameLatencyWaitableObject();
+    release(swapchain2);
+    if (!checked(result, "SetMaximumFrameLatency")) return false;
+    if (!frame_latency) {
+        snprintf(error_text, sizeof(error_text), "DXGI frame latency waitable object is unavailable.");
+        return false;
+    }
+
+    // Device removal must wake a host waiting for frame capacity.
+    result = device->QueryInterface(__uuidof(ID3D11Device4), (void **)&device_notifications);
+    if (!checked(result, "QueryInterface(ID3D11Device4)")) return false;
+    device_removed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!device_removed) return win_error("Create device removal event");
+    result = device_notifications->RegisterDeviceRemovedEvent(device_removed, &device_cookie);
+    device_event_registered = SUCCEEDED(result);
+    return checked(result, "RegisterDeviceRemovedEvent");
+}
+void close_graphics_waits() {
+    if (device_event_registered) device_notifications->UnregisterDeviceRemoved(device_cookie);
+    device_event_registered = false;
+    release(device_notifications);
+    if (device_removed) CloseHandle(device_removed);
+    if (frame_latency) CloseHandle(frame_latency);
+    device_removed = frame_latency = nullptr;
+    frame_reserved = false;
+}
+bool frame_available() {
+    return minimized || cloaked || frame_reserved;
+}
+void report_device_removal() {
+    HRESULT reason = device->GetDeviceRemovedReason();
+    checked(FAILED(reason) ? reason : DXGI_ERROR_DEVICE_REMOVED, "Device removal event");
 }
 bool create_backbuffer() {
     ID3D11Texture2D *buffer = nullptr;
@@ -266,6 +313,7 @@ extern "C" int host_open_graphics() {
     description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     description.OutputWindow = window; description.SampleDesc.Count = 1;
     description.Windowed = TRUE; description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    description.Flags = swapchain_flags;
     D3D_FEATURE_LEVEL requested = D3D_FEATURE_LEVEL_11_0;
     if (!checked(GRAPHICS_RESULT("D3D11CreateDeviceAndSwapChain", D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT, &requested, 1, D3D11_SDK_VERSION, &description,
@@ -273,7 +321,7 @@ extern "C" int host_open_graphics() {
     // mpv's hardware decoder uses the shared D3D11 device from other threads.
     if (!checked(GRAPHICS_RESULT("EnableD3D11MultithreadProtection", multithread_protection(true)),
                  "Enable D3D11 multithread protection (ID3D11Multithread or ID3D10Multithread)")) return 0;
-    if (!create_backbuffer()) return 0;
+    if (!setup_graphics_waits() || !create_backbuffer()) return 0;
     platform_ready = ImGui_ImplWin32_Init(window);
     if (!platform_ready) { snprintf(error_text, sizeof(error_text), "ImGui Win32 initialization failed"); return 0; }
     renderer_ready = ImGui_ImplDX11_Init(device, immediate);
@@ -284,18 +332,52 @@ extern "C" int host_open_graphics() {
     resize_width = resize_height = 0;
     return 1;
 }
-extern "C" int host_events(unsigned timeout_ms) {
-    if (timeout_ms) {
-        DWORD result = MsgWaitForMultipleObjectsEx(0, nullptr, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+static int wait_events(unsigned timeout_ms, bool frame_pending, bool watch_removal) {
+    HANDLE handles[2];
+    DWORD count = 0;
+    if (watch_removal && device_removed) handles[count++] = device_removed;
+    const bool wait_for_frame = frame_pending && !frame_available() && frame_latency;
+    if (wait_for_frame) handles[count++] = frame_latency;
+    if (frame_pending && !wait_for_frame) timeout_ms = 0;
+    if (timeout_ms || count) {
+        DWORD result = MsgWaitForMultipleObjectsEx(count, handles, timeout_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (result == WAIT_FAILED) { win_error("MsgWaitForMultipleObjectsEx"); return -2; }
+        if (result < WAIT_OBJECT_0 + count) {
+            if (handles[result - WAIT_OBJECT_0] == device_removed) {
+                report_device_removal();
+                return -2;
+            }
+            frame_reserved = true;
+        }
     }
     MSG message;
-    bool changed = false;
+    int events = 0;
     while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&message); DispatchMessageW(&message); changed = true;
+        TranslateMessage(&message); DispatchMessageW(&message); events |= HOST_MESSAGES;
         if (message.message == WM_QUIT) closing = true;
     }
-    return closing ? -1 : (changed ? 1 : 0);
+    if (closing) return -1;
+    return events | (frame_available() ? HOST_FRAME_AVAILABLE : 0);
+}
+extern "C" int host_wait_events(unsigned timeout_ms, int frame_pending) {
+    if (graphics_lost) return -2;
+    return wait_events(timeout_ms, frame_pending != 0, true);
+}
+extern "C" int host_events(unsigned timeout_ms) {
+    // Cleanup keeps pumping messages after device removal.
+    int events = wait_events(timeout_ms, false, false);
+    return events < 0 ? events : events & HOST_MESSAGES;
+}
+extern "C" int host_try_frame(unsigned timeout_ms) {
+    if (graphics_lost) return -1;
+    if (frame_available()) return 1;
+    HANDLE handles[] = {device_removed, frame_latency};
+    DWORD result = WaitForMultipleObjects(2, handles, FALSE, timeout_ms);
+    if (result == WAIT_OBJECT_0) { report_device_removal(); return -1; }
+    if (result == WAIT_OBJECT_0 + 1) { frame_reserved = true; return 1; }
+    if (result == WAIT_TIMEOUT) return 0;
+    win_error("Wait for swapchain");
+    return -1;
 }
 extern "C" int host_new_frame() {
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
@@ -303,9 +385,10 @@ extern "C" int host_new_frame() {
 #endif
     if (graphics_lost) return -1;
     if (minimized || cloaked) return 0;
+    if (!frame_reserved) { snprintf(error_text, sizeof(error_text), "DXGI frame capacity was not reserved."); return -1; }
     if (resize_width && resize_height) {
         immediate->ClearState(); release(backbuffer);
-        if (!checked(GRAPHICS_RESULT("ResizeBuffers", swapchain->ResizeBuffers(0, resize_width, resize_height, DXGI_FORMAT_UNKNOWN, 0)), "ResizeBuffers")) return -1;
+        if (!checked(GRAPHICS_RESULT("ResizeBuffers", swapchain->ResizeBuffers(0, resize_width, resize_height, DXGI_FORMAT_UNKNOWN, swapchain_flags)), "ResizeBuffers")) return -1;
         resize_width = resize_height = 0;
         if (!create_backbuffer()) return -1;
     }
@@ -323,6 +406,7 @@ extern "C" int host_present() {
 #ifdef VIDEO_EDITOR_BASELINE
     uint64_t start=baseline_now();
 #endif
+    frame_reserved = false;
     int success=checked(GRAPHICS_RESULT("Present", swapchain->Present(1, 0)), "Present");
 #ifdef VIDEO_EDITOR_NATIVE_TESTS
     ++test_presents;
@@ -448,6 +532,7 @@ extern "C" unsigned host_close_graphics() {
     renderer_ready = platform_ready = false;
     host_texture_release();
     if (immediate && device && device->GetDeviceRemovedReason() == S_OK) immediate->Flush();
+    close_graphics_waits();
     release(backbuffer); release(swapchain); release(immediate);
     unsigned remaining = 0;
     if (device) { remaining = device->Release(); device = nullptr; }

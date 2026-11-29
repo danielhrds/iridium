@@ -173,7 +173,17 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 			}
 		}
 	}
-	resizeFrame = render
+	resizeFrame = func() {
+		if err != nil || rendering {
+			return
+		}
+		switch C.host_try_frame(0) {
+		case -1:
+			err = nativeError()
+		case 1:
+			render()
+		}
+	}
 	defer func() { resizeFrame = nil }()
 	redraw := 3
 	for !preview.exit.approved {
@@ -207,30 +217,41 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		if redraw == 0 && frameAvailable && context.InputEventsQueue().Size > 0 {
 			redraw = 1
 		}
-		var timeout C.uint
+		timeout := C.uint(C.HOST_WAIT_INFINITE)
+		timerFrame := false
 		if redraw == 0 {
 			timeout = C.host_wait_timeout()
 			if (frameAvailable && preview.repeatingTransportKey()) || preview.importedAudio.tail.playing() {
 				timeout = 50
 			}
-			if recoveryWait > 0 {
-				timeout = min(timeout, C.uint((recoveryWait+time.Millisecond-1)/time.Millisecond))
-			}
+			timerFrame = timeout == 50
 		}
-		events := C.host_events(timeout)
+		if recoveryWait > 0 {
+			timeout = min(timeout, C.uint((recoveryWait+time.Millisecond-1)/time.Millisecond))
+		}
+		var pending C.int
+		if redraw != 0 {
+			pending = 1
+		}
+		events := C.host_wait_events(timeout, pending)
 		if err != nil {
 			continue
 		}
 		if events == -2 {
-			return nativeError()
+			err = nativeError()
+			continue
 		}
 		if events == -1 || C.host_take_close_request() != 0 && preview.requestClose() {
 			break
 		}
-		if events > 0 {
+		if events&C.HOST_MESSAGES != 0 {
 			redraw = 3
 		}
-		if redraw == 0 && timeout != 50 {
+		if redraw == 0 && !timerFrame {
+			continue
+		}
+		if events&C.HOST_FRAME_AVAILABLE == 0 {
+			redraw = max(redraw, 1)
 			continue
 		}
 		if redraw > 0 {

@@ -4,7 +4,11 @@
 extern "C" {
 #endif
 int host_open(void *context);
+enum { HOST_MESSAGES = 1, HOST_FRAME_AVAILABLE = 2 };
+#define HOST_WAIT_INFINITE UINT32_MAX
 int host_events(unsigned timeout_ms);
+int host_wait_events(unsigned timeout_ms, int frame_pending);
+int host_try_frame(unsigned timeout_ms);
 int host_new_frame(void);
 void host_draw(void);
 int host_present(void);

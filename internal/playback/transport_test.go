@@ -9,7 +9,7 @@ import (
 
 func TestRestorePositionPreservesRangeAndYieldsToUserSeek(t *testing.T) {
 	var control transport
-	id := control.playRange(time.Second, 3*time.Second)
+	id := control.prepareRange(time.Second, 3*time.Second, false)
 	_, active := control.take(true, true)
 	control.finishMove(active.id)
 	control.restorePosition(2 * time.Second)
@@ -111,7 +111,7 @@ func TestSelectionPlaybackClearsFrameStepPauseIntent(t *testing.T) {
 	pause, _ := control.take(true, true)
 	control.finishPause(pause.id)
 	control.finishMove(id)
-	id = control.playRange(time.Second, 2*time.Second)
+	id = control.prepareRange(time.Second, 2*time.Second, false)
 	control.take(true, true)
 	control.resumeRange(id)
 	if control.paused(true) {
@@ -152,7 +152,7 @@ func TestConcurrentTransportRequests(t *testing.T) {
 				control.setPaused(n%2 == 0)
 				control.seek(time.Duration(n) * time.Millisecond)
 				if n%4 == 0 {
-					control.playRange(0, 2*time.Second)
+					control.prepareRange(0, 2*time.Second, false)
 				}
 				control.paused(false)
 			}
@@ -204,7 +204,7 @@ func TestPlaybackSecondsValidation(t *testing.T) {
 
 func TestRangePlaybackIsBoundedAndManualCommandsCancelResume(t *testing.T) {
 	var control transport
-	id := control.playRange(time.Second, 2*time.Second)
+	id := control.prepareRange(time.Second, 2*time.Second, false)
 	pause, move := control.take(true, true)
 	if id == 0 || !pause.paused || !pause.keepRange || move.kind != moveRange || move.end != 2*time.Second {
 		t.Fatal("range playback did not queue pause and bounded seek")
@@ -215,7 +215,7 @@ func TestRangePlaybackIsBoundedAndManualCommandsCancelResume(t *testing.T) {
 		t.Fatal("range seek did not queue bounded playback")
 	}
 	control.finishMove(id)
-	id = control.playRange(time.Second, 3*time.Second)
+	id = control.prepareRange(time.Second, 3*time.Second, false)
 	control.take(true, true)
 	control.setPaused(true)
 	control.resumeRange(id)
@@ -227,7 +227,7 @@ func TestRangePlaybackIsBoundedAndManualCommandsCancelResume(t *testing.T) {
 		t.Fatal("manual pause retained range mode")
 	}
 	control.finishMove(id)
-	id = control.playRange(0, time.Second)
+	id = control.prepareRange(0, time.Second, false)
 	control.take(true, true)
 	latest := control.seek(4 * time.Second)
 	control.resumeRange(id)

@@ -124,11 +124,26 @@ func (p *Player) seek(position time.Duration, approximate bool) uint64 {
 	return id
 }
 func (p *Player) PlayRange(start, end time.Duration) uint64 {
+	return p.prepareRange(start, end, false)
+}
+
+// PrepareRange seeks and keeps playback paused until ResumeRange.
+func (p *Player) PrepareRange(start, end time.Duration) uint64 {
+	return p.prepareRange(start, end, true)
+}
+
+func (p *Player) ResumeRange(id uint64) {
+	if p.transport.resumeRange(id) {
+		p.signal()
+	}
+}
+
+func (p *Player) prepareRange(start, end time.Duration, hold bool) uint64 {
 	s := p.Snapshot()
 	if !s.Loaded || !s.Seekable || !s.HasDuration || start < 0 || end <= start || end > s.Duration {
 		return 0
 	}
-	id := p.transport.playRange(start, end)
+	id := p.transport.prepareRange(start, end, hold)
 	if id != 0 {
 		p.signal()
 	}

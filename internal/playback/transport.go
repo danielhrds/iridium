@@ -30,6 +30,7 @@ type moveRequest struct {
 	end         time.Duration
 	approximate bool
 	keepRange   bool
+	holdRange   bool
 }
 
 type pauseRequest struct {
@@ -114,7 +115,7 @@ func (t *transport) restorePosition(position time.Duration) {
 	t.moving = true
 }
 
-func (t *transport) playRange(start, end time.Duration) uint64 {
+func (t *transport) prepareRange(start, end time.Duration, hold bool) uint64 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed || start < 0 || end <= start {
@@ -122,7 +123,7 @@ func (t *transport) playRange(start, end time.Duration) uint64 {
 	}
 	t.queuePause(true, true)
 	t.sequence++
-	t.move = moveRequest{id: t.sequence * 2, kind: moveRange, position: start, end: end}
+	t.move = moveRequest{id: t.sequence * 2, kind: moveRange, position: start, end: end, holdRange: hold}
 	t.rangeID, t.rangeEnd = t.move.id, end
 	t.moving = true
 	return t.move.id
@@ -134,12 +135,14 @@ func (t *transport) requestedRange() (uint64, time.Duration) {
 	return t.rangeID, t.rangeEnd
 }
 
-func (t *transport) resumeRange(id uint64) {
+func (t *transport) resumeRange(id uint64) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.closed && t.rangeID == id && t.sequence*2 == id {
 		t.queuePause(false, true)
+		return true
 	}
+	return false
 }
 
 func (t *transport) step(direction int) uint64 {
