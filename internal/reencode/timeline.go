@@ -125,10 +125,10 @@ type decodedBounds struct {
 	count               int
 }
 
-func referenceVideoEnd(ctx context.Context, path string, streams int) (end domain.Timestamp, err error) {
+func referenceVideoTiming(ctx context.Context, path string, streams int) (last, end domain.Timestamp, err error) {
 	reader, err := openTimeline(path, streams)
 	if err != nil {
-		return end, err
+		return last, end, err
 	}
 	defer func() { err = errors.Join(err, reader.file.Close()) }()
 	for {
@@ -137,18 +137,19 @@ func referenceVideoEnd(ctx context.Context, path string, streams int) (end domai
 			break
 		}
 		if e != nil {
-			return end, e
+			return last, end, e
 		}
 		if frame.stream != 0 {
 			continue
 		}
 		end.Ticks = max(end.Ticks, frame.pts+frame.duration)
 		end.TimeBase = reader.streams[0].base
+		last = domain.Timestamp{Ticks: frame.pts, TimeBase: end.TimeBase}
 	}
 	if end.Ticks <= 0 {
-		return end, errors.New("selected source pipeline produced no video duration")
+		return last, end, errors.New("selected source pipeline produced no video duration")
 	}
-	return end, nil
+	return last, end, nil
 }
 
 func observeDecoded(bounds *decodedBounds, frame decodedFrame, stream decodedStream) error {

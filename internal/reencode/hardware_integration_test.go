@@ -8,12 +8,102 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"video-editor/internal/domain"
 	"video-editor/internal/encodercaps"
 	"video-editor/internal/ffmpeg"
+	"video-editor/internal/probe"
 	"video-editor/internal/testmedia/require"
 )
+
+func TestAMFSourceCadenceIntegration(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows AMF export")
+	}
+	require.AllowMissing(t)
+	ctx, tools, workspace := integrationWorkspace(t)
+	report, err := encodercaps.Detect(ctx, tools, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(report.Encoders, func(s encodercaps.Support) bool { return s.Backend == "AMD AMF" && s.Available }) {
+		t.Skip("AMF encoders unavailable")
+	}
+	source, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{
+		"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=60",
+		"-f", "lavfi", "-i", "sine=sample_rate=48000",
+		"-map", "0:v", "-map", "1:a", "-t", "16", "-c:v", "libx264", "-preset", "ultrafast",
+		"-threads:v", "2", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+		"-c:a", "pcm_s16le", "-f", "matroska",
+	}, OutputName: "source-cadence.mkv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		encoder, speed string
+		vfr            bool
+	}{
+		{"h264_amf", "balanced", false},
+		{"hevc_amf", "balanced", false},
+		{"av1_amf", "balanced", false},
+		{"av1_amf", "quality", true},
+	} {
+		t.Run(test.encoder+"/"+test.speed, func(t *testing.T) {
+			if !slices.ContainsFunc(report.Encoders, func(s encodercaps.Support) bool { return s.Name == test.encoder && s.Available }) {
+				t.Skip("AMF encoder unavailable")
+			}
+			path, start, end := source.OutputPath, time.Duration(0), 15*time.Second
+			frames, firstPTS, lastPTS := 900, time.Duration(0), 14*time.Second+983*time.Millisecond
+			if test.vfr {
+				variable, err := workspace.Run(ctx, ffmpeg.Request{Executable: tools.FFmpeg, Arguments: []string{
+					"-i", source.OutputPath, "-vf", "select='not(eq(mod(n,5),1))'", "-t", "4",
+					"-fps_mode:v", "passthrough", "-c:v", "ffv1", "-threads:v", "2", "-c:a", "copy",
+				}, OutputName: "variable-cadence.mkv"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, start, end = variable.OutputPath, 5*time.Millisecond, 3*time.Second
+				frames, firstPTS, lastPTS = 143, 28*time.Millisecond, 2978*time.Millisecond
+			}
+			request := planRequest(path)
+			request.Project.Assets[0].Duration = new(nanosecondTimestamp(int64(end)))
+			request.Project.Assets[0].Streams = request.Project.Assets[0].Streams[:2]
+			request.Project.Clips = request.Project.Clips[:1]
+			request.Project.Clips[0].Range = domain.TimeRange{Start: nanosecondTimestamp(int64(start)), End: nanosecondTimestamp(int64(end))}
+			request.AudioStreams = []int{1}
+			request.Settings.Container = domain.MP4
+			profile := BuiltinProfiles()[1]
+			profile.VideoEncoder, profile.Speed, profile.RateControl, profile.VideoKbps = test.encoder, test.speed, AverageBitrate, 6000
+			plan, err := Prepare(ctx, tools, request, profile, Resources{BufferedFrames: 128, Threads: 4})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := Export(ctx, plan, filepath.Join(t.TempDir(), "source-cadence.mp4"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.VideoStart != firstPTS || result.VideoEnd != end-start || !slices.Equal(result.AudioSamples, []int64{int64(end-start) * 48000 / int64(time.Second)}) {
+				t.Fatalf("unexpected video or audio timing: %+v", result)
+			}
+			var pts []int64
+			err = probe.ScanPackets(ctx, tools.FFprobe, result.Path, func(packet probe.Packet) error {
+				if packet.Stream != 0 {
+					return nil
+				}
+				if packet.PTS == nil || strings.Contains(packet.Flags, "D") {
+					t.Fatalf("video packet has missing PTS or is flagged for discard: %+v", packet)
+				}
+				pts = append(pts, *packet.PTS)
+				return nil
+			})
+			if err != nil || len(pts) != frames || slices.Max(pts) != lastPTS.Microseconds() {
+				t.Fatalf("video packets=%d, want %d ending at %s: %v", len(pts), frames, lastPTS, err)
+			}
+			t.Logf("%d video frames, last PTS %s, video end %s", frames, lastPTS, result.VideoEnd)
+		})
+	}
+}
 
 func TestHardwareExportIntegration(t *testing.T) {
 	if runtime.GOOS != "windows" {

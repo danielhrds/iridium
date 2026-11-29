@@ -279,7 +279,7 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 	profile := p.profile
 	var budget BitrateBudget
 	if p.plan.maxBytes > 0 {
-		end, err := referenceVideoEnd(ctx, reference.OutputPath, len(p.streams))
+		_, end, err := referenceVideoTiming(ctx, reference.OutputPath, len(p.streams))
 		if err != nil {
 			return result, err
 		}
@@ -430,10 +430,10 @@ func publishExport(ctx context.Context, target exportfile.Target, output string,
 }
 
 func (p *ExportPlan) outputArguments(profile Profile, pass int, statsPath string) []string {
-	return append(p.plan.filterArguments(p.resources.Threads), p.outputOptions(profile, pass, statsPath)...)
+	return append(p.plan.filterArguments(p.resources.Threads), p.outputOptions(profile, pass, statsPath, "")...)
 }
 
-func (p *ExportPlan) outputOptions(profile Profile, pass int, statsPath string) []string {
+func (p *ExportPlan) outputOptions(profile Profile, pass int, statsPath, bitstreamFilter string) []string {
 	arguments := profile.videoArguments(p.resources.Threads, pass, p.frameRateHint(), statsPath)
 	arguments = append(arguments, profile.audioArguments()...)
 	for _, property := range [][2]string{{"-color_range", p.video.ColorRange}, {"-colorspace", p.video.ColorSpace}, {"-color_primaries", p.video.ColorPrimaries}, {"-color_trc", p.video.ColorTransfer}} {
@@ -446,7 +446,14 @@ func (p *ExportPlan) outputOptions(profile Profile, pass int, statsPath string) 
 		if p.video.ColorRange == "pc" {
 			fullRange = 1
 		}
-		arguments = append(arguments, "-bsf:v", fmt.Sprintf("h264_metadata=video_full_range_flag=%d", fullRange))
+		rangeFilter := fmt.Sprintf("h264_metadata=video_full_range_flag=%d", fullRange)
+		if bitstreamFilter != "" {
+			rangeFilter += "," + bitstreamFilter
+		}
+		bitstreamFilter = rangeFilter
+	}
+	if bitstreamFilter != "" {
+		arguments = append(arguments, "-bsf:v", bitstreamFilter)
 	}
 	return p.muxArguments(arguments)
 }

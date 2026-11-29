@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"video-editor/internal/diagnostics"
+	"video-editor/internal/domain"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/ffmpeg"
 )
@@ -60,8 +61,17 @@ func (p *ExportPlan) exportHardware(ctx context.Context, target exportfile.Targe
 	}
 	defer func() { err = errors.Join(err, workspace.Close()) }()
 	arguments, referenceMaps := p.hardwareFilterArguments()
-	arguments = append(arguments, p.outputOptions(p.profile, 0, "")...)
 	name := "encoded." + string(p.plan.Container())
+	repairTiming := p.profile.Backend() == "AMD AMF" && p.plan.cadence == nil && p.plan.Container() == domain.MP4
+	var durationFilter string
+	if repairTiming {
+		name = "amf-source.mp4"
+		// AMF omits packet durations. A positive placeholder keeps the last
+		// sample in the MP4 edit before we know its exact duration.
+		durationFilter = "setts=duration=max(DURATION\\,1)"
+		arguments = append(arguments, "-video_track_timescale", fmt.Sprint(ffmpegTimeScale))
+	}
+	arguments = append(arguments, p.outputOptions(p.profile, 0, "", durationFilter)...)
 	arguments = append(arguments, name)
 	for _, output := range referenceMaps {
 		arguments = append(arguments, "-map", output)
@@ -74,6 +84,13 @@ func (p *ExportPlan) exportHardware(ctx context.Context, target exportfile.Targe
 		return result, fmt.Errorf("%s export failed; check GPU support or choose a CPU encoder: %w", p.profile.Backend(), err)
 	}
 	output := filepath.Join(workspace.Directory(), name)
+	if repairTiming {
+		finalized, err := p.finalizeAMFSourceMP4(ctx, workspace, output, reference.OutputPath, notify)
+		if err != nil {
+			return Result{}, fmt.Errorf("finalize AMD AMF source timing: %w", err)
+		}
+		output = finalized.OutputPath
+	}
 	result, err = p.verifyOutput(ctx, workspace, output, reference.OutputPath, notify)
 	if err != nil {
 		return Result{}, err
@@ -91,4 +108,30 @@ func (p *ExportPlan) exportHardware(ctx context.Context, target exportfile.Targe
 	}
 	result.Path, result.Bytes, result.Attempts = path, info.Size(), 1
 	return result, err
+}
+
+func (p *ExportPlan) finalizeAMFSourceMP4(ctx context.Context, workspace *ffmpeg.Workspace, input, reference string, notify func(Update)) (ffmpeg.Result, error) {
+	last, end, err := referenceVideoTiming(ctx, reference, len(p.streams))
+	if err != nil {
+		return ffmpeg.Result{}, err
+	}
+	base := ffmpegTimeBase()
+	pts, err := domain.RescaleTicks(last.Ticks, last.TimeBase, base)
+	if err != nil {
+		return ffmpeg.Result{}, err
+	}
+	endPTS, err := domain.RescaleTicks(end.Ticks, end.TimeBase, base)
+	if err != nil {
+		return ffmpeg.Result{}, err
+	}
+	if endPTS <= pts {
+		return ffmpeg.Result{}, errors.New("selected source has no terminal frame duration")
+	}
+	// Restore the duration using the same filtered frames used by the verifier.
+	// Matching by PTS keeps the duration attached to the presentation frame.
+	duration := fmt.Sprintf("setts=duration=if(eq(PTS\\,%d)\\,%d\\,DURATION)", pts, endPTS-pts)
+	arguments := []string{"-copyts", "-protocol_whitelist", "file", "-i", input, "-map", "0", "-c", "copy",
+		"-bsf:v", duration, "-avoid_negative_ts", "disabled", "-movie_timescale", fmt.Sprint(ffmpegTimeScale),
+		"-video_track_timescale", fmt.Sprint(ffmpegTimeScale), "-f", "mp4"}
+	return p.run(ctx, workspace, "Finalizing video timing", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "encoded.mp4"}, notify)
 }
