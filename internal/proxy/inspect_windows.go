@@ -6,8 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"math"
+	"math/big"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -150,18 +150,156 @@ func videoPacketTimeline(timeBase probe.Rational, gop int, scan func(func(string
 	return timeline, nil
 }
 
-func audioDigest(ctx context.Context, tool, path string) (string, error) {
-	h := sha256.New()
-	err := inspectLines(ctx, tool, path, []string{"-select_streams", "a", "-show_packets", "-show_data_hash", "sha256", "-show_entries", "packet=stream_index,pts,dts,duration,data_hash"}, func(line string) error {
-		data := fields(line)
-		if data["stream_index"] == "" {
+type audioPacket struct {
+	streamIndex int
+	pts         int64
+	dts         int64
+	hasDTS      bool
+	duration    int64
+	hasDuration bool
+	dataHash    string
+}
+
+func parseAudioPacket(line string) (audioPacket, bool, error) {
+	data := fields(line)
+	if data["stream_index"] == "" {
+		return audioPacket{}, false, nil
+	}
+	if data["data_hash"] == "" || data["pts"] == "" {
+		return audioPacket{}, false, errors.New("invalid audio packet")
+	}
+	index, err := strconv.Atoi(data["stream_index"])
+	if err != nil {
+		return audioPacket{}, false, errors.New("invalid audio packet stream index")
+	}
+	pts, err := strconv.ParseInt(data["pts"], 10, 64)
+	if err != nil {
+		return audioPacket{}, false, errors.New("invalid audio packet timestamp")
+	}
+	packet := audioPacket{streamIndex: index, pts: pts, dataHash: data["data_hash"]}
+	if raw := data["dts"]; raw != "" && raw != "N/A" {
+		dts, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return audioPacket{}, false, errors.New("invalid audio packet decode timestamp")
+		}
+		packet.dts, packet.hasDTS = dts, true
+	}
+	if raw := data["duration"]; raw != "" && raw != "N/A" {
+		dur, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return audioPacket{}, false, errors.New("invalid audio packet duration")
+		}
+		packet.duration, packet.hasDuration = dur, true
+	}
+	return packet, true, nil
+}
+
+// audioTimestampMatches compares two packet timestamps expressed in their respective
+// stream time bases. Identical time bases require exact tick equality; differing time
+// bases (such as MKV 1/1000 remuxed into MP4 1/48000) allow up to one tick of the
+// coarser time base: |a*(nA/dA) - b*(nB/dB)| <= max(nA/dA, nB/dB).
+func audioTimestampMatches(a int64, tbA probe.Rational, b int64, tbB probe.Rational) bool {
+	if tbA == tbB {
+		return a == b
+	}
+	// Compare |a*nA*dB - b*nB*dA| <= max(nA*dB, nB*dA) exactly without float rounding.
+	scaleA := new(big.Int).Mul(big.NewInt(tbA.Numerator), big.NewInt(tbB.Denominator))
+	scaleB := new(big.Int).Mul(big.NewInt(tbB.Numerator), big.NewInt(tbA.Denominator))
+	left := new(big.Int).Mul(big.NewInt(a), scaleA)
+	right := new(big.Int).Mul(big.NewInt(b), scaleB)
+	diff := new(big.Int).Abs(new(big.Int).Sub(left, right))
+	tol := scaleA
+	if scaleB.Cmp(tol) > 0 {
+		tol = scaleB
+	}
+	return diff.Cmp(tol) <= 0
+}
+
+func startAudioPacketScan(ctx context.Context, tool, path string) (*exec.Cmd, *bufio.Scanner, error) {
+	args := []string{"-v", "error", "-protocol_whitelist", "file", "-of", "compact=p=0",
+		"-select_streams", "a", "-show_packets", "-show_data_hash", "sha256",
+		"-show_entries", "packet=stream_index,pts,dts,duration,data_hash", "-i", path}
+	cmd := exec.CommandContext(ctx, tool, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	return cmd, bufio.NewScanner(output), nil
+}
+
+func nextAudioPacket(scanner *bufio.Scanner) (audioPacket, bool, error) {
+	for scanner.Scan() {
+		packet, ok, err := parseAudioPacket(scanner.Text())
+		if err != nil {
+			return audioPacket{}, false, err
+		}
+		if ok {
+			return packet, true, nil
+		}
+	}
+	return audioPacket{}, false, scanner.Err()
+}
+
+func verifyAudioPackets(ctx context.Context, tool, sourcePath, proxyPath string, sourceTimeBases, proxyTimeBases map[int]probe.Rational) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	srcCmd, srcScan, err := startAudioPacketScan(ctx, tool, sourcePath)
+	if err != nil {
+		return err
+	}
+	dstCmd, dstScan, err := startAudioPacketScan(ctx, tool, proxyPath)
+	if err != nil {
+		cancel()
+		_ = srcCmd.Wait()
+		return err
+	}
+	compareErr := compareAudioPackets(sourceTimeBases, proxyTimeBases,
+		func() (audioPacket, bool, error) { return nextAudioPacket(srcScan) },
+		func() (audioPacket, bool, error) { return nextAudioPacket(dstScan) })
+	if compareErr != nil {
+		cancel()
+	}
+	srcErr := srcCmd.Wait()
+	dstErr := dstCmd.Wait()
+	if compareErr != nil {
+		return compareErr
+	}
+	return errors.Join(srcErr, dstErr)
+}
+
+func compareAudioPackets(sourceTimeBases, proxyTimeBases map[int]probe.Rational, nextSource, nextProxy func() (audioPacket, bool, error)) error {
+	for {
+		src, srcOK, err := nextSource()
+		if err != nil {
+			return err
+		}
+		dst, dstOK, err := nextProxy()
+		if err != nil {
+			return err
+		}
+		if !srcOK && !dstOK {
 			return nil
 		}
-		if data["data_hash"] == "" || data["pts"] == "" {
-			return errors.New("invalid audio packet")
+		if srcOK != dstOK || src.streamIndex != dst.streamIndex || src.dataHash != dst.dataHash {
+			return errors.New("proxy audio packets or timestamps changed")
 		}
-		fmt.Fprintln(h, data["stream_index"], data["pts"], data["dts"], data["duration"], data["data_hash"])
-		return nil
-	})
-	return fmt.Sprintf("%x", h.Sum(nil)), err
+		srcTB, okA := sourceTimeBases[src.streamIndex]
+		dstTB, okB := proxyTimeBases[dst.streamIndex]
+		if !okA || !okB || srcTB.Validate() != nil || dstTB.Validate() != nil {
+			return errors.New("proxy audio stream time base missing or invalid")
+		}
+		if !audioTimestampMatches(src.pts, srcTB, dst.pts, dstTB) {
+			return errors.New("proxy audio packets or timestamps changed")
+		}
+		if src.hasDTS && dst.hasDTS && !audioTimestampMatches(src.dts, srcTB, dst.dts, dstTB) {
+			return errors.New("proxy audio packets or timestamps changed")
+		}
+		if src.hasDuration && dst.hasDuration && !audioTimestampMatches(src.pts+src.duration, srcTB, dst.pts+dst.duration, dstTB) {
+			return errors.New("proxy audio packets or timestamps changed")
+		}
+	}
 }

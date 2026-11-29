@@ -431,25 +431,37 @@ func Generate(ctx context.Context, offer Offer, updates func(ffmpeg.Progress)) (
 	if a != b {
 		return nil, errors.New("proxy is incomplete or video frame timestamps changed")
 	}
-	audio, err := audioDigest(ctx, request.Tools.FFprobe, request.Source.Path)
-	if err != nil {
-		return nil, err
+	sourceAudioTB := make(map[int]probe.Rational)
+	proxyAudioTB := make(map[int]probe.Rational)
+	audioCount := 0
+	for _, stream := range request.Source.Streams {
+		if stream.Audio != nil {
+			audioCount++
+		}
 	}
-	copied, err := audioDigest(ctx, request.Tools.FFprobe, result.OutputPath)
-	if err != nil {
-		return nil, err
-	}
-	if audio != copied {
-		return nil, errors.New("proxy audio packets or timestamps changed")
+	sameSampleRate := func(a, b *int64) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return *a == *b
 	}
 	for _, stream := range request.Source.Streams {
 		if stream.Audio == nil {
 			continue
 		}
 		output := m.Streams[stream.Index]
-		if output.Audio == nil || output.Codec != stream.Codec || output.TimeBase == nil || stream.TimeBase == nil || *output.TimeBase != *stream.TimeBase ||
-			output.Default != stream.Default {
+		if output.Audio == nil || output.Codec != stream.Codec || output.TimeBase == nil || stream.TimeBase == nil ||
+			output.TimeBase.Validate() != nil || stream.TimeBase.Validate() != nil ||
+			!sameSampleRate(output.Audio.SampleRate, stream.Audio.SampleRate) || output.Audio.Channels != stream.Audio.Channels ||
+			(audioCount > 1 && output.Default != stream.Default) {
 			return nil, errors.New("proxy audio stream layout changed")
+		}
+		sourceAudioTB[stream.Index] = *stream.TimeBase
+		proxyAudioTB[output.Index] = *output.TimeBase
+	}
+	if len(sourceAudioTB) > 0 {
+		if err := verifyAudioPackets(ctx, request.Tools.FFprobe, request.Source.Path, result.OutputPath, sourceAudioTB, proxyAudioTB); err != nil {
+			return nil, err
 		}
 	}
 	id, err = source.FileIdentity(ctx, request.Source.Path)
