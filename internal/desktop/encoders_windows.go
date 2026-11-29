@@ -16,6 +16,26 @@ type encoderSupportRow struct{ label, status, details string }
 
 var cpuEncoders = [...]string{"libx264", "libx265"}
 
+const amfAV1PresetKbps = 6000
+
+type amfAV1Preset struct{ name, speed string }
+
+var amfAV1Presets = [...]amfAV1Preset{
+	{name: "AV1 AMF balanced", speed: "balanced"},
+	{name: "AV1 AMF quality", speed: "quality"},
+}
+
+func (p amfAV1Preset) matches(profile reencode.Profile) bool {
+	return profile.VideoEncoder == "av1_amf" && profile.Speed == p.speed &&
+		profile.RateControl == reencode.AverageBitrate && profile.VideoKbps == amfAV1PresetKbps
+}
+
+func (e *encodeControls) applyAMFAV1Preset(preset amfAV1Preset) {
+	e.selectEncoder("av1_amf")
+	e.profile.Name, e.profile.Speed = preset.name, preset.speed
+	e.profile.RateControl, e.profile.VideoKbps = reencode.AverageBitrate, amfAV1PresetKbps
+}
+
 type encoderSupportControls struct {
 	worker    *encodercaps.Worker
 	revision  uint64
@@ -69,7 +89,15 @@ func (v *Preview) drawVideoEncoder() bool {
 	imgui.TextUnformatted("Video encoder")
 	imgui.SetNextItemWidth(-1)
 	changed := false
-	if imgui.BeginCombo("##Video encoder", e.profile.Backend()+" / "+e.profile.VideoName()) {
+	current := e.profile.Backend() + " / " + e.profile.VideoName()
+	if !e.limitSize {
+		for _, preset := range amfAV1Presets {
+			if preset.matches(e.profile) {
+				current = preset.name
+			}
+		}
+	}
+	if imgui.BeginCombo("##Video encoder", current) {
 		choices := append([]string(nil), cpuEncoders[:]...)
 		for _, encoder := range v.encoders.available {
 			if encoder.Hardware {
@@ -77,6 +105,19 @@ func (v *Preview) drawVideoEncoder() bool {
 			}
 		}
 		for _, name := range choices {
+			if name == "av1_amf" && !e.limitSize {
+				for _, preset := range amfAV1Presets {
+					selected := preset.matches(e.profile)
+					if imgui.SelectableBoolV(preset.name, selected, 0, imgui.Vec2{}) && !selected {
+						e.applyAMFAV1Preset(preset)
+						changed = true
+					}
+					if selected {
+						imgui.SetItemDefaultFocus()
+					}
+				}
+				continue
+			}
 			profile := reencode.Profile{VideoEncoder: name}
 			selected := e.profile.VideoEncoder == name
 			if imgui.SelectableBoolV(profile.Backend()+" / "+profile.VideoName(), selected, 0, imgui.Vec2{}) && !selected {
@@ -93,6 +134,9 @@ func (v *Preview) drawVideoEncoder() bool {
 		imgui.TextDisabled("GPU encodes video; decoding, filters and audio also use the CPU.")
 	} else if len(v.encoders.available) == 0 {
 		imgui.TextDisabled("Check Encoder support above to find compatible GPU encoders.")
+	}
+	if e.profile.VideoName() == "AV1" {
+		imgui.TextWrapped("Some older devices and players may not support AV1. Choose H.264 for wider compatibility.")
 	}
 	return changed
 }

@@ -53,7 +53,7 @@ func (v *Preview) drawEncodeSettings(focused bool) {
 		return
 	}
 	changed := v.drawVideoEncoder()
-	manual := changed
+	manual := false
 	qualityMode := "Quality (CRF)"
 	rateControls := []string{qualityMode, "Average bitrate", "Maximum file size"}
 	if e.profile.Hardware() {

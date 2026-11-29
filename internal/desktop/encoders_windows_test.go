@@ -216,6 +216,50 @@ func TestHardwareEncodeNativeWorkflow(t *testing.T) {
 	v.encoders.worker.Cancel()
 }
 
+func TestAMFAV1PresetsNativeWorkflow(t *testing.T) {
+	require.AllowMissing(t)
+	h := selectionHarness(t)
+	v := h.v
+	v.checkEncoders(false)
+	h.waitFor(20*time.Second, func() bool { return !v.encoders.worker.Status().Running })
+	if !v.encoders.supports("av1_amf") {
+		t.Skip("AV1 AMF encoder unavailable")
+	}
+	v.setExportMode(domain.Reencode)
+	e := &v.encoding
+	e.initialize()
+	if e.profile.VideoEncoder != "libx264" || e.profile.Speed != "medium" {
+		t.Fatalf("default encoder changed: %+v", e.profile)
+	}
+	e.profile.Resolution = reencode.Resolution{Width: 640, Height: 360}
+	e.profile.AudioKbps = 128
+	v.cuts.format = domain.MP4
+	for _, preset := range amfAV1Presets {
+		t.Run(preset.speed, func(t *testing.T) {
+			e.applyAMFAV1Preset(preset)
+			v.encodeSettingsChanged()
+			if !preset.matches(e.profile) || e.profile.Name != preset.name || e.profile.AudioKbps != 128 ||
+				e.profile.Resolution != (reencode.Resolution{Width: 640, Height: 360}) || e.fps != 0 || e.limitSize {
+				t.Fatalf("applying the preset lost export settings: %+v", v.exportPreferences())
+			}
+			saved := v.exportPreferences()
+			e.selectEncoder("libx264")
+			v.applyExportPreferences(saved)
+			v.prepareEncode(true)
+			h.wait(func() bool { return e.worker != nil && !e.worker.Snapshot().Busy })
+			if s := e.worker.Snapshot(); s.Error != "" || s.Plan == nil || s.Plan.Profile() != saved.Profile || s.Plan.Timeline().Cadence() != nil {
+				t.Fatalf("prepare AV1 preset with source cadence: %+v", s)
+			}
+			path := filepath.Join(t.TempDir(), "av1.mp4")
+			v.startEncode(path)
+			h.waitFor(20*time.Second, func() bool { return !e.worker.Snapshot().Busy })
+			if s := e.worker.Snapshot(); s.Error != "" || s.Result.Path != path {
+				t.Fatalf("export AV1 preset: %+v", s)
+			}
+		})
+	}
+}
+
 func TestEncoderSupportNativeWorkflow(t *testing.T) {
 	var worker *encodercaps.Worker
 	t.Cleanup(func() {
