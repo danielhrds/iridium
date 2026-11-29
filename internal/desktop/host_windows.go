@@ -146,6 +146,7 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		}
 		preview.beginFrame()
 		draw(preview)
+		preview.drawProxyConfirmation()
 		preview.drawExitPrompt()
 		if previewCompositionEnabled && trace != nil {
 			trace.frame.WidgetsNS = trace.advance()

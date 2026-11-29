@@ -69,6 +69,7 @@ func (v *Preview) drawPreferencesMenu() {
 		v.shortcuts.requested = true
 	}
 	v.drawDestinationMenu()
+	v.drawProxySettings()
 	if imgui.MenuItemBool("Windows Send To...") {
 		v.sendTo.requested = true
 	}

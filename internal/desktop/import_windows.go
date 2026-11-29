@@ -38,6 +38,7 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata) {
 		return
 	}
 	v.deviceRecovery = nil
+	v.resetProxySource()
 	v.resetCutAnalysis()
 	v.resetTrim()
 	v.resetEncode()
@@ -196,6 +197,9 @@ func (v *Preview) takeDrop() {
 }
 
 func (v *Preview) startPending() {
+	if v.player == nil {
+		v.releaseRetiredProxies()
+	}
 	if v.pendingPath == "" || v.player != nil || v.closing {
 		return
 	}
@@ -219,7 +223,11 @@ func (v *Preview) retire() {
 		}
 	}
 	if s.Closing || v.renderer == nil || (s.Idle && !s.Video) {
-		v.releaseVideo()
+		if v.proxy.restore != nil {
+			v.releaseRenderer()
+		} else {
+			v.releaseVideo()
+		}
 		v.player.Shutdown()
 	}
 	select {
@@ -258,6 +266,7 @@ func (v *Preview) DrawSource() {
 		}
 		return
 	}
+	v.drawProxy()
 	m := s.Metadata
 	imgui.Separator()
 	imgui.TextUnformatted("Format: " + m.Format)

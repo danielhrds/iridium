@@ -16,7 +16,7 @@ import (
 	"video-editor/internal/shortcuts"
 )
 
-const Version = 5
+const Version = 6
 
 var ErrNewerVersion = errors.New("preferences use a newer version; the file was preserved; restore defaults to replace it with a backup")
 
@@ -25,13 +25,14 @@ type Config struct {
 	Export      Export             `json:"export"`
 	Shortcuts   shortcuts.Bindings `json:"shortcuts"`
 	Appearance  Appearance         `json:"appearance"`
+	Proxy       Proxy              `json:"proxy"`
 	Destination Destination        `json:"destination"`
 	Profiles    []ExportProfile    `json:"profiles,omitempty"`
 }
 
 func (c Config) Equal(other Config) bool {
 	return c.Version == other.Version && c.Export == other.Export && c.Shortcuts == other.Shortcuts &&
-		c.Appearance == other.Appearance && c.Destination == other.Destination && slices.Equal(c.Profiles, other.Profiles)
+		c.Appearance == other.Appearance && c.Proxy == other.Proxy && c.Destination == other.Destination && slices.Equal(c.Profiles, other.Profiles)
 }
 
 type Destination struct {
@@ -101,7 +102,7 @@ type Export struct {
 }
 
 func Defaults() Config {
-	return Config{Version: Version, Shortcuts: shortcuts.Defaults(), Appearance: DefaultAppearance(), Destination: DefaultDestination(), Export: Export{
+	return Config{Version: Version, Shortcuts: shortcuts.Defaults(), Appearance: DefaultAppearance(), Destination: DefaultDestination(), Proxy: DefaultProxy(), Export: Export{
 		Mode: domain.StreamCopy, Container: domain.MP4, Profile: reencode.BuiltinProfiles()[1],
 		SizePresetMB: 50, CustomMaxMB: "50", CustomSize: [2]int32{1920, 1080},
 	}}
@@ -121,6 +122,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.Destination.Validate(); err != nil {
+		return err
+	}
+	if err := c.Proxy.Validate(); err != nil {
 		return err
 	}
 	return validateProfiles(c.Profiles)

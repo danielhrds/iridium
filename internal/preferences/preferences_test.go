@@ -1,6 +1,7 @@
 package preferences
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -287,7 +288,7 @@ func TestInvalidPreferencesAreBackedUp(t *testing.T) {
 
 func TestNewerPreferencesRequireExplicitReset(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	raw := `{"version":6,"future":{"data":true},"export":"a different schema"}`
+	raw := fmt.Sprintf(`{"version":%d,"future":{"data":true},"export":"a different schema"}`, Version+1)
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}

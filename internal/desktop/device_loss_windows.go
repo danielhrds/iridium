@@ -70,7 +70,14 @@ var pickDeviceLossProject = func(name string) (string, error) {
 }
 
 func (v *Preview) captureDeviceRecovery(now time.Time) *deviceRecovery {
+	if pending := v.proxy.restore; pending != nil {
+		copy := *pending
+		return &copy
+	}
 	recovery := &deviceRecovery{media: v.Source().Path, resume: !v.project.startPaused}
+	if v.proxy.using && v.proxy.lease != nil {
+		recovery.media = v.proxy.lease.Path
+	}
 	if v.pendingPath != "" {
 		recovery.media = v.pendingPath
 	}
@@ -124,6 +131,7 @@ func (v *Preview) handleDeviceLoss(loss error) bool {
 }
 
 func (v *Preview) stopForDeviceRecovery() {
+	v.releaseProxyTransition()
 	v.wantDialog = false
 	v.cancelPicker()
 	if task := v.project.task; task != nil {
@@ -228,6 +236,7 @@ func (v *Preview) reopenGraphics(recovery *deviceRecovery) error {
 		return err
 	}
 	v.retiring = false
+	v.releaseRetiredProxies()
 	v.pendingPath = recovery.media
 	recovery.move, recovery.err = 0, nil
 	now := time.Now()
@@ -277,6 +286,10 @@ func (r *deviceRecovery) restoresRange() bool {
 func (v *Preview) finishDeviceRecovery(recovery *deviceRecovery) {
 	v.deviceRecovery = nil
 	v.nextDeviceRecovery = time.Now().Add(deviceRecoveryGrace)
+	v.finishRestoredPlayback(recovery)
+}
+
+func (v *Preview) finishRestoredPlayback(recovery *deviceRecovery) {
 	v.redrawNextFrame = true
 	if recovery.media == "" {
 		return

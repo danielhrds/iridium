@@ -22,6 +22,7 @@ type VideoOptions struct {
 	MediaPath, LibraryPath, FFprobePath, FFmpegPath string
 	ThumbnailCacheCapacity                          int
 	QueuePath                                       string
+	ProxyCachePath                                  string
 	PreferencesPath                                 string
 	StartupProfile, StartupNotice                   string
 	preferences                                     *preferences.Worker
@@ -76,6 +77,7 @@ type Preview struct {
 	encoders           encoderSupportControls
 	preferences        *preferences.Worker
 	shortcuts          shortcutControls
+	proxy              proxyControls
 
 	appearance       preferences.Appearance
 	textScalePending bool
@@ -91,6 +93,7 @@ func newPreview(options *VideoOptions) *Preview {
 		shortcuts:        shortcutControls{bindings: shortcuts.Defaults()},
 		appearance:       preferences.DefaultAppearance(),
 		textScalePending: true,
+		proxy:            proxyControls{settings: preferences.DefaultProxy()},
 		destination:      destinationControls{settings: preferences.DefaultDestination()},
 	}
 	if options != nil {
@@ -102,6 +105,7 @@ func newPreview(options *VideoOptions) *Preview {
 			v.applyExportPreferences(config.Export)
 			v.shortcuts.bindings = config.Shortcuts
 			v.appearance = config.Appearance
+			v.proxy.settings = config.Proxy
 			v.destination.settings = config.Destination
 			v.queue.visible = v.appearance.ShowQueue
 			if options.StartupProfile != "" && !v.loadStartupProfile(config.Profiles, options.StartupProfile) {
@@ -141,11 +145,16 @@ func (v *Preview) failVideo(err error, creating bool) {
 	}
 	v.fail(err)
 }
-func (v *Preview) releaseVideo() {
+func (v *Preview) releaseRenderer() {
 	if v.renderer != nil {
 		v.renderer.Close()
 		v.renderer = nil
 	}
+	v.submitted = false
+}
+
+func (v *Preview) releaseVideo() {
+	v.releaseRenderer()
 	if v.texture != nil {
 		v.texture.Destroy()
 		v.texture = nil
@@ -165,6 +174,7 @@ func (v *Preview) update(skip bool) {
 	v.updateProject()
 	v.updateFrameExport()
 	v.updateSendTo()
+	v.updateProxy()
 	v.syncCutAnalysis()
 	v.syncTrim()
 	v.syncEncode()
@@ -257,6 +267,9 @@ func (v *Preview) update(skip bool) {
 		dirty = true
 	}
 	discard := skip || v.texture == nil || v.sequenceStep.move != 0
+	if transition := v.proxy.restore; transition != nil {
+		discard = v.waitingForRecoveryFrame(transition) || discard
+	}
 	if recovery := v.deviceRecovery; recovery != nil {
 		discard = v.waitingForRecoveryFrame(recovery) || discard
 	}
@@ -298,6 +311,13 @@ func (v *Preview) presented() {
 		}
 		return
 	}
+	if transition := v.proxy.restore; transition != nil {
+		if submitted {
+			v.releaseProxyTransition()
+			v.finishRestoredPlayback(transition)
+		}
+		return
+	}
 	if v.ready && v.state.Loaded && !v.playing {
 		if v.project.startPaused && (v.state.AudioEdit < v.timeline.audioRequest || v.player.Moving()) {
 			return
@@ -316,6 +336,10 @@ func (v *Preview) presented() {
 func (v *Preview) Draw() {
 	if !v.controlsAvailable() {
 		v.crop.drag = cropGesture{}
+	}
+	if v.proxy.restore != nil && v.texture != nil {
+		v.drawPreviewImage()
+		return
 	}
 	if v.deviceRecovery != nil && !v.ready && v.deviceRecovery.media != "" {
 		imgui.TextUnformatted("Restoring preview…")
@@ -344,6 +368,10 @@ func (v *Preview) Draw() {
 		imgui.TextUnformatted(message)
 		return
 	}
+	v.drawPreviewImage()
+}
+
+func (v *Preview) drawPreviewImage() {
 	origin, size := imgui.CursorScreenPos(), imgui.ContentRegionAvail()
 	draw := imgui.WindowDrawList()
 	clipMin, clipMax := draw.ClipRectMin(), draw.ClipRectMax()
@@ -384,6 +412,7 @@ func (v *Preview) Draw() {
 }
 func (v *Preview) close() (err error) {
 	v.closing = true
+	v.resetProxySource()
 	if v.preferences != nil {
 		v.preferences.Close()
 	}
@@ -465,6 +494,7 @@ stopPlayback:
 		v.updateProject()
 		v.updateFrameExport()
 		v.updateSendTo()
+		v.updateProxy()
 		select {
 		case <-waveformDone:
 			waveformDone = nil
@@ -538,7 +568,10 @@ stopPlayback:
 			default:
 			}
 		}
-		if playerDone && sourceDone && cutsDone && trimDone && encodeDone && queueDone && encoderSupportDone && preferencesDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.sendTo.result == nil && v.importedAudio.retireDone() {
+		if playerDone {
+			v.releaseRetiredProxies()
+		}
+		if v.proxy.task == nil && playerDone && sourceDone && cutsDone && trimDone && encodeDone && queueDone && encoderSupportDone && preferencesDone && thumbnailsDone && waveformDone == nil && v.picker == nil && v.project.task == nil && v.frame.task == nil && v.sendTo.result == nil && v.importedAudio.retireDone() {
 			return err
 		}
 		if time.Now().After(deadline) {

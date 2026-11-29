@@ -8,7 +8,7 @@ import (
 )
 
 func (v *Preview) controlsAvailable() bool {
-	return v.player != nil && v.ready && v.playing && v.state.Loaded && v.failure == nil && !v.retiring && !v.closing
+	return v.proxy.restore == nil && v.player != nil && v.ready && v.playing && v.state.Loaded && v.failure == nil && !v.retiring && !v.closing
 }
 
 func (v *Preview) TogglePlayback() {
