@@ -55,6 +55,13 @@ func recipes(gop int) [4]recipe {
 	return [4]recipe{{"hevc_amf", "hevc", gop, 32}, {"hevc_nvenc", "hevc", gop, 32}, {"libx265", "hevc", gop, 32}, {"libx264", "h264", 15, 29}}
 }
 
+// Supported reports whether source meets the container-independent constraints
+// for on-demand preview proxy generation.
+func Supported(source probe.Metadata) bool {
+	_, err := mainVideo(source)
+	return err == nil
+}
+
 func mainVideo(source probe.Metadata) (probe.Stream, error) {
 	var video probe.Stream
 	for i, stream := range source.Streams {

@@ -145,3 +145,57 @@ func TestProxyPreviewAndExportOriginal(t *testing.T) {
 		t.Fatalf("old profile was reused: %s", v.proxy.status)
 	}
 }
+
+func TestProxyHintForLongGOPSource(t *testing.T) {
+	tools := require.Tools(t)
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	makeClip := func(name, gop string) string {
+		path := filepath.Join(dir, name)
+		if log, err := exec.CommandContext(ctx, tools.FFmpeg, "-v", "error", "-nostdin",
+			"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30",
+			"-t", "5", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+			"-g", gop, "-keyint_min", gop, "-sc_threshold", "0", path).CombinedOutput(); err != nil {
+			t.Fatalf("create %s: %v; %s", name, err, log)
+		}
+		return path
+	}
+	longPath := makeClip("long-gop.mp4", "60")
+	shortPath := makeClip("short-gop.mp4", "15")
+
+	h := newPreviewHarnessOptions(t, VideoOptions{MediaPath: longPath, ProxyCachePath: filepath.Join(dir, "cache")})
+	h.editor = true
+	v := h.v
+	v.project.startPaused = true
+	h.wait(func() bool { return v.controlsAvailable() && !v.Source().Loading })
+	tlLabel, srcLabel, showTL, showSrc := v.proxyHintLabels()
+	if !showTL || !showSrc {
+		t.Fatalf("expected proxy hint for 2 s GOP source, interval=%s showTL=%t showSrc=%t", v.Source().KeyframeInterval, showTL, showSrc)
+	}
+	if !strings.Contains(tlLabel, "Scrubbing may be choppy (keyframes every 2.0 s).") {
+		t.Fatalf("unexpected timeline proxy hint: %q", tlLabel)
+	}
+	if !strings.Contains(srcLabel, "Keyframes are ~2.0 s apart.") {
+		t.Fatalf("unexpected source proxy hint: %q", srcLabel)
+	}
+	if v.proxy.task != nil || v.proxy.using {
+		t.Fatal("proxy hint triggered automatic proxy generation")
+	}
+	// Dismissing hides the timeline banner without clearing the Properties -> Source guidance.
+	v.proxy.hintDismissed = true
+	_, _, showTL, showSrc = v.proxyHintLabels()
+	if showTL || !showSrc {
+		t.Fatalf("dismiss state mismatch: showTL=%t showSrc=%t", showTL, showSrc)
+	}
+	// Switching to a short-GOP source resets dismiss and hides both hints.
+	v.Open(shortPath)
+	h.wait(func() bool { return v.controlsAvailable() && !v.Source().Loading && v.Source().Path == shortPath })
+	if v.proxy.hintDismissed {
+		t.Fatal("opening a new source kept the old proxy hint dismissal")
+	}
+	_, _, showTL, showSrc = v.proxyHintLabels()
+	if showTL || showSrc {
+		t.Fatalf("short-GOP source (%s) unexpectedly showed proxy hint", v.Source().KeyframeInterval)
+	}
+}

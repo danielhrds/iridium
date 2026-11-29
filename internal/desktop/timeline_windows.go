@@ -153,6 +153,17 @@ func (v *Preview) DrawTimeline() {
 	if v.state.AudioError != "" {
 		imgui.TextWrapped("Audio preview: " + v.state.AudioError)
 	}
+	if label, _, show, _ := v.proxyHintLabels(); show {
+		imgui.TextDisabled(label)
+		imgui.SameLine()
+		if imgui.SmallButton("Generate proxy…") {
+			v.prepareProxy()
+		}
+		imgui.SameLine()
+		if imgui.SmallButton("Dismiss") {
+			v.proxy.hintDismissed = true
+		}
+	}
 	imgui.Separator()
 	origin := imgui.CursorScreenPos()
 	width := max(1, imgui.ContentRegionAvail().X)

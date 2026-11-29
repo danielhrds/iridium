@@ -31,19 +31,23 @@ type proxyTask struct {
 }
 
 type proxyControls struct {
-	settings         preferences.Proxy
-	cacheDraft       int32
-	task             *proxyTask
-	offer            *proxy.Offer
-	popup            bool
-	status, estimate string
-	failedEncoder    string
-	progress         float32
-	lease            *proxy.Lease
-	retired          []*proxy.Lease
-	using            bool
-	restore          *deviceRecovery
-	timer            *time.Timer
+	settings          preferences.Proxy
+	cacheDraft        int32
+	task              *proxyTask
+	offer             *proxy.Offer
+	popup             bool
+	status, estimate  string
+	failedEncoder     string
+	progress          float32
+	lease             *proxy.Lease
+	retired           []*proxy.Lease
+	using             bool
+	restore           *deviceRecovery
+	timer             *time.Timer
+	hintDismissed     bool
+	hintGeneration    uint64
+	hintTimelineLabel string
+	hintSourceLabel   string
 }
 
 func (v *Preview) proxyDirectory() (string, error) {
@@ -263,6 +267,7 @@ func (v *Preview) resetProxySource() {
 	}
 	p.using, p.offer, p.popup, p.status = false, nil, false, ""
 	p.failedEncoder = ""
+	p.hintDismissed, p.hintGeneration, p.hintTimelineLabel, p.hintSourceLabel = false, 0, "", ""
 }
 
 func (v *Preview) releaseRetiredProxies() {
@@ -356,6 +361,26 @@ func (v *Preview) drawProxySettings() {
 	}
 }
 
+const longGOPProxyHintThreshold = time.Second
+
+func (v *Preview) proxyHintLabels() (timelineLabel, sourceLabel string, showTimeline, showSource bool) {
+	p := &v.proxy
+	if p.using || p.lease != nil || p.task != nil || p.restore != nil || !v.controlsAvailable() {
+		return "", "", false, false
+	}
+	src := v.Source()
+	if src.Loading || src.Error != "" || src.KeyframeInterval <= longGOPProxyHintThreshold || !proxy.Supported(src.Metadata) {
+		return "", "", false, false
+	}
+	if p.hintGeneration != src.Generation {
+		seconds := src.KeyframeInterval.Seconds()
+		p.hintGeneration = src.Generation
+		p.hintTimelineLabel = fmt.Sprintf("Scrubbing may be choppy (keyframes every %.1f s).", seconds)
+		p.hintSourceLabel = fmt.Sprintf("Keyframes are ~%.1f s apart. Generate a proxy for smoother scrubbing and backward stepping.", seconds)
+	}
+	return p.hintTimelineLabel, p.hintSourceLabel, !p.hintDismissed, true
+}
+
 func (v *Preview) drawProxy() {
 	p := &v.proxy
 	imgui.Separator()
@@ -382,6 +407,9 @@ func (v *Preview) drawProxy() {
 	}
 	if p.task == nil && p.status != "" {
 		imgui.TextUnformatted(p.status)
+	}
+	if _, sourceLabel, _, showSource := v.proxyHintLabels(); showSource {
+		imgui.TextWrapped(sourceLabel)
 	}
 	imgui.BeginDisabledV(p.task != nil || !v.controlsAvailable() || p.lease != nil || p.restore != nil)
 	if imgui.Button("Generate preview proxy…") {

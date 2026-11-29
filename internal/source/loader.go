@@ -4,37 +4,40 @@ import (
 	"context"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 )
 
 type State struct {
-	Generation uint64
-	Path       string
-	Loading    bool
-	Metadata   probe.Metadata
-	Identity   string
-	Error      string
+	Generation       uint64
+	Path             string
+	Loading          bool
+	Metadata         probe.Metadata
+	Identity         string
+	KeyframeInterval time.Duration
+	Error            string
 }
 
 // Loader inspects one source at a time and retains only the latest request.
 // Published metadata is immutable; callers must not modify its slices or pointers.
 type Loader struct {
-	mu       sync.Mutex
-	state    State
-	cancel   context.CancelFunc
-	closed   bool
-	wake     chan struct{}
-	done     chan struct{}
-	notify   func()
-	read     func(context.Context, string) (probe.Metadata, error)
-	identify func(context.Context, string) (string, error)
+	mu               sync.Mutex
+	state            State
+	cancel           context.CancelFunc
+	closed           bool
+	wake             chan struct{}
+	done             chan struct{}
+	notify           func()
+	read             func(context.Context, string) (probe.Metadata, error)
+	identify         func(context.Context, string) (string, error)
+	keyframeInterval func(context.Context, string) (time.Duration, error)
 }
 
 func New(ffprobe string, notify func(), identify func(context.Context, string) (string, error)) *Loader {
 	var executable string
-	return newLoader(func(ctx context.Context, path string) (probe.Metadata, error) {
+	l := newLoader(func(ctx context.Context, path string) (probe.Metadata, error) {
 		if executable == "" {
 			binary, err := mediatools.DiscoverFFprobe(ctx, ffprobe)
 			if err != nil {
@@ -44,6 +47,13 @@ func New(ffprobe string, notify func(), identify func(context.Context, string) (
 		}
 		return probe.Read(ctx, executable, path)
 	}, notify, identify)
+	l.keyframeInterval = func(ctx context.Context, path string) (time.Duration, error) {
+		if executable == "" {
+			return 0, nil
+		}
+		return probe.InitialKeyframeInterval(ctx, executable, path)
+	}
+	return l
 }
 
 func newLoader(read func(context.Context, string) (probe.Metadata, error), notify func(), identify func(context.Context, string) (string, error)) *Loader {
@@ -131,6 +141,9 @@ func (l *Loader) worker() {
 			s.Metadata, err = l.read(ctx, path)
 			if err == nil && l.identify != nil {
 				s.Identity, _ = l.identify(ctx, path)
+			}
+			if err == nil && l.keyframeInterval != nil {
+				s.KeyframeInterval, _ = l.keyframeInterval(ctx, path)
 			}
 		}
 		cancel()
