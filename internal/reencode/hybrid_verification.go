@@ -119,7 +119,7 @@ func (p *ExportPlan) verifyHybrid(ctx context.Context, referencePath, outputPath
 		result.AudioSamples = append(result.AudioSamples, actual[i].samples)
 		first, last, end = min(first, actual[i].first), max(last, actual[i].lastPTS), max(end, actual[i].end)
 	}
-	if err = p.verifyContainer(ctx, metadata, first, last, expected, precision); err != nil {
+	if err = p.verifyContainer(ctx, metadata, first, last, expected, precision, 0); err != nil {
 		return result, err
 	}
 	result.Duration, result.VideoStart, result.VideoEnd = end, actual[0].first, actual[0].end

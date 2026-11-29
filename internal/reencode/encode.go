@@ -77,6 +77,9 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	if err != nil {
 		return nil, err
 	}
+	if plan.mode == domain.Reencode && plan.cadence == nil && profile.VideoEncoder == "av1_amf" && plan.videoInputCount() > 1 {
+		return nil, errAMFSourceCadence
+	}
 	plan.strictDecoding = request.Settings.Mode == domain.Reencode && !profile.Hardware()
 	identity, err := os.Stat(plan.InputPath())
 	if err != nil {
@@ -185,7 +188,8 @@ func Prepare(parent context.Context, tools mediatools.Paths, request domain.Expo
 	if err := p.prepareVideoTransform(request.Settings.Video); err != nil {
 		return nil, err
 	}
-	if err := p.plan.configureFilters(request, p.videoTimeBase, p.frameRateHint(), p.video.ColorRange == "pc"); err != nil {
+	preserveNominalRate := profile.Backend() == "AMD AMF" && p.plan.cadence == nil
+	if err := p.plan.configureFilters(request, p.videoTimeBase, p.frameRateHint(), p.video.ColorRange == "pc", preserveNominalRate); err != nil {
 		return nil, err
 	}
 	if request.Settings.Mode != domain.Hybrid {

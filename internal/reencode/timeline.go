@@ -361,7 +361,7 @@ func (p *ExportPlan) verify(ctx context.Context, referencePath, outputPath strin
 	if !nearTicks(int64(end), int64(expectedEnd), precision) {
 		return result, fmt.Errorf("decoded presentation ends at %s, expected %s", end, expectedEnd)
 	}
-	if err := p.verifyContainer(ctx, metadata, first, lastPTS, expectedBounds, time.Duration(precision)); err != nil {
+	if err := p.verifyContainer(ctx, metadata, first, lastPTS, expectedBounds, time.Duration(precision), actualBounds[0].end-actualBounds[0].first); err != nil {
 		return result, err
 	}
 	result.Duration = end
@@ -400,7 +400,7 @@ func videoPresentationEnd(decoded decodedBounds, stream probe.Stream, expected, 
 	return time.Duration(end), nil
 }
 
-func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadata, first, last time.Duration, expected []decodedBounds, precision time.Duration) error {
+func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadata, first, last time.Duration, expected []decodedBounds, precision, videoDuration time.Duration) error {
 	if metadata.Duration == nil || *metadata.Duration <= 0 {
 		return errors.New("software output has no valid container duration")
 	}
@@ -418,6 +418,8 @@ func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadat
 		end = max(end, expected[index].end+offset)
 	}
 	origin := first
+	checkBitrate := p.plan.mode == domain.Reencode && p.plan.maxBytes == 0 && p.profile.RateControl == AverageBitrate
+	var videoBytes int64
 	if err := probe.ScanPackets(ctx, p.tools.FFprobe, metadata.Path, func(packet probe.Packet) error {
 		if packet.Stream < 0 || packet.Stream >= len(metadata.Streams) || packet.PTS == nil {
 			return errors.New("software output has incomplete packet timing")
@@ -431,6 +433,9 @@ func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadat
 			return domain.ErrTimeOverflow
 		}
 		last = max(last, time.Duration(pts)+offsets[packet.Stream])
+		if checkBitrate {
+			return countVideoPacketBytes(&videoBytes, packet)
+		}
 		return nil
 	}); err != nil {
 		return err
@@ -451,6 +456,9 @@ func (p *ExportPlan) verifyContainer(ctx context.Context, metadata probe.Metadat
 	}
 	if !withinTicks(int64(declaredEnd), int64(last), int64(end), int64(precision)) {
 		return fmt.Errorf("container presentation ends at %s, expected between %s and %s", declaredEnd, last, end)
+	}
+	if checkBitrate {
+		return verifyAverageVideoBitrate(videoBytes, videoDuration, p.profile.VideoKbps)
 	}
 	return nil
 }

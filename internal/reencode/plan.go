@@ -19,6 +19,8 @@ const (
 	ffmpegTimeScale = 1_000_000
 )
 
+var errAMFSourceCadence = errors.New("Source FPS is unavailable with AV1 AMF when joining video segments or adding a video tail; choose an explicit Output FPS or a different encoder")
+
 type Segment struct {
 	RequestedRange domain.TimeRange
 	InputRange     domain.TimeRange
@@ -53,7 +55,7 @@ func BuildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	if err := plan.configureFilters(request, ffmpegTimeBase(), nil, false); err != nil {
+	if err := plan.configureFilters(request, ffmpegTimeBase(), nil, false, false); err != nil {
 		return Plan{}, err
 	}
 	return plan, nil
@@ -140,7 +142,7 @@ func buildPlan(request domain.ExportRequest, bufferedFrames int) (Plan, error) {
 	return plan, nil
 }
 
-func (plan *Plan) configureFilters(request domain.ExportRequest, videoBase domain.Rational, tailRate *domain.Rational, fullRange bool) error {
+func (plan *Plan) configureFilters(request domain.ExportRequest, videoBase domain.Rational, tailRate *domain.Rational, fullRange, preserveNominalRate bool) error {
 	if plan.mode == domain.Hybrid {
 		plan.configureAudioFilters(request)
 		return nil
@@ -158,7 +160,7 @@ func (plan *Plan) configureFilters(request domain.ExportRequest, videoBase domai
 			return fmt.Errorf("segment %d contains no video timestamp at the source precision", i+1)
 		}
 	}
-	plan.filterGraph, plan.outputMaps, plan.inputArguments = plan.buildFilterGraph(request, videoBase, cuts, tailRate, fullRange)
+	plan.filterGraph, plan.outputMaps, plan.inputArguments = plan.buildFilterGraph(request, videoBase, cuts, tailRate, fullRange, preserveNominalRate)
 	return nil
 }
 
@@ -286,7 +288,7 @@ func planSegments(clips []domain.Clip) ([]Segment, error) {
 	return segments, nil
 }
 
-func (plan *Plan) buildFilterGraph(request domain.ExportRequest, videoBase domain.Rational, cuts [][2]int64, tailRate *domain.Rational, fullRange bool) (string, []string, []string) {
+func (plan *Plan) buildFilterGraph(request domain.ExportRequest, videoBase domain.Rational, cuts [][2]int64, tailRate *domain.Rational, fullRange, preserveNominalRate bool) (string, []string, []string) {
 	path, segments, cadence := plan.inputPath, plan.segments, plan.cadence
 	videoStream, audioStreams := request.VideoStream, request.AudioStreams
 	var graph strings.Builder
@@ -310,7 +312,6 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, videoBase domai
 	}
 	videoEnd := videoEndTicks(segments)
 	target := plan.targetDuration.Ticks
-	videoInputs := len(segments)
 	if target > videoEnd {
 		rate := domain.Rational{Numerator: 30, Denominator: 1}
 		if tailRate != nil && tailRate.Validate() == nil && float64(tailRate.Numerator)/float64(tailRate.Denominator) <= 120 {
@@ -334,7 +335,6 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, videoBase domai
 		if len(segments) > 0 {
 			graph.WriteString("[vfirst]")
 		}
-		videoInputs++
 	} else {
 		graph.WriteString("[vseg0]")
 	}
@@ -344,7 +344,14 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, videoBase domai
 	if target > videoEnd {
 		graph.WriteString("[vblack]")
 	}
-	fmt.Fprintf(&graph, "interleave=nb_inputs=%d:duration=longest", videoInputs)
+	videoInputs := plan.videoInputCount()
+	if preserveNominalRate && videoInputs == 1 {
+		// A single input is already ordered. Interleave would clear its
+		// nominal frame rate, which hardware encoders use for rate control.
+		graph.WriteString("null")
+	} else {
+		fmt.Fprintf(&graph, "interleave=nb_inputs=%d:duration=longest", videoInputs)
+	}
 	videoOutput := "vout"
 	post := plan.videoFilters
 	if post != "" {
@@ -363,6 +370,14 @@ func (plan *Plan) buildFilterGraph(request domain.ExportRequest, videoBase domai
 	inputs = append(inputs, moreInputs...)
 	maps := append([]string{"[vout]"}, audioMaps...)
 	return graph.String(), maps, inputs
+}
+
+func (plan Plan) videoInputCount() int {
+	count := len(plan.segments)
+	if plan.targetDuration.Ticks > videoEndTicks(plan.segments) {
+		count++
+	}
+	return count
 }
 
 func videoEndTicks(segments []Segment) int64 {

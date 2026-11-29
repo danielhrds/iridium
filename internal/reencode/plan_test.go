@@ -54,6 +54,21 @@ func TestPlanReportsCommandPrecision(t *testing.T) {
 	}
 }
 
+func TestPlanCanKeepSingleVideoInputFrameRate(t *testing.T) {
+	request := planRequest("source.mkv")
+	request.Project.Clips = request.Project.Clips[:1]
+	plan, err := buildPlan(request, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.configureFilters(request, ffmpegTimeBase(), nil, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plan.FilterGraph(), "[vseg0]null[vout]") {
+		t.Fatalf("single video input must retain the source frame rate hint: %s", plan.FilterGraph())
+	}
+}
+
 func TestPlanIsIndependentOfMutableInputs(t *testing.T) {
 	request := planRequest("source espaço '&.mkv")
 	request.Settings.MaxBytes = new(int64(20_000_000))
