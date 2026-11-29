@@ -12,6 +12,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sync/atomic"
 	"time"
@@ -67,6 +68,10 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		return errors.New("desktop host is already running")
 	}
 	defer running.Store(false)
+	var windowAt time.Time
+	if os.Getenv("VIDEO_EDITOR_DIAGNOSTICS") == "1" {
+		windowAt = time.Now()
+	}
 	if options != nil && options.PreferencesPath != "" {
 		options.preferences = preferences.Open(options.PreferencesPath, requestRedraw)
 		defer func() {
@@ -97,7 +102,15 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 	if uintptr(C.host_context()) != uintptr(unsafe.Pointer(imgui.CurrentContext().CData)) {
 		return errors.New("Go/native ImGui context identity mismatch")
 	}
+	mediaAt := time.Time{}
+	if !windowAt.IsZero() && options != nil && options.MediaPath != "" {
+		mediaAt = time.Now()
+	}
 	preview := newPreview(options)
+	if !windowAt.IsZero() {
+		preview.startDiagnostics()
+		preview.diagnostic.windowAt, preview.diagnostic.mediaAt = windowAt, mediaAt
+	}
 	defer func() { err = errors.Join(err, preview.close()) }()
 	rendering := false
 	frameAvailable := true
@@ -107,13 +120,13 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		}
 		rendering = true
 		defer func() { rendering = false }()
-		trace := previewComposition
-		if previewCompositionEnabled && trace != nil {
+		trace := preview.compositionTrace()
+		if trace != nil {
 			trace.frame = previewCompositionFrame{}
 			trace.checkpoint = trace.now()
 		}
 		frame := C.host_new_frame()
-		if previewCompositionEnabled && trace != nil {
+		if trace != nil {
 			trace.frame.SetupNS = trace.advance()
 		}
 		if pending := preview.deviceRecovery; pending != nil && frame > 0 && !frameAvailable {
@@ -141,26 +154,29 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 			}
 			return
 		}
-		if previewCompositionEnabled && trace != nil {
+		if trace != nil {
 			trace.frame.UpdateNS = trace.advance()
 		}
 		preview.beginFrame()
 		draw(preview)
+		if preview.diagnostic.open || preview.diagnostic.toggle {
+			preview.drawDiagnostics()
+		}
 		preview.drawProxyConfirmation()
 		preview.drawExitPrompt()
-		if previewCompositionEnabled && trace != nil {
+		if trace != nil {
 			trace.frame.WidgetsNS = trace.advance()
 		}
 		imgui.Render()
-		if previewCompositionEnabled && trace != nil {
+		if trace != nil {
 			trace.frame.ImGuiNS = trace.advance()
 		}
 		C.host_draw()
-		if previewCompositionEnabled && trace != nil {
+		if trace != nil {
 			trace.frame.SubmitNS = trace.advance()
 		}
 		presented := C.host_present()
-		if previewCompositionEnabled && trace != nil {
+		if trace != nil {
 			trace.frame.PresentNS = trace.advance()
 			trace.frame.PresentedNS = trace.checkpoint
 		}
@@ -168,7 +184,12 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 			err = nativeError()
 		} else {
 			preview.presented()
-			if previewCompositionEnabled && trace != nil {
+			if trace != nil {
+				if previewCompositionEnabled && trace == previewComposition && preview.diagnostic.trace != nil {
+					started := trace.now()
+					preview.recordDiagnostics(trace.frame)
+					trace.frame.DiagnosticNS = time.Duration(trace.now() - started)
+				}
 				trace.record(trace.frame)
 			}
 		}
@@ -246,6 +267,9 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		}
 		if events&C.HOST_MESSAGES != 0 {
 			redraw = 3
+		}
+		if events&C.HOST_DIAGNOSTICS != 0 {
+			preview.diagnostic.toggle = true
 		}
 		if redraw == 0 && !timerFrame {
 			continue

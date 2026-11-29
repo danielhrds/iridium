@@ -44,6 +44,7 @@ type Preview struct {
 	playing            bool
 	frames             uint64
 	deviceRecovery     *deviceRecovery
+	diagnostic         diagnosticControls
 	nextDeviceRecovery time.Time
 	options            VideoOptions
 	source             *source.Loader
@@ -273,13 +274,13 @@ func (v *Preview) update(skip bool) {
 	if recovery := v.deviceRecovery; recovery != nil {
 		discard = v.waitingForRecoveryFrame(recovery) || discard
 	}
-	trace := previewComposition
+	trace := v.compositionTrace()
 	var renderStart uint64
-	if previewCompositionEnabled && trace != nil {
+	if trace != nil {
 		renderStart = trace.now()
 	}
 	rendered, err := v.renderer.Render(uintptr(C.host_video_texture()), dirty || v.suspended && !discard, discard)
-	if previewCompositionEnabled && trace != nil {
+	if trace != nil {
 		trace.frame.VideoNS = time.Duration(trace.now() - renderStart)
 		trace.frame.VideoFrame = rendered && !discard
 	}
@@ -394,13 +395,13 @@ func (v *Preview) drawPreviewImage() {
 		draw.PopClipRect()
 	}
 	if v.crop.enabled && !v.inAudioTail() {
-		trace := previewComposition
+		trace := v.compositionTrace()
 		var cropStart uint64
-		if previewCompositionEnabled && trace != nil {
+		if trace != nil {
 			cropStart = trace.now()
 		}
 		v.drawCropOverlay(draw, projection, size)
-		if previewCompositionEnabled && trace != nil {
+		if trace != nil {
 			trace.frame.CropNS = time.Duration(trace.now() - cropStart)
 			trace.frame.CropDrawn = true
 		}
@@ -425,6 +426,7 @@ func (v *Preview) softwareDecodedPreview() bool {
 }
 
 func (v *Preview) close() (err error) {
+	v.diagnostic.stop()
 	v.closing = true
 	v.resetProxySource()
 	if v.preferences != nil {

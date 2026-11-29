@@ -55,6 +55,7 @@ bool platform_ready, renderer_ready, closing, close_requested, minimized, regist
 bool cloaked, resizing;
 HWINEVENTHOOK cloak_hook;
 bool focused, graphics_lost;
+bool diagnostics_requested;
 std::wstring dropped_path;
 const char *drop_error;
 std::atomic<HWND> wake_window{nullptr};
@@ -196,6 +197,10 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpar
     if (message==WM_KILLFOCUS) ++baseline_focus_losses;
     if (message==WM_SIZE) ++baseline_resizes;
 #endif
+    if (message == WM_KEYDOWN && wparam == 'D' && !(lparam & (1L << 30)) &&
+        (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_SHIFT) & 0x8000) &&
+        !(GetKeyState(VK_MENU) & 0x8000) && !(GetKeyState(VK_LWIN) & 0x8000) &&
+        !(GetKeyState(VK_RWIN) & 0x8000)) diagnostics_requested = true;
     if (platform_ready && ImGui_ImplWin32_WndProcHandler(hwnd, message, wparam, lparam)) return 1;
     switch (message) {
     case WM_SETFOCUS: focused=true; return 0;
@@ -276,6 +281,7 @@ extern "C" int host_open(void *context) {
     error_text[0] = 0;
     if (window || device) { snprintf(error_text, sizeof(error_text), "Desktop host is already open"); return 0; }
     closing = close_requested = minimized = focused = cloaked = resizing = false;
+    diagnostics_requested = false;
     resize_width = resize_height = 0;
     wake_pending.store(false);
     dropped_path.clear(); drop_error = nullptr;
@@ -360,6 +366,10 @@ static int wait_events(unsigned timeout_ms, bool frame_pending, bool watch_remov
         if (message.message == WM_QUIT) closing = true;
     }
     if (closing) return -1;
+    if (diagnostics_requested && watch_removal) {
+        events |= HOST_DIAGNOSTICS | HOST_MESSAGES;
+        diagnostics_requested = false;
+    }
     return events | (frame_available() ? HOST_FRAME_AVAILABLE : 0);
 }
 extern "C" int host_wait_events(unsigned timeout_ms, int frame_pending) {

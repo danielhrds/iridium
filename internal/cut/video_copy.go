@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"video-editor/internal/diagnostics"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
@@ -145,6 +146,8 @@ func (c *CopiedMedia) VerifyVideo(ctx context.Context, path string) (TrimResult,
 }
 
 func exportVideo(parent context.Context, tools mediatools.Paths, plan *CopyPlan, target exportfile.Target, status func(string)) (result TrimResult, err error) {
+	parent = diagnostics.WithAttempt(diagnostics.WithExport(parent, "direct", "stream copy"), 1)
+	defer diagnostics.BeginExportStage(parent, diagnostics.ExportTotal).End()
 	first := plan.parts()[0]
 	container := first.request.Settings.Container
 	target, err = target.Check("."+string(container), first.request.Path)
@@ -158,7 +161,9 @@ func exportVideo(parent context.Context, tools mediatools.Paths, plan *CopyPlan,
 		return result, err
 	}
 	defer func() { err = errors.Join(err, workspace.Close()) }()
+	copying := diagnostics.BeginExportStage(ctx, diagnostics.ExportEncode)
 	copied, err := plan.Write(ctx, tools, workspace, status)
+	copying.End()
 	if err != nil {
 		return result, err
 	}
@@ -170,6 +175,7 @@ func exportVideo(parent context.Context, tools mediatools.Paths, plan *CopyPlan,
 		}
 		status(stage)
 	}
+	verification := diagnostics.BeginExportStage(ctx, diagnostics.ExportVerify)
 	metadata, err := probe.Read(ctx, copied.tools.FFprobe, copied.path)
 	if err != nil {
 		return result, err
@@ -185,7 +191,10 @@ func exportVideo(parent context.Context, tools mediatools.Paths, plan *CopyPlan,
 	if err = first.checkSource(); err != nil {
 		return TrimResult{}, err
 	}
+	verification.End()
+	publication := diagnostics.BeginExportStage(ctx, diagnostics.ExportPublish)
 	path, err := target.Publish(ctx, copied.path, first.request.Path)
+	publication.End()
 	if path == "" {
 		return TrimResult{}, err
 	}

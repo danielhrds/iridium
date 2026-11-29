@@ -4,7 +4,7 @@
 extern "C" {
 #endif
 int host_open(void *context);
-enum { HOST_MESSAGES = 1, HOST_FRAME_AVAILABLE = 2 };
+enum { HOST_MESSAGES = 1, HOST_FRAME_AVAILABLE = 2, HOST_DIAGNOSTICS = 4 };
 #define HOST_WAIT_INFINITE UINT32_MAX
 int host_events(unsigned timeout_ms);
 int host_wait_events(unsigned timeout_ms, int frame_pending);
@@ -32,7 +32,7 @@ typedef enum { RECOVERY_SAVE = 1001, RECOVERY_REOPEN, RECOVERY_CLOSE } recovery_
 int host_recovery_dialog(const char *message, int can_save, int unsaved);
 typedef struct file_picker file_picker;
 file_picker *picker_create(uintptr_t owner);
-typedef enum { PICKER_MP4, PICKER_MKV, PICKER_PNG, PICKER_PROFILE } picker_format;
+typedef enum { PICKER_MP4, PICKER_MKV, PICKER_PNG, PICKER_PROFILE, PICKER_DIAGNOSTICS } picker_format;
 file_picker *picker_create_save(uintptr_t owner, picker_format format, const char *name);
 file_picker *picker_create_export(uintptr_t owner, picker_format format, const char *name, const char *folder, const char *notice);
 file_picker *picker_create_folder(uintptr_t owner, const char *folder);

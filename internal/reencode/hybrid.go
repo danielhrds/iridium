@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"video-editor/internal/cut"
+	"video-editor/internal/diagnostics"
 	"video-editor/internal/domain"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/ffmpeg"
@@ -49,6 +50,7 @@ func (p *ExportPlan) prepareCopiedVideo(ctx context.Context, request domain.Expo
 }
 
 func (p *ExportPlan) exportHybrid(ctx context.Context, target exportfile.Target, sources []string, notify func(Update)) (result Result, err error) {
+	ctx = diagnostics.WithAttempt(ctx, 1)
 	w, err := ffmpeg.NewWorkspaceContext(ctx, filepath.Dir(target.Path))
 	if err != nil {
 		return result, err
@@ -59,7 +61,9 @@ func (p *ExportPlan) exportHybrid(ctx context.Context, target exportfile.Target,
 			notify(Update{Stage: stage})
 		}
 	}
+	sourceRead := diagnostics.BeginExportStage(ctx, diagnostics.ExportReference)
 	copied, err := p.copyVideo.Write(ctx, p.tools, w, status)
+	sourceRead.End()
 	if err != nil {
 		return result, err
 	}
@@ -67,18 +71,23 @@ func (p *ExportPlan) exportHybrid(ctx context.Context, target exportfile.Target,
 	reference := ""
 	if len(p.streams) > 1 {
 		args := append(p.plan.filterArguments(p.resources.Threads), "-c:a", "pcm_s32le", "-f", "framecrc")
+		audioReference := diagnostics.BeginExportStage(ctx, diagnostics.ExportReference)
 		ref, e := p.run(ctx, w, "Reading edited audio timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: args, OutputName: "audio-reference.crc"}, notify)
+		audioReference.End()
 		if e != nil {
 			return result, e
 		}
 		reference = ref.OutputPath
 	}
 	args := p.hybridArguments(copied.Path(), copied.VideoStart())
+	encoding := diagnostics.BeginExportStage(ctx, diagnostics.ExportEncode)
 	out, err := p.run(ctx, w, "Copying video / encoding audio", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: args, OutputName: "hybrid." + string(p.plan.container)}, notify)
+	encoding.End()
 	if err != nil {
 		return result, err
 	}
 	status("Checking copied video packets")
+	verification := diagnostics.BeginExportStage(ctx, diagnostics.ExportVerify)
 	video, err := copied.VerifyVideo(ctx, out.OutputPath)
 	if err != nil {
 		return result, err
@@ -94,6 +103,7 @@ func (p *ExportPlan) exportHybrid(ctx context.Context, target exportfile.Target,
 		return result, err
 	}
 	result, err = p.verifyHybrid(ctx, reference, decoded.OutputPath, metadata, video)
+	verification.End()
 	if err != nil {
 		return Result{}, err
 	}
@@ -104,7 +114,7 @@ func (p *ExportPlan) exportHybrid(ctx context.Context, target exportfile.Target,
 	if err != nil {
 		return Result{}, err
 	}
-	path, err := target.Publish(ctx, out.OutputPath, sources...)
+	path, err := publishExport(ctx, target, out.OutputPath, sources)
 	if path == "" {
 		return Result{}, err
 	}

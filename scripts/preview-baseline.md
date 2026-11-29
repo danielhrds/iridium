@@ -1,5 +1,13 @@
 # Native preview baseline (Windows)
 
+## Editor diagnostics
+
+Open **View → Diagnostics** or press **Ctrl+Shift+D**, then enable **Record diagnostics**. The panel shows p50 and p95 for the latest 512 samples per stage. Collection continues when the panel is closed until you turn it off. Use **Export JSON…** to save timings in nanoseconds, mpv drop deltas observed by the host, and the latest 128 export events. The report includes the total event counts for each bounded window.
+
+Set `VIDEO_EDITOR_DIAGNOSTICS=1` when launching the editor to record host startup and the first Present after opening media from the command line. The seek measurement ends at a successful Present after the host observes the completed move and a rendered frame. Use the ETW presentation workflow for display timing. Recording sits idle when no frames or export stages run.
+
+For an A/B of collection cost, run the composition profile with `VIDEO_EDITOR_COMPOSITION_PLAYBACK_ONLY=1` and alternate `VIDEO_EDITOR_DIAGNOSTICS=0` and `1`. `DiagnosticNS` records the time to collect a frame in the instrumented playback run.
+
 Run from the repository root with retained, pinned native inputs and libmpv beside the editor:
 
 ```powershell

@@ -198,6 +198,7 @@ extern "C" int picker_show(file_picker *picker) {
         picker->format == PICKER_MKV ? COMDLG_FILTERSPEC{L"Matroska video", L"*.mkv"} : COMDLG_FILTERSPEC{L"MP4 video", L"*.mp4"};
     const COMDLG_FILTERSPEC project = {L"Video editor project", L"*.veproj"};
     const COMDLG_FILTERSPEC profile = {L"Video editor export profile", L"*.veprofile"};
+    const COMDLG_FILTERSPEC diagnostics = {L"Diagnostics JSON", L"*.json"};
     const bool project_file = picker->project == PROJECT_OPEN || picker->project == PROJECT_SAVE;
     const COMDLG_FILTERSPEC *types = picker->project == PROJECT_IMPORT_AUDIO ? audio_filters : filters;
     UINT type_count = 2;
@@ -210,6 +211,10 @@ extern "C" int picker_show(file_picker *picker) {
         types = &profile;
         type_count = 1;
         extension = L"veprofile";
+    } else if (picker->format == PICKER_DIAGNOSTICS) {
+        types = &diagnostics;
+        type_count = 1;
+        extension = L"json";
     } else if (picker->save) {
         types = &output;
         type_count = 1;
@@ -220,6 +225,7 @@ extern "C" int picker_show(file_picker *picker) {
     if (picker->folder_picker) title = L"Choose default export folder";
     if (picker->save && picker->format == PICKER_PNG) title = L"Save frame as PNG (new file)";
     if (picker->format == PICKER_PROFILE) title = picker->save ? L"Export profile (new file)" : L"Import profile";
+    if (picker->format == PICKER_DIAGNOSTICS) title = L"Export diagnostics (new file)";
     switch (picker->project) {
     case PROJECT_OPEN: title = L"Open project"; break;
     case PROJECT_SAVE: title = L"Save project"; break;

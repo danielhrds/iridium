@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"video-editor/internal/cut"
+	"video-editor/internal/diagnostics"
 	"video-editor/internal/domain"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
@@ -39,6 +40,7 @@ func execute(ctx context.Context, tools mediatools.Paths, resources reencode.Res
 		return "", err
 	}
 	if input.Request.Settings.Mode != domain.StreamCopy {
+		ctx = diagnostics.WithExport(ctx, "queue", input.Profile.VideoEncoder)
 		progress(reencode.Update{Stage: "Preparing export"})
 		plan, err := reencode.Prepare(ctx, tools, input.Request, input.Profile, resources)
 		if err != nil {
@@ -47,8 +49,10 @@ func execute(ctx context.Context, tools mediatools.Paths, resources reencode.Res
 		result, err := reencode.ExportTo(ctx, plan, target, progress)
 		return result.Path, err
 	}
+	ctx = diagnostics.WithExport(ctx, "queue", "stream copy")
 	progress(reencode.Update{Stage: "Preparing stream copy"})
 	request := CopyRequest(input)
+	preparation := diagnostics.BeginExportStage(ctx, diagnostics.ExportPrepare)
 	if prepared == nil {
 		prepared = &preparedCopy{}
 		var err error
@@ -80,6 +84,7 @@ func execute(ctx context.Context, tools mediatools.Paths, resources reencode.Res
 	if adjusted && input.CopyReview == "" {
 		return "", errors.New("review and accept the displayed packet bounds before adding this stream-copy job")
 	}
+	preparation.End()
 	status := func(stage string) { progress(reencode.Update{Stage: stage}) }
 	var result cut.TrimResult
 	if prepared.trim != nil {

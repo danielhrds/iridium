@@ -3,17 +3,18 @@ package desktop
 import "time"
 
 type previewCompositionFrame struct {
-	PresentedNS uint64
-	SetupNS     time.Duration
-	UpdateNS    time.Duration
-	VideoNS     time.Duration
-	VideoFrame  bool
-	WidgetsNS   time.Duration
-	CropNS      time.Duration
-	CropDrawn   bool
-	ImGuiNS     time.Duration
-	SubmitNS    time.Duration
-	PresentNS   time.Duration
+	PresentedNS  uint64
+	SetupNS      time.Duration
+	UpdateNS     time.Duration
+	VideoNS      time.Duration
+	VideoFrame   bool
+	WidgetsNS    time.Duration
+	CropNS       time.Duration
+	CropDrawn    bool
+	ImGuiNS      time.Duration
+	SubmitNS     time.Duration
+	PresentNS    time.Duration
+	DiagnosticNS time.Duration
 }
 
 // The diagnostic test installs the trace before RunVideo. Frame data stays on the render thread.

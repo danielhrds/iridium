@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"video-editor/internal/cut"
+	"video-editor/internal/diagnostics"
 	"video-editor/internal/domain"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/ffmpeg"
@@ -61,6 +62,8 @@ func (p *ExportPlan) Profile() Profile         { return p.profile }
 func (p *ExportPlan) Streams() []StreamMapping { return slices.Clone(p.streams) }
 
 func Prepare(parent context.Context, tools mediatools.Paths, request domain.ExportRequest, profile Profile, resources Resources) (*ExportPlan, error) {
+	parent = diagnostics.WithExport(parent, "direct", profile.VideoEncoder)
+	defer diagnostics.BeginExportStage(parent, diagnostics.ExportPrepare).End()
 	if err := profile.ValidateExport(request.Settings, request.AudioCount() > 0); err != nil {
 		return nil, err
 	}
@@ -238,6 +241,8 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 	if p == nil {
 		return result, errors.New("prepare software export first")
 	}
+	parent = diagnostics.WithExport(parent, "direct", p.profile.VideoEncoder)
+	defer diagnostics.BeginExportStage(parent, diagnostics.ExportTotal).End()
 	if err := p.checkSource(); err != nil {
 		return result, err
 	}
@@ -307,7 +312,8 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 		if err != nil {
 			return Result{}, err
 		}
-		encoded, err := p.encodeAttempt(ctx, workspace, profile, filepath.ToSlash(statsPath), attemptNotify)
+		attemptCtx := diagnostics.WithAttempt(ctx, attempt)
+		encoded, err := p.encodeAttempt(attemptCtx, workspace, profile, filepath.ToSlash(statsPath), attemptNotify)
 		if err != nil {
 			return Result{}, err
 		}
@@ -324,7 +330,7 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 		}
 		var result Result
 		if p.plan.maxBytes == 0 || info.Size() <= p.plan.maxBytes {
-			result, err = p.verifyOutput(ctx, workspace, output, reference.OutputPath, attemptNotify)
+			result, err = p.verifyOutput(attemptCtx, workspace, output, reference.OutputPath, attemptNotify)
 			if err != nil {
 				return Result{}, err
 			}
@@ -355,7 +361,7 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 			profile.VideoKbps = kbps
 			continue
 		}
-		path, err := target.Publish(ctx, output, sources...)
+		path, err := publishExport(attemptCtx, target, output, sources)
 		if path == "" {
 			return Result{}, err
 		}
@@ -366,6 +372,7 @@ func ExportTo(parent context.Context, p *ExportPlan, target exportfile.Target, n
 }
 
 func (p *ExportPlan) readReference(ctx context.Context, workspace *ffmpeg.Workspace, notify func(Update)) (ffmpeg.Result, error) {
+	defer diagnostics.BeginExportStage(ctx, diagnostics.ExportReference).End()
 	plan := p.plan
 	stage := "Reading selected source timeline"
 	if plan.maxBytes > 0 {
@@ -386,6 +393,7 @@ func (p *ExportPlan) readReference(ctx context.Context, workspace *ffmpeg.Worksp
 }
 
 func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Workspace, profile Profile, statsPath string, notify func(Update)) (ffmpeg.Result, error) {
+	defer diagnostics.BeginExportStage(ctx, diagnostics.ExportEncode).End()
 	pass := 0
 	if p.plan.maxBytes > 0 {
 		pass = 2
@@ -402,6 +410,7 @@ func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Worksp
 }
 
 func (p *ExportPlan) verifyOutput(ctx context.Context, workspace *ffmpeg.Workspace, output, referencePath string, notify func(Update)) (Result, error) {
+	defer diagnostics.BeginExportStage(ctx, diagnostics.ExportVerify).End()
 	decodeArguments := []string{"-v", "error", "-xerror", "-err_detect", "explode", "-copyts", "-threads", fmt.Sprint(p.resources.Threads), "-protocol_whitelist", "file", "-i", output, "-map", "0:v", "-map", "0:a?"}
 	decodeArguments = append(decodeArguments, timelineArguments(p.profile.PixelFormat)...)
 	decoded, err := p.run(ctx, workspace, "Checking encoded timeline", ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: decodeArguments, OutputName: "encoded-timeline.crc"}, notify)
@@ -413,6 +422,11 @@ func (p *ExportPlan) verifyOutput(ctx context.Context, workspace *ffmpeg.Workspa
 		return Result{}, err
 	}
 	return p.verify(ctx, referencePath, decoded.OutputPath, metadata)
+}
+
+func publishExport(ctx context.Context, target exportfile.Target, output string, sources []string) (string, error) {
+	defer diagnostics.BeginExportStage(ctx, diagnostics.ExportPublish).End()
+	return target.Publish(ctx, output, sources...)
 }
 
 func (p *ExportPlan) outputArguments(profile Profile, pass int, statsPath string) []string {

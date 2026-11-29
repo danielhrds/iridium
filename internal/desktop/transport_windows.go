@@ -44,6 +44,9 @@ func (v *Preview) Seek(position time.Duration) uint64 {
 }
 
 func (v *Preview) trackSeek(id uint64, position time.Duration) {
+	if d := &v.diagnostic; d.trace != nil {
+		d.seekAt, d.seekID, d.seekFrame = time.Now(), id, false
+	}
 	v.seekFinish = id
 	v.seekTarget = position
 	v.seekPosition = float32(position.Seconds())

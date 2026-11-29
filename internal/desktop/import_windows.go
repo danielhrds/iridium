@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 	"unsafe"
 
 	"github.com/AllenDang/cimgui-go/imgui"
@@ -36,6 +37,10 @@ func (v *Preview) openVideo(path string) {
 func (v *Preview) replaceSource(path string, metadata *probe.Metadata, identity string) {
 	if v.closing || path == "" || v.source == nil {
 		return
+	}
+	if v.diagnostic.trace != nil {
+		v.diagnostic.mediaAt = time.Now()
+		v.diagnostic.seekID = 0
 	}
 	v.deviceRecovery = nil
 	v.resetProxySource()
@@ -87,19 +92,20 @@ func (v *Preview) Source() source.State {
 }
 
 type filePicker struct {
-	native    *C.file_picker
-	done      chan struct{}
-	cancel    context.CancelFunc
-	cancelled bool
-	status    int
-	save      bool
-	saveMode  domain.ExportMode
-	project   projectAction
-	frame     bool
-	queue     *queuedExport
-	folder    bool
-	video     *videoSave
-	profile   *profileTransfer
+	native     *C.file_picker
+	done       chan struct{}
+	cancel     context.CancelFunc
+	cancelled  bool
+	status     int
+	save       bool
+	saveMode   domain.ExportMode
+	project    projectAction
+	frame      bool
+	queue      *queuedExport
+	folder     bool
+	video      *videoSave
+	profile    *profileTransfer
+	diagnostic *diagnosticSave
 }
 
 func (v *Preview) startPicker(picker *filePicker) bool {
@@ -109,7 +115,7 @@ func (v *Preview) startPicker(picker *filePicker) bool {
 	picker.done = make(chan struct{})
 	v.picker = picker
 	var ctx context.Context
-	if picker.video != nil || picker.profile != nil {
+	if picker.video != nil || picker.profile != nil || picker.diagnostic != nil {
 		ctx, picker.cancel = context.WithCancel(context.Background())
 	}
 	go func() {
@@ -124,6 +130,9 @@ func (v *Preview) startPicker(picker *filePicker) bool {
 		}
 		if picker.status == 1 && picker.profile != nil {
 			picker.profile.transfer(ctx, C.GoString(C.picker_path(picker.native)))
+		}
+		if picker.status == 1 && picker.diagnostic != nil {
+			picker.diagnostic.err = picker.diagnostic.write(ctx, C.GoString(C.picker_path(picker.native)))
 		}
 		close(picker.done)
 		C.host_wake()
@@ -149,6 +158,15 @@ func (v *Preview) pickFile() {
 				v.finishVideoSave(picker, C.GoString(C.picker_error(picker.native)))
 			case picker.profile != nil:
 				v.finishProfileTransfer(picker.status, picker.profile, C.GoString(C.picker_error(picker.native)))
+			case picker.diagnostic != nil:
+				switch {
+				case picker.status == -1:
+					v.diagnostic.status = C.GoString(C.picker_error(picker.native))
+				case picker.status == 1 && picker.diagnostic.err != nil:
+					v.diagnostic.status = picker.diagnostic.err.Error()
+				case picker.status == 1:
+					v.diagnostic.status = "Diagnostics saved."
+				}
 			case picker.folder:
 				v.finishDestinationFolder(picker.status, C.GoString(C.picker_path(picker.native)), C.GoString(C.picker_error(picker.native)))
 			case picker.frame:

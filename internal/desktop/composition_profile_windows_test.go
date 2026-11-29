@@ -73,6 +73,9 @@ func TestPreviewCompositionProfile(t *testing.T) {
 	}
 
 	phases := []compositionPhase{{Name: "playback"}, {Name: "paused-crop-drag"}, {Name: "playing-crop-drag"}}
+	if os.Getenv("VIDEO_EDITOR_COMPOSITION_PLAYBACK_ONLY") == "1" {
+		phases = phases[:1]
+	}
 	var active *compositionPhase
 	previewComposition = &previewCompositionTrace{now: playback.BaselineNowNS, record: func(frame previewCompositionFrame) {
 		if active != nil && len(active.Frames) < cap(active.Frames) {

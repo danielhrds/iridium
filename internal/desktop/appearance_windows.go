@@ -55,6 +55,9 @@ func (v *Preview) drawViewMenu() {
 		return
 	}
 	defer imgui.EndMenu()
+	if imgui.MenuItemBoolV("Diagnostics", "Ctrl+Shift+D", v.diagnostic.open, true) {
+		v.diagnostic.open = !v.diagnostic.open
+	}
 	if imgui.BeginMenu("Text size") {
 		for _, percent := range preferences.TextSizes() {
 			if imgui.MenuItemBoolV(strconv.Itoa(percent)+"%", "", v.appearance.TextSize == percent, true) {

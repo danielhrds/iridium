@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"video-editor/internal/diagnostics"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/ffmpeg"
 )
@@ -52,6 +53,7 @@ func (p *ExportPlan) hardwareFilterArguments() ([]string, []string) {
 }
 
 func (p *ExportPlan) exportHardware(ctx context.Context, target exportfile.Target, sources []string, notify func(Update)) (result Result, err error) {
+	ctx = diagnostics.WithAttempt(ctx, 1)
 	workspace, err := ffmpeg.NewWorkspaceContext(ctx, filepath.Dir(target.Path))
 	if err != nil {
 		return result, err
@@ -65,7 +67,9 @@ func (p *ExportPlan) exportHardware(ctx context.Context, target exportfile.Targe
 		arguments = append(arguments, "-map", output)
 	}
 	arguments = append(arguments, timelineArguments(p.profile.PixelFormat)...)
+	encoding := diagnostics.BeginExportStage(ctx, diagnostics.ExportEncode)
 	reference, err := p.run(ctx, workspace, "Encoding "+p.profile.VideoEncoderLabel(), ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "source-timeline.crc"}, notify)
+	encoding.End()
 	if err != nil {
 		return result, fmt.Errorf("%s export failed; check GPU support or choose a CPU encoder: %w", p.profile.Backend(), err)
 	}
@@ -81,7 +85,7 @@ func (p *ExportPlan) exportHardware(ctx context.Context, target exportfile.Targe
 	if err != nil {
 		return Result{}, err
 	}
-	path, err := target.Publish(ctx, output, sources...)
+	path, err := publishExport(ctx, target, output, sources)
 	if path == "" {
 		return Result{}, err
 	}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"video-editor/internal/diagnostics"
 	"video-editor/internal/exportfile"
 	"video-editor/internal/mediatools"
 )
@@ -163,11 +164,13 @@ func (t *Trimmer) run() {
 			}
 		}
 		if job.plan == nil && job.join == nil {
+			preparation := diagnostics.BeginExportStage(diagnostics.WithExport(job.ctx, "direct", "stream copy"), diagnostics.ExportPrepare)
 			if job.all {
 				join, err = PrepareJoin(job.ctx, t.tools, job.request)
 			} else {
 				plan, err = PrepareTrim(job.ctx, t.tools, job.request)
 			}
+			preparation.End()
 		} else if job.join != nil {
 			result, err = ExportJoinTo(job.ctx, t.tools, job.join, job.target, job.accept, notifyStatus)
 		} else {
