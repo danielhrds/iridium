@@ -43,9 +43,15 @@ func TestInteractiveCropOverlay(t *testing.T) {
 			v.player.SetPaused(true)
 			h.wait(func() bool { return v.state.Paused })
 			v.crop.enabled = true
-			for range 4 {
-				h.step()
-			}
+			settledAt := time.Now()
+			settledFrames := v.frames
+			h.wait(func() bool {
+				if v.frames != settledFrames {
+					settledFrames = v.frames
+					settledAt = time.Now()
+				}
+				return v.state.Paused && time.Since(settledAt) >= 100*time.Millisecond
+			})
 			if v.width != 320 || v.height != 180 || v.state.Aspect <= float64(v.width)/float64(v.height) || path == rotated.OutputPath && v.state.Rotation%180 == 0 {
 				t.Fatalf("source geometry changed: %+v", v.state)
 			}
