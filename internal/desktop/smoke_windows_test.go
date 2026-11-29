@@ -22,7 +22,7 @@ func TestMissingMpvDLL(t *testing.T) {
 	}
 }
 
-func TestTextInputWaitFollowsMinimize(t *testing.T) {
+func TestTextInputWaitFollowsCaret(t *testing.T) {
 	closeHost, err := openSmokeHost()
 	if err != nil {
 		t.Fatal(err)
@@ -34,15 +34,49 @@ func TestTextInputWaitFollowsMinimize(t *testing.T) {
 	}()
 	smokeWindow(2, 0, 0)
 	smokeEvents(0)
-	imgui.CurrentIO().SetWantTextInput(true)
-	if timeout := smokeWaitTimeout(); timeout != 50 {
-		t.Fatalf("visible text input timeout = %d, want 50", timeout)
+	smokeFocus(true)
+	var text string
+	var id imgui.ID
+	draw := func() bool {
+		if smokeFrame() != 1 {
+			t.Fatal("host frame failed")
+		}
+		imgui.NewFrame()
+		imgui.Begin("Caret")
+		imgui.SetKeyboardFocusHere()
+		imgui.InputTextWithHint("Text", "", &text, 0, nil)
+		id = imgui.ItemID()
+		active := imgui.IsItemActive()
+		imgui.End()
+		if err := smokePresent(); err != nil {
+			t.Fatal(err)
+		}
+		return active
 	}
+	draw()
+	if !draw() {
+		t.Fatal("the field did not receive keyboard focus")
+	}
+	state := imgui.InternalInputTextState(id)
+	for _, phase := range []struct {
+		elapsed float32
+		wait    uint32
+	}{{-.30, 1100}, {.70, 100}, {1, 200}} {
+		state.SetCursorAnim(phase.elapsed)
+		if timeout := smokeWaitTimeout(); timeout < phase.wait-1 || timeout > phase.wait+1 {
+			t.Fatalf("phase %.2f timeout = %d, want %d", phase.elapsed, timeout, phase.wait)
+		}
+	}
+	imgui.CurrentIO().SetConfigInputTextCursorBlink(false)
+	if timeout := smokeWaitTimeout(); timeout != ^uint32(0) {
+		t.Fatalf("disabled blinking timeout = %d, want INFINITE", timeout)
+	}
+	imgui.CurrentIO().SetConfigInputTextCursorBlink(true)
 
 	smokeWindow(1, 0, 0)
 	smokeEvents(0)
-	if !imgui.CurrentIO().WantTextInput() || smokeFrame() != 0 {
-		t.Fatal("minimized window did not retain the text input state")
+	if smokeFrame() != 0 {
+		t.Fatal("minimized window drew a frame")
 	}
 	if timeout := smokeWaitTimeout(); timeout != ^uint32(0) {
 		t.Fatalf("minimized text input timeout = %d, want INFINITE", timeout)
@@ -50,11 +84,14 @@ func TestTextInputWaitFollowsMinimize(t *testing.T) {
 
 	smokeWindow(2, 0, 0)
 	smokeEvents(0)
-	if frame := smokeFrame(); frame != 1 {
-		t.Fatalf("restored window is not drawable: %d", frame)
+	draw()
+	if !draw() || smokeWaitTimeout() == ^uint32(0) {
+		t.Fatal("caret did not resume after restoring the window")
 	}
-	if timeout := smokeWaitTimeout(); timeout != 50 {
-		t.Fatalf("restored text input timeout = %d, want 50", timeout)
+	imgui.CurrentIO().AddInputCharactersUTF8("a")
+	draw()
+	if text != "a" {
+		t.Fatalf("first text input was not drawn: %q", text)
 	}
 }
 

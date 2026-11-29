@@ -222,9 +222,9 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		if redraw == 0 {
 			timeout = C.host_wait_timeout()
 			if (frameAvailable && preview.repeatingTransportKey()) || preview.importedAudio.tail.playing() {
-				timeout = 50
+				timeout = min(timeout, 50)
 			}
-			timerFrame = timeout == 50
+			timerFrame = timeout != C.HOST_WAIT_INFINITE
 		}
 		if recoveryWait > 0 {
 			timeout = min(timeout, C.uint((recoveryWait+time.Millisecond-1)/time.Millisecond))

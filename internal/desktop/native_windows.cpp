@@ -1,5 +1,6 @@
 #include "native_windows.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
 #include <windows.h>
@@ -473,7 +474,20 @@ extern "C" int host_take_drop(char **path) {
     dropped_path.clear();
     return result;
 }
-extern "C" unsigned host_wait_timeout() { return !minimized && !cloaked && ImGui::GetIO().WantTextInput ? 50 : INFINITE; }
+extern "C" unsigned host_wait_timeout() {
+    if (minimized || cloaked) return INFINITE;
+    const ImGuiContext &context = *ImGui::GetCurrentContext();
+    const ImGuiInputTextState &text = context.InputTextState;
+    if (!context.IO.ConfigInputTextCursorBlink || !text.ID || context.ActiveId != text.ID ||
+        context.ActiveIdIsAlive != text.ID) return INFINITE;
+
+    // InputTextEx draws on for 0.80 s of each 1.20 s cycle. User input
+    // resets CursorAnim below zero to keep the caret visible longer.
+    constexpr float period = 1.20f, visible = 0.80f;
+    const float phase = text.CursorAnim < 0 ? text.CursorAnim : ImFmod(text.CursorAnim, period);
+    const float remaining = (phase <= visible ? visible : period) - phase;
+    return ImMax(1u, static_cast<unsigned>(ImCeil(remaining * 1000.0f)));
+}
 extern "C" uintptr_t host_context() { return (uintptr_t)ImGui::GetCurrentContext(); }
 extern "C" uintptr_t host_window_handle() { return (uintptr_t)window; }
 extern "C" const char *host_error() { return error_text; }
