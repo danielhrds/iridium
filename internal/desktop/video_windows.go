@@ -408,8 +408,22 @@ func (v *Preview) drawPreviewImage() {
 		v.crop.drag = cropGesture{}
 		imgui.Dummy(size)
 	}
+	if v.softwareDecodedPreview() {
+		var proxy C.int
+		if v.proxy.using {
+			proxy = 1
+		}
+		C.host_draw_cpu_decode_badge(proxy)
+	}
 	draw.PopClipRect()
 }
+
+func (v *Preview) softwareDecodedPreview() bool {
+	// An unavailable hwdec-current property is empty. "no" is confirmed software decoding.
+	return v.state.Decoder == "no" && v.state.Loaded && v.state.Video &&
+		!v.inAudioTail() && v.proxy.restore == nil && v.deviceRecovery == nil
+}
+
 func (v *Preview) close() (err error) {
 	v.closing = true
 	v.resetProxySource()

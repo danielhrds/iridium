@@ -11,6 +11,7 @@ import (
 	"video-editor/internal/mediatools"
 	"video-editor/internal/preferences"
 	"video-editor/internal/proxy"
+	"video-editor/internal/reencode"
 )
 
 type proxyResult struct {
@@ -110,7 +111,8 @@ func (v *Preview) generateProxy() {
 	}
 	offer := *v.proxy.offer
 	v.proxy.offer = nil
-	v.runProxyTask("Generating proxy with "+offer.Encoder+"…", func(ctx context.Context, notify func(ffmpeg.Progress)) proxyResult {
+	profile := reencode.Profile{VideoEncoder: offer.Encoder}
+	v.runProxyTask("Generating proxy · "+profile.VideoEncoderLabel()+"…", func(ctx context.Context, notify func(ffmpeg.Progress)) proxyResult {
 		lease, err := proxy.Generate(ctx, offer, notify)
 		return proxyResult{lease: lease, encoder: offer.Encoder, err: err}
 	})
@@ -166,11 +168,13 @@ func (v *Preview) updateProxy() {
 				if p.lease == nil {
 					p.lease = result.offer.Cached
 				}
-				p.status = "Proxy ready (" + p.lease.Encoder + ")."
+				profile := reencode.Profile{VideoEncoder: p.lease.Encoder}
+				p.status = "Proxy ready · " + profile.VideoEncoderLabel()
 				v.useProxy(true)
 			case result.offer.Encoder != "":
 				p.offer = &result.offer
-				p.estimate = fmt.Sprintf("%s · estimated %.1f MiB", result.offer.Encoder, float64(result.offer.Estimate)/(1<<20))
+				profile := reencode.Profile{VideoEncoder: result.offer.Encoder}
+				p.estimate = fmt.Sprintf("%s · estimated %.1f MiB", profile.VideoEncoderLabel(), float64(result.offer.Estimate)/(1<<20))
 				p.status = ""
 				p.popup = true
 			default:

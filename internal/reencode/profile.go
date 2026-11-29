@@ -199,6 +199,11 @@ func (p Profile) Backend() string {
 	encoder, _ := encodercaps.Lookup(p.VideoEncoder)
 	return encoder.Backend
 }
+
+func (p Profile) VideoEncoderLabel() string {
+	return p.Backend() + " / " + p.VideoName() + " (" + p.VideoEncoder + ")"
+}
+
 func (p Profile) MaximumQuantizer() int {
 	if p.videoCodec() == "av1" {
 		return 255

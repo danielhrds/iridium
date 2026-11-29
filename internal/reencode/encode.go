@@ -371,7 +371,7 @@ func (p *ExportPlan) readReference(ctx context.Context, workspace *ffmpeg.Worksp
 	if plan.maxBytes > 0 {
 		plan.filterGraph += fmt.Sprintf(";%ssplit=2[vpass][vreference]", plan.outputMaps[0])
 		plan.outputMaps = []string{"[vpass]"}
-		stage = "Encoding " + p.profile.VideoName() + " (pass 1/2)"
+		stage = "Encoding " + p.profile.VideoEncoderLabel() + " (pass 1/2)"
 	}
 	arguments := plan.filterArguments(p.resources.Threads)
 	if plan.maxBytes > 0 {
@@ -391,7 +391,7 @@ func (p *ExportPlan) encodeAttempt(ctx context.Context, workspace *ffmpeg.Worksp
 		pass = 2
 	}
 	arguments := p.outputArguments(profile, pass, statsPath)
-	stage := "Encoding " + profile.VideoName()
+	stage := "Encoding " + profile.VideoEncoderLabel()
 	if len(p.streams) > 1 {
 		stage += " / " + profile.AudioName()
 	}

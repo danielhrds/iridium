@@ -312,6 +312,9 @@ func (p *Player) worker() {
 	p.client = client
 	p.clientMu.Unlock()
 	options := [][2]string{{"config", "no"}, {"terminal", "no"}, {"vo", "libmpv"}, {"hwdec", "d3d11va"}, {"video-rotate", "no"}, {"keepaspect", "no"}, {"idle", "yes"}, {"keep-open", "yes"}, {"pause", "yes"}, {"osc", "no"}, {"input-default-bindings", "no"}, {"input-vo-keyboard", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"access-references", "no"}, {"audio-format", "float"}, {"demuxer-max-bytes", "64MiB"}, {"demuxer-max-back-bytes", "16MiB"}}
+	if smokeSoftwareDecode(p.options.MediaPath) {
+		options = append(options, [2]string{"hwdec", "no"})
+	}
 	var audioOnly C.int
 	if p.options.AudioOnly {
 		audioOnly = 1

@@ -65,7 +65,7 @@ func (p *ExportPlan) exportHardware(ctx context.Context, target exportfile.Targe
 		arguments = append(arguments, "-map", output)
 	}
 	arguments = append(arguments, timelineArguments(p.profile.PixelFormat)...)
-	reference, err := p.run(ctx, workspace, "Encoding "+p.profile.VideoName()+" via "+p.profile.Backend(), ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "source-timeline.crc"}, notify)
+	reference, err := p.run(ctx, workspace, "Encoding "+p.profile.VideoEncoderLabel(), ffmpeg.Request{Executable: p.tools.FFmpeg, Arguments: arguments, OutputName: "source-timeline.crc"}, notify)
 	if err != nil {
 		return result, fmt.Errorf("%s export failed; check GPU support or choose a CPU encoder: %w", p.profile.Backend(), err)
 	}

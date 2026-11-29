@@ -217,7 +217,7 @@ func (v *Preview) selectQueueJob(id uint64) {
 		if input.Request.Settings.Mode == domain.Hybrid {
 			text.WriteString("Video copied\n")
 		} else {
-			fmt.Fprintf(&text, "Video: %s / %s · speed %s\n", p.Backend(), p.VideoName(), p.Speed)
+			fmt.Fprintf(&text, "Video: %s · speed %s\n", p.VideoEncoderLabel(), p.Speed)
 			switch {
 			case input.Request.Settings.MaxBytes != nil:
 				text.WriteString("Rate control: target file size\n")

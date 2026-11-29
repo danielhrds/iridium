@@ -96,7 +96,7 @@ func TestSoftwareWorkerCancel(t *testing.T) {
 	var worker *Worker
 	worker = NewWorker(tools, func() {
 		state := worker.Snapshot()
-		if state.Exporting && state.Progress.Stage == "Encoding H.264 / AAC" {
+		if state.Exporting && state.Progress.Stage == "Encoding CPU / H.264 (libx264) / AAC" {
 			worker.Cancel()
 		}
 		select {

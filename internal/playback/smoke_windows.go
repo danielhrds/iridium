@@ -9,6 +9,12 @@ void video_test_fail_render(void);
 */
 import "C"
 
+import "os"
+
+func smokeSoftwareDecode(path string) bool {
+	return path != "" && path == os.Getenv("VIDEO_EDITOR_TEST_SOFTWARE_DECODE_PATH")
+}
+
 // SmokeFailNextRender injects one native render error in validation builds only.
 func SmokeFailNextRender() { C.video_test_fail_render() }
 

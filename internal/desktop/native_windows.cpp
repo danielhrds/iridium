@@ -401,6 +401,24 @@ extern "C" void host_draw() {
     immediate->ClearRenderTargetView(backbuffer, black);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 }
+extern "C" void host_draw_cpu_decode_badge(int proxy) {
+    const char *label = "CPU";
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 text = ImGui::CalcTextSize(label);
+    const ImVec2 padding = ImGui::GetStyle().FramePadding;
+    const ImVec2 clip_min = draw->GetClipRectMin();
+    const ImVec2 clip_max = draw->GetClipRectMax();
+    const ImVec2 end(clip_max.x - padding.x, clip_min.y + text.y + 3 * padding.y);
+    const ImVec2 start(end.x - text.x - 2 * padding.x, clip_min.y + padding.y);
+    if (start.x < clip_min.x || end.y > clip_max.y) return;
+    draw->AddRectFilled(start, end, ImGui::GetColorU32(ImGuiCol_PopupBg), padding.y);
+    draw->AddText(ImVec2(start.x + padding.x, start.y + padding.y), ImGui::GetColorU32(ImGuiCol_Text), label);
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(start, end)) {
+        ImGui::SetTooltip("%s", proxy
+            ? "D3D11VA decoding is unavailable for this proxy. CPU decoding can slow preview seeking. You can switch to Original in Source."
+            : "D3D11VA decoding is unavailable for this video stream. Preview is using the CPU.");
+    }
+}
 extern "C" int host_present() {
     if (graphics_lost) return 0;
 #ifdef VIDEO_EDITOR_BASELINE

@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/cut"
 	"video-editor/internal/preferences"
 	"video-editor/internal/probe"
@@ -32,10 +34,12 @@ func TestProxyPreviewAndExportOriginal(t *testing.T) {
 	cache := filepath.Join(dir, "cache")
 	h := newPreviewHarnessOptions(t, VideoOptions{MediaPath: input, ProxyCachePath: cache})
 	v := h.v
+	h.after = v.drawProxyConfirmation
 	v.project.startPaused = true
 	h.wait(func() bool {
-		return v.controlsAvailable() && v.state.Paused && !v.Source().Loading && v.selection.rangeValue.ready()
+		return v.controlsAvailable() && v.state.Paused && v.state.Decoder != "" && !v.Source().Loading && v.selection.rangeValue.ready()
 	})
+	originalSoftwareDecode := v.softwareDecodedPreview()
 	h.move(v.Seek(time.Second), v.frames)
 	sourceGeneration := v.Source().Generation
 	v.prepareProxy()
@@ -56,17 +60,25 @@ func TestProxyPreviewAndExportOriginal(t *testing.T) {
 	if entries, _ := os.ReadDir(cache); len(entries) != 1 {
 		t.Fatalf("cancel left cache artifacts: %v", entries)
 	}
-	v.prepareProxy()
+	v.prepareProxyAfter("hevc_nvenc")
 	h.waitFor(40*time.Second, func() bool { return v.proxy.task == nil })
-	if v.proxy.offer == nil {
-		t.Fatalf("no second confirmation: %s", v.proxy.status)
+	if v.proxy.offer == nil || v.proxy.offer.Encoder != "libx265" ||
+		!strings.Contains(v.proxy.estimate, "CPU / HEVC (libx265)") {
+		t.Fatalf("no explicit CPU HEVC offer: %s (%s)", v.proxy.status, v.proxy.estimate)
 	}
 	v.generateProxy()
+	if !strings.Contains(v.proxy.status, "CPU / HEVC (libx265)") {
+		t.Fatalf("CPU encoder missing from progress: %s", v.proxy.status)
+	}
 	h.waitFor(60*time.Second, func() bool { return v.proxy.task == nil && v.proxy.restore == nil })
 	if !v.proxy.using || v.proxy.lease == nil {
 		t.Fatalf("proxy failed: %s", v.proxy.status)
 	}
 	proxyPath := v.proxy.lease.Path
+	proxyMetadata, err := probe.Read(ctx, tools.FFprobe, proxyPath)
+	if err != nil || len(proxyMetadata.Streams) == 0 || proxyMetadata.Streams[0].Codec != "hevc" {
+		t.Fatalf("expected a generated HEVC proxy: %+v, %v", proxyMetadata, err)
+	}
 	t.Logf("proxy %s, decoder %s", v.proxy.lease.Encoder, v.state.Decoder)
 	if !v.state.Paused || absTime(v.state.Position-time.Second) > 20*time.Millisecond || v.width != 640 || v.height != 360 {
 		t.Fatalf("restored preview mismatch: %+v, %dx%d", v.state, v.width, v.height)
@@ -99,6 +111,19 @@ func TestProxyPreviewAndExportOriginal(t *testing.T) {
 	h.wait(func() bool { return v.proxy.restore == nil && v.controlsAvailable() })
 	if v.proxy.using || !v.state.Paused || absTime(v.state.Position-time.Second) > 20*time.Millisecond {
 		t.Fatal("return to original lost the playhead")
+	}
+	t.Setenv("VIDEO_EDITOR_TEST_SOFTWARE_DECODE_PATH", proxyPath)
+	v.useProxy(true)
+	h.wait(func() bool { return v.proxy.restore == nil && v.controlsAvailable() })
+	if v.state.Decoder != "no" || !v.softwareDecodedPreview() ||
+		v.proxy.popup || imgui.IsPopupOpenStrV("", imgui.PopupFlagsAnyPopup) {
+		t.Fatalf("expected nonmodal CPU warning for the HEVC proxy, decoder=%q", v.state.Decoder)
+	}
+	t.Log("HEVC proxy showed the CPU warning with hardware decoding disabled")
+	v.useProxy(false)
+	h.wait(func() bool { return v.proxy.restore == nil && v.controlsAvailable() })
+	if v.softwareDecodedPreview() != originalSoftwareDecode {
+		t.Fatal("return to original showed a stale CPU warning")
 	}
 	v.useProxy(true)
 	h.wait(func() bool { return v.proxy.restore == nil && v.controlsAvailable() })

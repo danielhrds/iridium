@@ -11,6 +11,7 @@ int host_wait_events(unsigned timeout_ms, int frame_pending);
 int host_try_frame(unsigned timeout_ms);
 int host_new_frame(void);
 void host_draw(void);
+void host_draw_cpu_decode_badge(int proxy);
 int host_present(void);
 unsigned host_close(void);
 int host_graphics_lost(void);
