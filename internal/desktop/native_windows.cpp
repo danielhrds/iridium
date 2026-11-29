@@ -7,7 +7,8 @@
 #include <dwmapi.h>
 #include <d3d11_4.h>
 #include <d3d10.h>
-#include <dxgi1_3.h>
+#include <dxgi1_4.h>
+#include <psapi.h>
 #include <atomic>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,7 @@ namespace {
 const wchar_t *window_class = L"VideoEditorD3D11";
 HWND window;
 ID3D11Device *device;
+IDXGIAdapter3 *cache_adapter;
 ID3D11DeviceContext *immediate;
 IDXGISwapChain *swapchain;
 constexpr UINT swapchain_flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
@@ -498,6 +500,28 @@ extern "C" void host_trim_graphics() {
     dxgi->Trim();
     dxgi->Release();
 }
+extern "C" int host_cache_usage(uint64_t *private_bytes, uint64_t *local_bytes) {
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&counters), sizeof(counters))) return 0;
+    *private_bytes = counters.PrivateUsage;
+    if (!local_bytes) return 1;
+    if (!device || graphics_lost) return 0;
+    if (!cache_adapter) {
+        IDXGIDevice *dxgi = nullptr;
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi)))) return 0;
+        IDXGIAdapter *adapter = nullptr;
+        const HRESULT result = dxgi->GetAdapter(&adapter);
+        dxgi->Release();
+        if (FAILED(result)) return 0;
+        const HRESULT query = adapter->QueryInterface(IID_PPV_ARGS(&cache_adapter));
+        adapter->Release();
+        if (FAILED(query)) return 0;
+    }
+    DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+    if (FAILED(cache_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local))) return 0;
+    *local_bytes = local.CurrentUsage;
+    return 1;
+}
 extern "C" int host_texture(int width, int height, const unsigned char *pixels) {
     if (graphics_lost) return 0;
     if (width < 1 || height < 1 || width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION) {
@@ -551,6 +575,7 @@ extern "C" unsigned host_close_graphics() {
     host_texture_release();
     if (immediate && device && device->GetDeviceRemovedReason() == S_OK) immediate->Flush();
     close_graphics_waits();
+    release(cache_adapter);
     release(backbuffer); release(swapchain); release(immediate);
     unsigned remaining = 0;
     if (device) { remaining = device->Release(); device = nullptr; }

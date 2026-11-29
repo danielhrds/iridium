@@ -22,6 +22,7 @@ import (
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
 	"video-editor/internal/project"
+	"video-editor/internal/source"
 )
 
 type projectAction C.project_picker_mode
@@ -36,6 +37,7 @@ const (
 type projectLoad struct {
 	document  project.Document
 	metadata  probe.Metadata
+	identity  string
 	segments  editing.Segments
 	selection rangeSelection
 	imported  []domain.ImportedAudio
@@ -194,6 +196,7 @@ func (p *projectLoad) inspect(ctx context.Context, ffprobe string) error {
 	if err != nil {
 		return err
 	}
+	p.identity, _ = source.FileIdentity(ctx, p.document.Source)
 	if p.metadata.Duration == nil || *p.metadata.Duration <= 0 {
 		return errors.New("project video has no usable duration")
 	}
@@ -363,7 +366,7 @@ func (v *Preview) updateProject() {
 }
 
 func (v *Preview) restoreProject(p *projectLoad) {
-	v.replaceSource(p.document.Source, &p.metadata)
+	v.replaceSource(p.document.Source, &p.metadata, p.identity)
 	video := p.document.Video
 	v.crop.applied, v.crop.turns, v.crop.flipH, v.crop.flipV = video.ApplyCrop, video.QuarterTurns, video.FlipH, video.FlipV
 	for _, stream := range p.metadata.Streams {

@@ -128,7 +128,7 @@ func TestTrimMissingMetadataReportsWhyPreparationCannotStart(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("old metadata worker did not close")
 	}
-	v.source = source.New(filepath.Join(t.TempDir(), "missing-ffprobe.exe"), nil)
+	v.source = source.New(filepath.Join(t.TempDir(), "missing-ffprobe.exe"), nil, nil)
 	v.source.Load(path)
 	if err := v.segments.list.Add(0, 3*time.Second, v.state.Duration); err != nil {
 		t.Fatal(err)

@@ -21,15 +21,23 @@ func (v *Preview) updateTimelineWaveforms(rows timelineAudioRows, span time.Dura
 		return
 	}
 	view := waveformView{start: u.viewport.start, span: span, source: u.audioGeneration, revision: u.revision, audioRevision: v.segments.list.AudioRevision(), first: rows.first, last: rows.last}
+	room := func() uint64 {
+		private, _, ok := timelineCacheUsage(false)
+		if !ok {
+			return 0
+		}
+		return cacheRoom(private, u.cacheSource.privateLimit)
+	}
 	if w.worker == nil {
 		w.worker = newWaveformWorker(v.options.FFmpegPath, func() { C.host_wake() })
 		w.cache = make(map[waveformKey]cachedWaveform, waveformCacheTiles)
 	}
 	if w.view == view {
-		w.collect(view.source)
+		w.collect(view.source, room)
 		return
 	}
 	w.view = view
+	w.media = u.cacheSource.key
 	tracks := u.audioTracks[rows.first:min(rows.last, rows.first+waveformViewTiles)]
 	level, indexes := waveformTileIndexes(&u.index, view.start, view.span, waveformViewTiles/len(tracks))
 	w.level = level
@@ -43,12 +51,12 @@ func (v *Preview) updateTimelineWaveforms(rows timelineAudioRows, span time.Dura
 			continue
 		}
 		for _, index := range indexes {
-			wanted = append(wanted, waveformRequest{key: waveformKey{stream: track.stream, level: level, index: index}, rate: track.rate, channels: track.channels})
+			wanted = append(wanted, waveformRequest{key: waveformKey{media: w.media, stream: track.stream, level: level, index: index}, rate: track.rate, channels: track.channels})
 		}
 	}
 	slices.SortFunc(wanted, func(a, b waveformRequest) int { return compareWaveformRequest(a, b.key) })
 	if slices.Equal(w.wanted, wanted) {
-		w.collect(view.source)
+		w.collect(view.source, room)
 		return
 	}
 	w.wanted = wanted
@@ -59,12 +67,16 @@ func (v *Preview) updateTimelineWaveforms(rows timelineAudioRows, span time.Dura
 			w.cache[request.key] = entry
 		}
 	}
-	w.collect(view.source)
+	w.collect(view.source, room)
 	missing := make([]waveformRequest, 0, len(wanted))
 	for _, request := range wanted {
 		if !w.cachedOrJoined(request.key) {
 			missing = append(missing, request)
 		}
+	}
+	if len(missing) != 0 && room() < uint64(waveformDecodeReserve) {
+		w.worker.stop()
+		return
 	}
 	w.worker.replace(waveformBatch{
 		source: view.source, path: u.audioPath, duration: v.selection.rangeValue.duration, requests: missing,
@@ -113,6 +125,9 @@ func (w *waveformControls) projectClip(clip editing.TimelineClip, rows timelineA
 	columnWidth := (x2 - x1) / float32(columns)
 	left := x1
 	for column := range columns {
+		if len(w.columns) == waveformMaxColumns {
+			return
+		}
 		from := start + time.Duration(float64(length)*float64(column)/float64(columns))
 		to := start + time.Duration(float64(length)*float64(column+1)/float64(columns))
 		if from >= end {
@@ -128,7 +143,7 @@ func (w *waveformControls) projectClip(clip editing.TimelineClip, rows timelineA
 			center := (float32(row) + .5) * rows.height
 			top := center - max(.5, waveformDisplayLevel(peak.High)*height)
 			bottom := center + max(.5, waveformDisplayLevel(peak.Low)*height)
-			w.columns = append(w.columns, waveformColumn{left: left, right: right, top: top, bottom: bottom})
+			w.addColumn(waveformColumn{left: left, right: right, top: top, bottom: bottom})
 		}
 		left = right
 	}

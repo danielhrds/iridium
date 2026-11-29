@@ -28,6 +28,7 @@ type timelineControls struct {
 	audioGeneration uint64
 	audioPath       string
 	audioTracks     []timelineAudioTrack
+	cacheSource     timelineCacheSource
 	audioAligned    bool
 	audioMonitor    int
 	previewAudio    previewAudioRevision
@@ -305,7 +306,7 @@ func (v *Preview) DrawTimeline() {
 	}
 	u.first, u.last = u.index.Visible(u.viewport.start, u.viewport.start+span)
 	u.slots = u.slots[:0]
-	if available && visible {
+	if available && visible && videoBottom > draw.ClipRectMin().Y && trackTop < draw.ClipRectMax().Y {
 		tileWidth := imgui.FrameHeight() * 4.5
 		u.slots = timelineThumbnailSlots(u.slots, &u.index, u.viewport.start, span, max(1, int(trackWidth/tileWidth)))
 	}

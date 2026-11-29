@@ -38,6 +38,7 @@ func (u *timelineControls) syncAudioTracks(state source.State) {
 		return
 	}
 	u.audioGeneration = state.Generation
+	u.cacheSource = inspectTimelineCacheSource(state)
 	u.audioPath = state.Path
 	u.audioTracks = u.audioTracks[:0]
 	u.audioAligned = true

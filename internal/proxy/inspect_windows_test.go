@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"video-editor/internal/probe"
+	"video-editor/internal/source"
 )
 
 func TestProxySourceIdentityTracksFileVersion(t *testing.T) {
 	dir := t.TempDir()
-	source := filepath.Join(dir, "source.mp4")
+	path := filepath.Join(dir, "source.mp4")
 	replacement := filepath.Join(dir, "replacement.mp4")
 	initialTime := time.Unix(1_700_000_000, 0)
 	write := func(path string, modified time.Time) {
@@ -27,29 +28,29 @@ func TestProxySourceIdentityTracksFileVersion(t *testing.T) {
 	}
 	identity := func(path string) string {
 		t.Helper()
-		id, err := sourceIdentity(context.Background(), path)
+		id, err := source.FileIdentity(context.Background(), path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
 
-	write(source, initialTime)
-	original := identity(source)
-	if identity(source) != original {
+	write(path, initialTime)
+	original := identity(path)
+	if identity(path) != original {
 		t.Fatal("reading file metadata changed the identity")
 	}
 	later := initialTime.Add(time.Hour)
-	write(source, later)
-	modified := identity(source)
+	write(path, later)
+	modified := identity(path)
 	if modified == original {
 		t.Fatal("a new modification date reused the identity")
 	}
 	write(replacement, later)
-	if err := os.Rename(replacement, source); err != nil {
+	if err := os.Rename(replacement, path); err != nil {
 		t.Fatal(err)
 	}
-	if identity(source) == modified {
+	if identity(path) == modified {
 		t.Fatal("a different file with the same path, size and modification time reused the identity")
 	}
 }

@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,31 +16,6 @@ import (
 
 	"video-editor/internal/probe"
 )
-
-func sourceIdentity(ctx context.Context, path string) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("proxy source must be a regular file")
-	}
-	var identity syscall.ByHandleFileInformation
-	if err := syscall.GetFileInformationByHandle(syscall.Handle(file.Fd()), &identity); err != nil {
-		return "", fmt.Errorf("identify proxy source: %w", err)
-	}
-	return fmt.Sprintf("%q|%08x:%08x%08x|%08x%08x|%08x%08x",
-		filepath.Clean(path), identity.VolumeSerialNumber, identity.FileIndexHigh, identity.FileIndexLow,
-		identity.FileSizeHigh, identity.FileSizeLow, identity.LastWriteTime.HighDateTime, identity.LastWriteTime.LowDateTime), nil
-}
 
 func inspectLines(ctx context.Context, tool, path string, args []string, visit func(string) error) error {
 	ctx, cancel := context.WithCancel(ctx)

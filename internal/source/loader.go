@@ -14,23 +14,25 @@ type State struct {
 	Path       string
 	Loading    bool
 	Metadata   probe.Metadata
+	Identity   string
 	Error      string
 }
 
 // Loader inspects one source at a time and retains only the latest request.
 // Published metadata is immutable; callers must not modify its slices or pointers.
 type Loader struct {
-	mu     sync.Mutex
-	state  State
-	cancel context.CancelFunc
-	closed bool
-	wake   chan struct{}
-	done   chan struct{}
-	notify func()
-	read   func(context.Context, string) (probe.Metadata, error)
+	mu       sync.Mutex
+	state    State
+	cancel   context.CancelFunc
+	closed   bool
+	wake     chan struct{}
+	done     chan struct{}
+	notify   func()
+	read     func(context.Context, string) (probe.Metadata, error)
+	identify func(context.Context, string) (string, error)
 }
 
-func New(ffprobe string, notify func()) *Loader {
+func New(ffprobe string, notify func(), identify func(context.Context, string) (string, error)) *Loader {
 	var executable string
 	return newLoader(func(ctx context.Context, path string) (probe.Metadata, error) {
 		if executable == "" {
@@ -41,11 +43,11 @@ func New(ffprobe string, notify func()) *Loader {
 			executable = binary.Path
 		}
 		return probe.Read(ctx, executable, path)
-	}, notify)
+	}, notify, identify)
 }
 
-func newLoader(read func(context.Context, string) (probe.Metadata, error), notify func()) *Loader {
-	l := &Loader{wake: make(chan struct{}, 1), done: make(chan struct{}), read: read, notify: notify}
+func newLoader(read func(context.Context, string) (probe.Metadata, error), notify func(), identify func(context.Context, string) (string, error)) *Loader {
+	l := &Loader{wake: make(chan struct{}, 1), done: make(chan struct{}), read: read, notify: notify, identify: identify}
 	go l.worker()
 	return l
 }
@@ -64,7 +66,7 @@ func (l *Loader) Load(path string) {
 	l.signal()
 }
 
-func (l *Loader) Use(path string, metadata probe.Metadata) {
+func (l *Loader) Use(path string, metadata probe.Metadata, identity string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
@@ -73,7 +75,7 @@ func (l *Loader) Use(path string, metadata probe.Metadata) {
 	if l.cancel != nil {
 		l.cancel()
 	}
-	l.state = State{Generation: l.state.Generation + 1, Path: path, Metadata: metadata}
+	l.state = State{Generation: l.state.Generation + 1, Path: path, Metadata: metadata, Identity: identity}
 }
 
 func (l *Loader) Snapshot() State {
@@ -127,6 +129,9 @@ func (l *Loader) worker() {
 		if err == nil {
 			s.Path = path
 			s.Metadata, err = l.read(ctx, path)
+			if err == nil && l.identify != nil {
+				s.Identity, _ = l.identify(ctx, path)
+			}
 		}
 		cancel()
 		s.Loading = false

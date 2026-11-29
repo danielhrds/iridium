@@ -56,6 +56,7 @@ func timelineThumbnailSlots(slots []thumbnailSlot, timeline *editing.Timeline, s
 }
 
 const thumbnailDebounce = 90 * time.Millisecond
+const thumbnailResultSlots = 2
 
 type thumbnailBatch struct {
 	ctx         context.Context
@@ -95,7 +96,7 @@ type thumbnailWorker struct {
 func newThumbnailWorker(ffmpegPath string, wake func()) *thumbnailWorker {
 	w := &thumbnailWorker{
 		requests: make(chan thumbnailBatch, 1),
-		results:  make(chan thumbnailResult, 2),
+		results:  make(chan thumbnailResult, thumbnailResultSlots),
 		done:     make(chan struct{}),
 	}
 	go w.run(ffmpegPath, wake)

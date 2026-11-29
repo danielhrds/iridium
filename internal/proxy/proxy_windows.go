@@ -15,6 +15,7 @@ import (
 	"video-editor/internal/ffmpeg"
 	"video-editor/internal/mediatools"
 	"video-editor/internal/probe"
+	"video-editor/internal/source"
 )
 
 const recipeVersion = 2
@@ -103,7 +104,7 @@ func Prepare(ctx context.Context, request Request) (Offer, error) {
 		return Offer{}, err
 	}
 	request.Tools = mediatools.Paths{FFmpeg: tool.Path, FFprobe: prober.Path}
-	id, err := sourceIdentity(ctx, request.Source.Path)
+	id, err := source.FileIdentity(ctx, request.Source.Path)
 	if err != nil {
 		return Offer{}, err
 	}
@@ -332,7 +333,7 @@ func Generate(ctx context.Context, offer Offer, updates func(ffmpeg.Progress)) (
 		return nil, err
 	}
 	defer lock.Close()
-	id, err := sourceIdentity(ctx, request.Source.Path)
+	id, err := source.FileIdentity(ctx, request.Source.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +452,7 @@ func Generate(ctx context.Context, offer Offer, updates func(ffmpeg.Progress)) (
 			return nil, errors.New("proxy audio stream layout changed")
 		}
 	}
-	id, err = sourceIdentity(ctx, request.Source.Path)
+	id, err = source.FileIdentity(ctx, request.Source.Path)
 	if err != nil {
 		return nil, err
 	}

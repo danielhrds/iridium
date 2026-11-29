@@ -83,8 +83,19 @@ func TestWaveformCacheReusesLevelsAndBoundsRetention(t *testing.T) {
 	w.worker = &waveformWorker{results: make(chan waveformResult, 1)}
 	stale := waveformKey{stream: 8}
 	w.worker.results <- waveformResult{source: 3, key: stale, tile: left}
-	w.collect(4)
+	w.collect(4, func() uint64 { return waveformCacheBytes })
 	if _, exists := w.cache[stale]; exists {
 		t.Fatal("a result from a previous source entered the cache")
+	}
+	w.worker.results <- waveformResult{source: 4, key: stale, tile: left}
+	w.collect(4, func() uint64 { return waveformCacheBytes })
+	if _, exists := w.cache[stale]; exists {
+		t.Fatal("an offscreen result entered the cache")
+	}
+	for range waveformMaxColumns + 1 {
+		w.addColumn(waveformColumn{})
+	}
+	if len(w.columns) != waveformMaxColumns || cap(w.columns) != waveformMaxColumns {
+		t.Fatal("waveform projection exceeded the byte capacity")
 	}
 }

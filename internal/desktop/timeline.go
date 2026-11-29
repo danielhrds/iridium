@@ -1,9 +1,15 @@
 package desktop
 
 import (
+	"crypto/sha256"
 	"math"
 	"time"
 )
+
+type timelineMediaKey struct {
+	identity   [sha256.Size]byte
+	generation uint64
+}
 
 type timelineViewport struct {
 	start time.Duration

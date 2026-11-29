@@ -22,7 +22,7 @@ func TestLatestSourceCancelsAndRejectsStaleResult(t *testing.T) {
 			<-release
 		}
 		return probe.Metadata{Path: path, Format: "mp4"}, nil
-	}, nil)
+	}, nil, nil)
 	defer func() {
 		select {
 		case <-release:
@@ -53,7 +53,7 @@ func TestInspectionFailureAndRecovery(t *testing.T) {
 			return probe.Metadata{}, errors.New("malformed source")
 		}
 		return probe.Metadata{Path: path, Streams: []probe.Stream{{Index: 0, Type: "video", Codec: "h264"}}}, nil
-	}, nil)
+	}, nil, nil)
 	defer func() { l.Close(); await(t, l.Done()) }()
 	l.Load("bad.mp4")
 	if s := waitState(t, l); s.Error != "malformed source" || len(s.Metadata.Streams) != 0 {
@@ -71,7 +71,7 @@ func TestCloseCancelsInspection(t *testing.T) {
 		close(started)
 		<-ctx.Done()
 		return probe.Metadata{}, ctx.Err()
-	}, nil)
+	}, nil, nil)
 	l.Load("slow.mp4")
 	await(t, started)
 	l.Close()

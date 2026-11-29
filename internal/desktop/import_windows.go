@@ -30,10 +30,10 @@ func (v *Preview) Open(path string) {
 
 func (v *Preview) openVideo(path string) {
 	v.cancelProject()
-	v.replaceSource(path, nil)
+	v.replaceSource(path, nil, "")
 }
 
-func (v *Preview) replaceSource(path string, metadata *probe.Metadata) {
+func (v *Preview) replaceSource(path string, metadata *probe.Metadata, identity string) {
 	if v.closing || path == "" || v.source == nil {
 		return
 	}
@@ -43,14 +43,14 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata) {
 	v.resetTrim()
 	v.resetEncode()
 	v.cancelFrameExport(true)
-	v.thumbnails.clear()
-	v.waveforms.clear()
+	v.thumbnails.reset()
+	v.waveforms.hide()
 	v.importedAudio.clear()
 	v.resetEditBaseline()
 	if metadata == nil {
 		v.source.Load(path)
 	} else {
-		v.source.Use(path, *metadata)
+		v.source.Use(path, *metadata, identity)
 	}
 	v.pendingPath = path
 	v.importError = ""

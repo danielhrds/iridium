@@ -116,7 +116,7 @@ func newPreview(options *VideoOptions) *Preview {
 			v.ensureQueue()
 		}
 		v.library = playback.NewLibrary(options.LibraryPath)
-		v.source = source.New(options.FFprobePath, func() { C.host_wake() })
+		v.source = source.New(options.FFprobePath, func() { C.host_wake() }, source.FileIdentity)
 		if options.MediaPath != "" {
 			v.Open(options.MediaPath)
 			v.startPending()

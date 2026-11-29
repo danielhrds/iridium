@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"time"
+	"unsafe"
 
 	"video-editor/internal/editing"
 	"video-editor/internal/ffmpeg"
@@ -14,9 +15,17 @@ import (
 )
 
 const (
-	waveformCacheTiles     = 512
-	waveformViewTiles      = waveformCacheTiles / 2
-	waveformBatchTiles     = 4
+	waveformCacheBytes = 5 << 20
+	waveformTileBytes  = int(unsafe.Sizeof(waveform.Tile{}))
+	waveformTileLimit  = 4 << 20
+	waveformCacheTiles = waveformTileLimit / waveformTileBytes
+	waveformViewTiles  = waveformCacheTiles / 2
+	waveformBatchTiles = 4
+	// Reserve space for both the current and growing backing slice, live
+	// decoded results, cache keys and the worker's bounded I/O buffers.
+	waveformColumnLimit    = (waveformCacheBytes - waveformTileLimit) / 4
+	waveformMaxColumns     = waveformColumnLimit / int(unsafe.Sizeof(waveformColumn{}))
+	waveformDecodeReserve  = 2 * waveformBatchTiles * waveformTileBytes
 	waveformDisplayFloorDB = -72
 )
 
@@ -29,6 +38,7 @@ func waveformDisplayLevel(sample int16) float32 {
 }
 
 type waveformKey struct {
+	media         timelineMediaKey
 	stream, level int
 	index         int64
 }
@@ -188,6 +198,7 @@ type cachedWaveform struct {
 type waveformControls struct {
 	worker       *waveformWorker
 	view         waveformView
+	media        timelineMediaKey
 	wanted       []waveformRequest
 	cache        map[waveformKey]cachedWaveform
 	tick         uint64
@@ -224,39 +235,49 @@ func (w *waveformControls) clear() {
 	w.columns = nil
 }
 
-func (w *waveformControls) collect(source uint64) {
+func (w *waveformControls) collect(source uint64, room func() uint64) {
+	var space uint64
+	var measured bool
 	for range cap(w.worker.results) {
 		select {
 		case result := <-w.worker.results:
-			if result.source != source {
+			if result.source != source || result.key.media != w.media {
 				continue
 			}
 			if _, exists := w.cache[result.key]; exists {
 				continue
 			}
-			used := w.tick
 			if _, wanted := slices.BinarySearchFunc(w.wanted, result.key, compareWaveformRequest); !wanted {
-				if len(w.cache) == waveformCacheTiles {
+				continue
+			}
+			if result.tile != nil {
+				if !measured {
+					space = room()
+					measured = true
+				}
+				if space < uint64(waveformTileBytes) {
+					w.worker.stop()
 					continue
 				}
-				used--
+				space -= uint64(waveformTileBytes)
 			}
-			w.store(result.key, result.tile, used)
+			w.store(result.key, result.tile, w.tick)
 		default:
 			return
 		}
 	}
 }
 
-func (w *waveformControls) store(key waveformKey, tile *waveform.Tile, used uint64) {
-	if len(w.cache) == waveformCacheTiles {
-		w.evict()
+func (w *waveformControls) store(key waveformKey, tile *waveform.Tile, used uint64) bool {
+	if _, exists := w.cache[key]; !exists && len(w.cache)*waveformTileBytes >= waveformTileLimit && !w.evict() {
+		return false
 	}
 	w.cache[key] = cachedWaveform{tile: tile, used: used}
 	if tile != nil {
 		w.dataRevision++
 		w.coarsest = max(w.coarsest, key.level)
 	}
+	return true
 }
 
 func (w *waveformControls) cachedOrJoined(key waveformKey) bool {
@@ -266,15 +287,14 @@ func (w *waveformControls) cachedOrJoined(key waveformKey) bool {
 	if key.level == 0 {
 		return false
 	}
-	child := waveformKey{stream: key.stream, level: key.level - 1, index: 2 * key.index}
+	child := waveformKey{media: key.media, stream: key.stream, level: key.level - 1, index: 2 * key.index}
 	left := w.cache[child].tile
 	child.index++
 	right := w.cache[child].tile
 	if left == nil || right == nil {
 		return false
 	}
-	w.store(key, waveform.Join(left, right), w.tick)
-	return true
+	return w.store(key, waveform.Join(left, right), w.tick)
 }
 
 func compareWaveformRequest(request waveformRequest, key waveformKey) int {
@@ -287,7 +307,7 @@ func compareWaveformRequest(request waveformRequest, key waveformKey) int {
 	return cmp.Compare(request.key.index, key.index)
 }
 
-func (w *waveformControls) evict() {
+func (w *waveformControls) evict() bool {
 	var oldest waveformKey
 	var age uint64 = w.tick
 	for key, entry := range w.cache {
@@ -295,7 +315,23 @@ func (w *waveformControls) evict() {
 			oldest, age = key, entry.used
 		}
 	}
+	if age == w.tick {
+		return false
+	}
 	delete(w.cache, oldest)
+	return true
+}
+
+func (w *waveformControls) addColumn(column waveformColumn) {
+	if len(w.columns) == waveformMaxColumns {
+		return
+	}
+	if len(w.columns) == cap(w.columns) {
+		grown := make([]waveformColumn, len(w.columns), min(waveformMaxColumns, max(256, 2*cap(w.columns))))
+		copy(grown, w.columns)
+		w.columns = grown
+	}
+	w.columns = append(w.columns, column)
 }
 
 func (w *waveformControls) peak(stream int, start, end time.Duration) (waveform.Peak, bool) {
@@ -306,7 +342,7 @@ func (w *waveformControls) peak(stream int, start, end time.Duration) (waveform.
 		index, offset := int64(start/span), start%span
 		length := min(end-start, span-offset)
 		for level := w.level; level <= w.coarsest; level++ {
-			tile := w.cache[waveformKey{stream: stream, level: level, index: index}].tile
+			tile := w.cache[waveformKey{media: w.media, stream: stream, level: level, index: index}].tile
 			if tile != nil {
 				step := (waveform.BaseSpan << level) / waveform.Bins
 				offset := start % (waveform.BaseSpan << level)
