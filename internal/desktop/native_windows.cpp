@@ -369,7 +369,7 @@ extern "C" int host_take_drop(char **path) {
     dropped_path.clear();
     return result;
 }
-extern "C" unsigned host_wait_timeout() { return !cloaked && ImGui::GetIO().WantTextInput ? 50 : INFINITE; }
+extern "C" unsigned host_wait_timeout() { return !minimized && !cloaked && ImGui::GetIO().WantTextInput ? 50 : INFINITE; }
 extern "C" uintptr_t host_context() { return (uintptr_t)ImGui::GetCurrentContext(); }
 extern "C" uintptr_t host_window_handle() { return (uintptr_t)window; }
 extern "C" const char *host_error() { return error_text; }

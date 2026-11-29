@@ -22,6 +22,42 @@ func TestMissingMpvDLL(t *testing.T) {
 	}
 }
 
+func TestTextInputWaitFollowsMinimize(t *testing.T) {
+	closeHost, err := openSmokeHost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := closeHost(); err != nil {
+			t.Error(err)
+		}
+	}()
+	smokeWindow(2, 0, 0)
+	smokeEvents(0)
+	imgui.CurrentIO().SetWantTextInput(true)
+	if timeout := smokeWaitTimeout(); timeout != 50 {
+		t.Fatalf("visible text input timeout = %d, want 50", timeout)
+	}
+
+	smokeWindow(1, 0, 0)
+	smokeEvents(0)
+	if !imgui.CurrentIO().WantTextInput() || smokeFrame() != 0 {
+		t.Fatal("minimized window did not retain the text input state")
+	}
+	if timeout := smokeWaitTimeout(); timeout != ^uint32(0) {
+		t.Fatalf("minimized text input timeout = %d, want INFINITE", timeout)
+	}
+
+	smokeWindow(2, 0, 0)
+	smokeEvents(0)
+	if frame := smokeFrame(); frame != 1 {
+		t.Fatalf("restored window is not drawable: %d", frame)
+	}
+	if timeout := smokeWaitTimeout(); timeout != 50 {
+		t.Fatalf("restored text input timeout = %d, want 50", timeout)
+	}
+}
+
 func TestWakeHandleInteger(t *testing.T) {
 	signal := smokeSignal()
 	if signal == 0 {

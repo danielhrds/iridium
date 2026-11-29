@@ -55,6 +55,7 @@ func openSmokeHost() (func() error, error) {
 	}
 	return close, nil
 }
+func smokeWaitTimeout() uint32       { return uint32(C.host_wait_timeout()) }
 func smokeEvents(timeout uint32) int { return int(C.host_events(C.uint(timeout))) }
 func smokeFrame() int                { return int(C.host_new_frame()) }
 func smokePresent() error {
