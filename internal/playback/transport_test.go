@@ -270,3 +270,35 @@ func TestStaleMoveCompletionCannotFinishNewerRequest(t *testing.T) {
 		t.Fatal("completion after close changed the final state")
 	}
 }
+
+func TestApproximateSeekPreemptsInFlightExactSeek(t *testing.T) {
+	var control transport
+	exactID := control.seek(5 * time.Second)
+	_, active := control.takeWithPreempt(true, true, false)
+	if active.id != exactID || active.approximate {
+		t.Fatalf("unexpected exact seek: %+v", active)
+	}
+	// Another exact seek does not preempt an in-flight exact seek.
+	secondExact := control.seek(6 * time.Second)
+	if control.readyWithPreempt(true, false, true) {
+		t.Fatal("exact seek unexpectedly preempted in-flight exact seek")
+	}
+	// Resuming timeline scrubbing with an approximate seek preempts the exact seek immediately.
+	approxID := control.seekWithPrecision(7*time.Second, true)
+	if approxID <= secondExact || !control.readyWithPreempt(true, false, true) {
+		t.Fatal("approximate seek was blocked behind in-flight exact seek")
+	}
+	_, next := control.takeWithPreempt(true, false, true)
+	if next.id != approxID || !next.approximate || next.position != 7*time.Second {
+		t.Fatalf("unexpected preempting seek: %+v", next)
+	}
+	// Late completion of the superseded exact seek must be ignored.
+	control.finishMove(exactID)
+	if moving, completed := control.status(); !moving || completed != 0 {
+		t.Fatalf("superseded exact seek completed active approximate seek: moving=%t completed=%d", moving, completed)
+	}
+	control.finishMove(approxID)
+	if moving, completed := control.status(); moving || completed != approxID {
+		t.Fatalf("approximate seek did not complete cleanly: moving=%t completed=%d", moving, completed)
+	}
+}

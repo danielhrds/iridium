@@ -143,6 +143,7 @@ func (v *Preview) stopForDeviceRecovery() {
 	v.clearSequencePlayback()
 	v.scrubbing, v.seekResume, v.seekFinish = false, false, 0
 	v.timeline.dragging = false
+	v.clearTimelineScrubRefine()
 	v.timeline.previewAudio, v.timeline.audioRequest = previewAudioRevision{}, 0
 	v.importedAudio.clear()
 	v.thumbnails.clear()

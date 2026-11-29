@@ -165,6 +165,10 @@ func (t *transport) step(direction int) uint64 {
 }
 
 func (t *transport) take(pauseReady, moveReady bool) (pauseRequest, moveRequest) {
+	return t.takeWithPreempt(pauseReady, moveReady, false)
+}
+
+func (t *transport) takeWithPreempt(pauseReady, moveReady, preemptSeek bool) (pauseRequest, moveRequest) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var pause pauseRequest
@@ -172,7 +176,8 @@ func (t *transport) take(pauseReady, moveReady bool) (pauseRequest, moveRequest)
 	if pauseReady {
 		pause, t.pause = t.pause, pauseRequest{}
 	}
-	if moveReady && t.active == 0 {
+	canPreempt := preemptSeek && t.active != 0 && t.move.kind == moveSeek && t.move.approximate
+	if (moveReady && t.active == 0) || canPreempt {
 		move, t.move = t.move, moveRequest{}
 		t.active = move.id
 	}
@@ -180,9 +185,14 @@ func (t *transport) take(pauseReady, moveReady bool) (pauseRequest, moveRequest)
 }
 
 func (t *transport) ready(pauseReady, moveReady bool) bool {
+	return t.readyWithPreempt(pauseReady, moveReady, false)
+}
+
+func (t *transport) readyWithPreempt(pauseReady, moveReady, preemptSeek bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return (pauseReady && t.pause.id != 0) || (moveReady && t.active == 0 && t.move.id != 0)
+	canPreempt := preemptSeek && t.active != 0 && t.move.kind == moveSeek && t.move.approximate
+	return (pauseReady && t.pause.id != 0) || (moveReady && t.active == 0 && t.move.id != 0) || canPreempt
 }
 
 func (t *transport) finishPause(id uint64) {

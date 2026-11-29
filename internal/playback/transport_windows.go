@@ -20,7 +20,8 @@ type transportWorker struct {
 }
 
 func (w *transportWorker) ready(p *Player, s State) bool {
-	return p.transport.ready(w.pause.id == 0, w.move.id == 0 && !s.Seeking)
+	preemptSeek := w.move.kind == moveSeek && !w.move.approximate
+	return p.transport.readyWithPreempt(w.pause.id == 0, w.move.id == 0 && !s.Seeking, preemptSeek)
 }
 
 func (w *transportWorker) update(p *Player, client *C.video_client, native *C.video_state, s *State) {
@@ -51,7 +52,8 @@ func (w *transportWorker) update(p *Player, client *C.video_client, native *C.vi
 			w.move = moveRequest{}
 		}
 	}
-	pause, move := p.transport.take(w.pause.id == 0, w.move.id == 0 && !s.Seeking)
+	preemptSeek := w.move.kind == moveSeek && !w.move.approximate
+	pause, move := p.transport.takeWithPreempt(w.pause.id == 0, w.move.id == 0 && !s.Seeking, preemptSeek)
 	setEnd := func(end time.Duration) bool {
 		value := "none"
 		if end > 0 {

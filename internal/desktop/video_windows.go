@@ -427,6 +427,7 @@ func (v *Preview) softwareDecodedPreview() bool {
 
 func (v *Preview) close() (err error) {
 	v.diagnostic.stop()
+	v.clearTimelineScrubRefine()
 	v.closing = true
 	v.resetProxySource()
 	if v.preferences != nil {

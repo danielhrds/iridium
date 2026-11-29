@@ -61,6 +61,8 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata, identity 
 	v.importError = ""
 	v.ready = false
 	v.scrubbing = false
+	v.timeline.dragging = false
+	v.clearTimelineScrubRefine()
 	v.seekResume = false
 	v.seekFinish = 0
 	v.clearSequencePlayback()
