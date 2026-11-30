@@ -1,0 +1,53 @@
+{
+  "fonts": [
+    {
+      "file": "internal/desktop/assets/fonts/DMSans-Regular.ttf",
+      "family": "DM Sans",
+      "license": "OFL-1.1",
+      "licenseFile": "third_party/licenses/dm-sans-OFL.txt",
+      "url": "https://raw.githubusercontent.com/googlefonts/dm-fonts/4412393b7d2de9fe7a92064c2dce9b5af5d7fd26/Sans/fonts/ttf/DMSans-Regular.ttf",
+      "sha256": "a95a338942aa357145427be7c963ff691f9fe859c3512d9c0483e1914d57a208"
+    },
+    {
+      "file": "internal/desktop/assets/fonts/DMSans-Medium.ttf",
+      "family": "DM Sans",
+      "license": "OFL-1.1",
+      "licenseFile": "third_party/licenses/dm-sans-OFL.txt",
+      "url": "https://raw.githubusercontent.com/googlefonts/dm-fonts/4412393b7d2de9fe7a92064c2dce9b5af5d7fd26/Sans/fonts/ttf/DMSans-Medium.ttf",
+      "sha256": "26af1a05d62906ffc3316ee6b4cbaf7ae86a1e607c5b9d89c64ec37f85063fbf"
+    },
+    {
+      "file": "internal/desktop/assets/fonts/DMSans-SemiBold.ttf",
+      "family": "DM Sans",
+      "license": "OFL-1.1",
+      "licenseFile": "third_party/licenses/dm-sans-OFL.txt",
+      "url": "https://raw.githubusercontent.com/googlefonts/dm-fonts/4412393b7d2de9fe7a92064c2dce9b5af5d7fd26/Sans/fonts/ttf/DMSans-SemiBold.ttf",
+      "sha256": "52897fabe96fa9dfe59b52681b57493f6bdce268ca3add5b82d701460ecc100d"
+    },
+    {
+      "file": "internal/desktop/assets/fonts/DMMono-Regular.ttf",
+      "family": "DM Mono",
+      "license": "OFL-1.1",
+      "licenseFile": "third_party/licenses/dm-mono-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/dmmono/DMMono-Regular.ttf",
+      "sha256": "55b4c98f123daebb3ed27947ba47b2af00554fc6284d639a540bcef5e6258ad2"
+    },
+    {
+      "file": "internal/desktop/assets/fonts/DMMono-Medium.ttf",
+      "family": "DM Mono",
+      "license": "OFL-1.1",
+      "licenseFile": "third_party/licenses/dm-mono-OFL.txt",
+      "url": "https://raw.githubusercontent.com/google/fonts/5026800714d07231937d92eb4cceabf06e05d74e/ofl/dmmono/DMMono-Medium.ttf",
+      "sha256": "fd327daf461db87b44a87def475d251bf03b997f7c07d9680592d75dbbfaad0b"
+    },
+    {
+      "file": "internal/desktop/assets/fonts/lucide.ttf",
+      "family": "Lucide",
+      "version": "1.84.0",
+      "license": "ISC",
+      "licenseFile": "third_party/licenses/lucide-LICENSE.txt",
+      "url": "https://github.com/lucide-icons/lucide/releases/download/1.84.0/lucide-font-1.84.0.zip",
+      "sha256": "caafe0b95511aaeda5a3ac4e386439a922820ccd0b579499b9af3196cb79d5a2"
+    }
+  ]
+}

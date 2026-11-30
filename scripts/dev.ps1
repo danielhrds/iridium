@@ -170,6 +170,12 @@ try {
         }
         if (-not (Test-Path -LiteralPath $runtimePath)) { throw 'Provide -MpvDLL with the pinned libmpv-2.dll path for the first build.' }
         if ((Get-FileHash -LiteralPath $runtimePath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $runtimePin.sha256) { throw 'Existing bin/libmpv-2.dll differs from the pinned runtime; it was preserved.' }
+        $windres = Join-Path $compilerDirectory 'windres.exe'
+        if (-not (Test-Path -LiteralPath $windres)) { throw 'Missing portable resource compiler: windres.exe' }
+        $rcPath = Join-Path $projectRoot 'cmd\video-editor\iridium.rc'
+        $sysoPath = Join-Path $projectRoot 'cmd\video-editor\iridium_windows_amd64.syso'
+        & $windres -O coff -i $rcPath -o $sysoPath
+        if ($LASTEXITCODE -ne 0) { throw "windres failed with exit code $LASTEXITCODE." }
         $outputPath = Join-Path $outputDirectory 'video-editor.exe'
         Invoke-Go -Arguments @(
             'build', '-mod=readonly', '-trimpath', '-ldflags=-s -w -H=windowsgui',

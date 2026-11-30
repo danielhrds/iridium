@@ -1,2 +1,3 @@
 /.cache/
 /bin/
+/cmd/video-editor/*.syso
