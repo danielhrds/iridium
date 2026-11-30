@@ -1,0 +1,25 @@
+FFmpeg and ffprobe — Third-Party Notice
+=======================================
+
+iridium invokes FFmpeg and ffprobe as external subprocesses for media probing,
+lossless stream-copy cuts and joins, re-encoding, hybrid export, PNG frame
+extraction, waveform generation, thumbnail extraction, and preview proxies.
+No FFmpeg source code or binaries are committed to this repository; users supply
+local `ffmpeg.exe` and `ffprobe.exe` binaries in `bin\`.
+
+Upstream project: https://ffmpeg.org/
+Copyright (c) 2000-2026 the FFmpeg developers.
+
+License
+-------
+FFmpeg is licensed under the GNU Lesser General Public License (LGPL) version 2.1
+or later, with optional components (including libx264 and libx265) under the GNU
+General Public License (GPL) version 2 or version 3.
+
+The development and benchmark build used with iridium is compiled with
+`--enable-gpl --enable-version3` (GPLv3), matching the repository root `LICENSE`
+(GNU General Public License v3.0).
+
+If you redistribute FFmpeg binaries alongside iridium, follow the FFmpeg License
+and Legal Considerations (https://ffmpeg.org/legal.html) and provide the exact
+corresponding source code and build configuration for the binaries you ship.

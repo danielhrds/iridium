@@ -96,6 +96,9 @@ The build writes `bin\iridium.exe` (and `bin\media-tools.exe`) and copies `libmp
 
 Run checks with `.\scripts\check.ps1 @tools` (use `-Quick` for formatting, vet and unit tests without media fixtures).
 
-## Third-party notices
+## License & third-party notices
 
-The UI embeds [DM Sans](https://fonts.google.com/specimen/DM+Sans) and [DM Mono](https://fonts.google.com/specimen/DM+Mono) (SIL Open Font License) and [Lucide](https://lucide.dev/) icons (ISC License). Licenses and third-party notices live in [`third_party/licenses/`](third_party/licenses/).
+iridium is licensed under the [GNU General Public License v3.0](LICENSE).
+
+- **Preview & media tooling:** `libmpv` (`client.h`/`render.h`/`render_d3d11.h` headers ISC, runtime GPLv2+/GPLv3) and `FFmpeg` / `ffprobe` (LGPLv2.1+ / GPLv3 when built with `libx264`/`libx265`). Binaries are not committed to this repository; see [`third_party/licenses/`](third_party/licenses/).
+- **UI & embedded assets:** [Dear ImGui](https://github.com/ocornut/imgui) (MIT), [cimgui-go](https://github.com/AllenDang/cimgui-go) (MIT), [DM Sans](https://fonts.google.com/specimen/DM+Sans) and [DM Mono](https://fonts.google.com/specimen/DM+Mono) (SIL OFL 1.1), and [Lucide](https://lucide.dev/) icons (ISC). Full texts live in [`third_party/licenses/`](third_party/licenses/).

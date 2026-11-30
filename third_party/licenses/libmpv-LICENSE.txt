@@ -1,0 +1,37 @@
+mpv / libmpv — Third-Party Notice
+=================================
+
+iridium uses libmpv (loaded dynamically at runtime from `bin\libmpv-2.dll`) and
+the mpv client/render C headers (`client.h`, `render.h`, `render_d3d11.h`) for
+D3D11 GPU-accelerated video preview. Neither the headers nor the DLL are
+committed to this repository; their pinned revisions and SHA-256 hashes are
+recorded in `scripts/mpv-inputs.json` and `internal/playback/runtime.json`.
+
+Upstream project: https://mpv.io/ (https://github.com/mpv-player/mpv)
+Pinned runtime version: v0.41.0-1227-ge471496c5 (commit e471496c56).
+
+Client API Headers License (ISC)
+--------------------------------
+Copyright (C) 2017 the mpv developers
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Runtime Library License
+-----------------------
+The mpv core is licensed under the GNU General Public License (GPL) version 2 or
+later by default (or LGPLv2.1+ when built with `-Dgpl=false`). The pinned Windows
+`libmpv-2.dll` runtime is linked against GPLv3 FFmpeg libraries and is therefore
+governed by GPLv3, matching the repository root `LICENSE`.
+
+If you redistribute `libmpv-2.dll` alongside iridium, comply with GPLv3 source
+availability requirements for the exact mpv and FFmpeg build distributed.

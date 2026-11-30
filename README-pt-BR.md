@@ -96,6 +96,9 @@ O build gera `bin\iridium.exe` (e `bin\media-tools.exe`) e copia `libmpv-2.dll` 
 
 Para rodar as verificações, execute `.\scripts\check.ps1 @tools` (use `-Quick` para formatação, vet e testes unitários sem fixtures de mídia).
 
-## Avisos de terceiros
+## Licença e avisos de terceiros
 
-A interface embute [DM Sans](https://fonts.google.com/specimen/DM+Sans) e [DM Mono](https://fonts.google.com/specimen/DM+Mono) (SIL Open Font License) e ícones [Lucide](https://lucide.dev/) (ISC License). Licenças e avisos de terceiros ficam em [`third_party/licenses/`](third_party/licenses/).
+O iridium é licenciado sob a [GNU General Public License v3.0](LICENSE).
+
+- **Preview e processamento de mídia:** `libmpv` (headers `client.h`/`render.h`/`render_d3d11.h` em ISC, runtime em GPLv2+/GPLv3) e `FFmpeg` / `ffprobe` (LGPLv2.1+ / GPLv3 quando compilado com `libx264`/`libx265`). Os binários não ficam versionados neste repositório; veja [`third_party/licenses/`](third_party/licenses/).
+- **Interface e recursos embutidos:** [Dear ImGui](https://github.com/ocornut/imgui) (MIT), [cimgui-go](https://github.com/AllenDang/cimgui-go) (MIT), [DM Sans](https://fonts.google.com/specimen/DM+Sans) e [DM Mono](https://fonts.google.com/specimen/DM+Mono) (SIL OFL 1.1) e ícones [Lucide](https://lucide.dev/) (ISC). Os textos completos ficam em [`third_party/licenses/`](third_party/licenses/).
