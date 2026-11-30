@@ -22,7 +22,7 @@ func TestSourceAudioDetachment(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	source, output, project, capture := filepath.Join(dir, "source.mkv"), filepath.Join(dir, "export.mkv"), filepath.Join(dir, "detached.veproj"), filepath.Join(dir, "preview.wav")
+	source, output, project, capture := filepath.Join(dir, "source.mkv"), filepath.Join(dir, "export.mkv"), filepath.Join(dir, "detached.irid"), filepath.Join(dir, "preview.wav")
 	writeTimelineAudioFixture(t, ctx, tools.FFmpeg, source)
 	if !t.Run("editor and export", func(t *testing.T) {
 		h := newPreviewHarness(t, source)

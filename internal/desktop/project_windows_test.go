@@ -22,7 +22,7 @@ func TestProjectReopenAndLocate(t *testing.T) {
 	}
 	require.Fixture(t, fixture)
 	dir := t.TempDir()
-	path := filepath.Join(dir, "edição com espaços.veproj")
+	path := filepath.Join(dir, "edição com espaços.irid")
 	original := filepath.Join(dir, "gravação.mp4")
 	moved := filepath.Join(dir, "vídeo movido.mp4")
 	data, err := os.ReadFile(fixture)

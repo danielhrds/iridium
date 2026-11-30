@@ -44,7 +44,7 @@ func TestSizeLimitEncoderNativeWorkflow(t *testing.T) {
 				t.Fatal("selecting maximum size silently changed the encoder")
 			}
 			if test.reopen {
-				path := filepath.Join(t.TempDir(), "gpu size limit.veproj")
+				path := filepath.Join(t.TempDir(), "gpu size limit.irid")
 				profile := e.profile
 				v.saveProject(path)
 				h.wait(func() bool { return v.project.task == nil })

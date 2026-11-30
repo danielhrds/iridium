@@ -105,7 +105,7 @@ func TestPreviewDPIScaling(t *testing.T) {
 		h.step()
 		scale := float32(dpi) / 96
 		style := imgui.CurrentStyle()
-		if style.FontScaleDpi() != scale || style.WindowPadding().X != float32(math.Trunc(float64(8*scale))) {
+		if style.FontScaleDpi() != scale || style.WindowPadding().X != float32(math.Trunc(float64(14*scale))) {
 			t.Fatalf("DPI %d did not scale fonts and widget spacing: font=%f padding=%v", dpi, style.FontScaleDpi(), style.WindowPadding())
 		}
 		if smokeDevice() != device || v.texture != texture || !v.state.Paused || v.state.Position != position || v.crop.area != (cropRect{80, 50, 240, 130}) {

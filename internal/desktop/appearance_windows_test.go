@@ -33,14 +33,7 @@ func TestAppearanceNativeRelaunchAndDPI(t *testing.T) {
 	var exportButton imgui.Vec2
 	h.after = func() {
 		fontSize = imgui.FontSize()
-		toolbar := imgui.InternalFindWindowByName("##editor toolbar")
-		if toolbar != nil && toolbar.CData != nil {
-			padding := imgui.CurrentStyle().WindowPadding()
-			exportButton = imgui.Vec2{
-				X: toolbar.Pos().X + toolbar.Size().X - padding.X - imgui.CalcTextSize("Export").X/2,
-				Y: toolbar.Pos().Y + toolbar.Size().Y/2,
-			}
-		}
+		exportButton = v.layout.exportButtonPos
 	}
 	visible := func(name string) bool {
 		window := imgui.InternalFindWindowByName(name)
@@ -49,7 +42,7 @@ func TestAppearanceNativeRelaunchAndDPI(t *testing.T) {
 	smokeDPI(96)
 	smokeWindow(0, 1200, 800)
 	h.wait(func() bool { return h.draws >= 3 && !v.layout.compact })
-	if v.appearance != want.Appearance || visible("Preview") || visible("Timeline") || visible("Properties") || !visible("Export queue") {
+	if v.appearance != want.Appearance || visible(winViewerID) || visible(winTimelineID) || visible(winInspectorID) || !visible(winQueueID) {
 		t.Fatal("startup did not apply saved panel visibility")
 	}
 	if imgui.CurrentStyle().FontScaleMain() != 1.5 || fontSize <= 0 {
@@ -67,17 +60,17 @@ func TestAppearanceNativeRelaunchAndDPI(t *testing.T) {
 	}
 	smokeWindow(0, 640, 440)
 	h.wait(func() bool { return v.layout.compact })
-	queue := imgui.InternalFindWindowByName("Export queue")
+	queue := imgui.InternalFindWindowByName(winQueueID)
 	viewport := imgui.MainViewport()
 	origin, work := viewport.WorkPos(), viewport.WorkSize()
 	position, size := queue.Pos(), queue.Size()
 	if position.X < origin.X || position.Y < origin.Y || position.X+size.X > origin.X+work.X || position.Y+size.Y > origin.Y+work.Y {
 		t.Fatalf("queue exceeded the compact workspace: queue=%v %v, workspace=%v %v", position, size, origin, work)
 	}
-	if visible("Properties") || !w.Snapshot().Config.Equal(want) || w.Snapshot().Revision != 0 {
+	if visible(winInspectorID) || !w.Snapshot().Config.Equal(want) || w.Snapshot().Revision != 0 {
 		t.Fatal("resize or DPI change altered the saved appearance")
 	}
-	// Use the actual toolbar with the queue hidden for this session.
+	// Use the actual top bar Export button with the queue hidden for this session.
 	v.queue.visible = false
 	mouse := newTimelineTestMouse(h)
 	mouse.position = exportButton
@@ -86,18 +79,19 @@ func TestAppearanceNativeRelaunchAndDPI(t *testing.T) {
 	h.step()
 	mouse.down = false
 	h.step()
-	if !visible("Properties") || !w.Snapshot().Config.Equal(want) {
-		t.Fatal("Export could not open hidden Properties without changing startup visibility")
+	if !visible(winExportID) || !w.Snapshot().Config.Equal(want) {
+		t.Fatal("Export could not open the Export window without changing startup visibility")
 	}
+	v.layout.showExport = false
 	v.restoreDefaultAppearance()
 	h.step()
 	want.Appearance = preferences.DefaultAppearance()
-	if !w.Snapshot().Config.Equal(want) || !visible("Preview") || !visible("Timeline") || visible("Properties") || visible("Export queue") {
+	if !w.Snapshot().Config.Equal(want) || !visible(winViewerID) || !visible(winTimelineID) || visible(winInspectorID) || visible(winQueueID) {
 		t.Fatal("appearance reset did not restore defaults independently")
 	}
 	if imgui.CurrentStyle().FontScaleMain() != 1 || math.Abs(float64(fontSize-fontBase)) > .5 {
 		t.Fatalf("appearance reset did not restore text size: %f", fontSize)
 	}
 	smokeWindow(0, 1200, 800)
-	h.wait(func() bool { return !v.layout.compact && visible("Properties") })
+	h.wait(func() bool { return !v.layout.compact && visible(winInspectorID) })
 }

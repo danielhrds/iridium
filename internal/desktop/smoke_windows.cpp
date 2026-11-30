@@ -14,7 +14,8 @@
 #include "imgui_internal.h"
 
 extern "C" int smoke_preview_bounds(float bounds[8]) {
-    ImGuiWindow *parent=ImGui::FindWindowByName("Preview");
+    ImGuiWindow *parent=ImGui::FindWindowByName("Viewer###viewer_window");
+    if (!parent) parent=ImGui::FindWindowByName("Preview");
     if (!parent) return 0;
     ImGuiID child=parent->GetID("##video image");
     for (ImGuiWindow *window : parent->DC.ChildWindows) {
@@ -288,4 +289,38 @@ extern "C" uint32_t smoke_pixel(int x,int y) {
     smoke_point point={x,y}; uint32_t pixel=0;
     smoke_pixels(0, &point, &pixel, 1);
     return pixel;
+}
+extern "C" int smoke_capture_backbuffer(unsigned char *rgba, int capacity_bytes, int *out_w, int *out_h) {
+    auto device=(ID3D11Device*)host_device();
+    if (!device) return 0;
+    ID3D11DeviceContext *context=nullptr; device->GetImmediateContext(&context);
+    ID3D11Texture2D *source=nullptr;
+    ID3D11RenderTargetView *view=nullptr; context->OMGetRenderTargets(1,&view,nullptr);
+    if (view) {
+        ID3D11Resource *resource=nullptr; view->GetResource(&resource); view->Release();
+        resource->QueryInterface(__uuidof(ID3D11Texture2D),(void**)&source); resource->Release();
+    }
+    if (!source) { context->Release(); return 0; }
+    D3D11_TEXTURE2D_DESC desc; source->GetDesc(&desc);
+    if (out_w) *out_w=(int)desc.Width;
+    if (out_h) *out_h=(int)desc.Height;
+    int need=(int)(desc.Width*desc.Height*4);
+    if (!rgba || capacity_bytes < need) { source->Release(); context->Release(); return need; }
+    desc.Usage=D3D11_USAGE_STAGING; desc.BindFlags=0; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D *staging=nullptr;
+    int ok=0;
+    if (SUCCEEDED(device->CreateTexture2D(&desc,nullptr,&staging))) {
+        context->CopyResource(staging,source);
+        D3D11_MAPPED_SUBRESOURCE mapped;
+        if (SUCCEEDED(context->Map(staging,0,D3D11_MAP_READ,0,&mapped))) {
+            for (UINT y=0; y<desc.Height; ++y) {
+                memcpy(rgba + y*desc.Width*4, (const char*)mapped.pData + y*mapped.RowPitch, desc.Width*4);
+            }
+            context->Unmap(staging,0);
+            ok=1;
+        }
+        staging->Release();
+    }
+    source->Release(); context->Release();
+    return ok;
 }

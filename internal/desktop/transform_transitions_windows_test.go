@@ -143,7 +143,7 @@ func TestPreviewTransformTransitions(t *testing.T) {
 	h.step()
 	layout := func() [6]imgui.Vec2 {
 		var bounds [6]imgui.Vec2
-		for i, name := range []string{"Preview", "Timeline", "Properties"} {
+		for i, name := range []string{winViewerID, winTimelineID, winInspectorID} {
 			window := imgui.InternalFindWindowByName(name)
 			if window == nil || window.CData == nil {
 				t.Fatalf("missing editor panel %s", name)

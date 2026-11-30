@@ -53,7 +53,7 @@ func TestCustomShortcutActionsAndFocus(t *testing.T) {
 	}
 	mouse := newTimelineTestMouse(h)
 	u := &v.timeline
-	mouse.position = imgui.Vec2{X: (u.rulerMin.X + u.rulerMax.X) / 2, Y: u.rulerMax.Y + imgui.FrameHeight()/2}
+	mouse.position = imgui.Vec2{X: (u.rulerMin.X + u.rulerMax.X) / 2, Y: (u.rulerMin.Y + u.rulerMax.Y) / 2}
 	h.step()
 	mouse.down = true
 	h.step()

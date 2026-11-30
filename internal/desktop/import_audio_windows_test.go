@@ -21,7 +21,7 @@ func TestImportedAudioPreviewAndProject(t *testing.T) {
 	defer cancel()
 	dir := t.TempDir()
 	video, audio := filepath.Join(dir, "video.mp4"), filepath.Join(dir, "faixa de áudio.wav")
-	project := filepath.Join(dir, "audio.veproj")
+	project := filepath.Join(dir, "audio.irid")
 	for _, fixture := range [][]string{
 		{"-f", "lavfi", "-i", "color=white:size=160x96:rate=30", "-t", "1.2", "-c:v", "libx264", video},
 		{"-f", "lavfi", "-i", `aevalsrc=if(lt(t\,0.25)\,0\,0.4)*sin(2*PI*440*t):s=48000`, "-t", "2.5", "-c:a", "pcm_s16le", audio},
@@ -40,6 +40,7 @@ func TestImportedAudioPreviewAndProject(t *testing.T) {
 	draft := *v.importedAudio.draft
 	draft.Offset = -250 * time.Millisecond
 	h.editor, h.capture = true, false
+	smokeWindow(0, 1280, 800)
 	h.step()
 	h.step()
 	if popup := imgui.InternalFindWindowByName("Place imported audio"); popup.CData == nil || popup.Size().X < imgui.FrameHeight()*20 {
@@ -93,7 +94,7 @@ func TestImportedAudioPreviewAndProject(t *testing.T) {
 	if restored := v.importedAudio.clips[0]; restored != draft || v.timelineDuration() != 2250*time.Millisecond {
 		t.Fatalf("wrong restored audio: %+v", restored)
 	}
-	testImportedAudioEditing(t, h, filepath.Join(dir, "edited.veproj"))
+	testImportedAudioEditing(t, h, filepath.Join(dir, "edited.irid"))
 }
 
 func testImportedAudioEditing(t *testing.T, h *transportHarness, project string) {
@@ -102,13 +103,14 @@ func testImportedAudioEditing(t *testing.T, h *transportHarness, project string)
 	v.seekTimelineAt(time.Second, false)
 	h.wait(func() bool { return !v.player.Moving() && !v.state.Seeking && v.state.Position == time.Second })
 	h.editor, h.capture = true, false
+	smokeWindow(0, 1280, 800)
 	h.step()
 	h.step()
 	mouse := newTimelineTestMouse(h)
 	x := func(at time.Duration) float32 {
 		return v.timeline.rulerMin.X + float32(float64(at)/float64(v.timeline.viewport.span(v.timelineDuration())))*(v.timeline.rulerMax.X-v.timeline.rulerMin.X)
 	}
-	y := v.timeline.rulerMax.Y + imgui.FrameHeight()*5.75
+	y := v.timeline.importedTop + v.timeline.importedRowH*0.5
 	drag := func(from, to time.Duration) {
 		t.Helper()
 		mouse.position = imgui.Vec2{X: x(from), Y: y}

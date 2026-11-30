@@ -79,7 +79,7 @@ func TestPreferencesNativeRelaunchAndProjectPriority(t *testing.T) {
 			t.Fatal(err)
 		}
 		v.crop.turns, v.crop.flipH = 1, true
-		projectPath := filepath.Join(t.TempDir(), "priority.veproj")
+		projectPath := filepath.Join(t.TempDir(), "priority.irid")
 		v.saveProject(projectPath)
 		h.wait(func() bool { return v.project.task == nil })
 		if v.project.path != projectPath {

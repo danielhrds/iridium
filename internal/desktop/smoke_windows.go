@@ -53,6 +53,10 @@ func openSmokeHost() (func() error, error) {
 		_ = close()
 		return nil, err
 	}
+	if err := loadEmbeddedFonts(); err != nil {
+		_ = close()
+		return nil, err
+	}
 	return close, nil
 }
 func smokeWaitTimeout() uint32       { return uint32(C.host_wait_timeout()) }
@@ -97,6 +101,18 @@ func smokePixels(video bool, points []image.Point) ([]uint32, error) {
 		return nil, errors.New("cannot read native D3D11 pixel samples")
 	}
 	return pixels, nil
+}
+func smokeCaptureBackbuffer() (*image.RGBA, error) {
+	var w, h C.int
+	need := int(C.smoke_capture_backbuffer(nil, 0, &w, &h))
+	if need <= 0 || w <= 0 || h <= 0 {
+		return nil, errors.New("backbuffer unavailable for capture")
+	}
+	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
+	if C.smoke_capture_backbuffer((*C.uchar)(unsafe.Pointer(&img.Pix[0])), C.int(len(img.Pix)), &w, &h) == 0 {
+		return nil, errors.New("failed to read backbuffer pixels")
+	}
+	return img, nil
 }
 func smokeDPI(dpi int)          { C.smoke_dpi(C.uint(dpi)) }
 func smokeMouse(x, y, down int) { C.smoke_mouse(C.int(x), C.int(y), C.int(down)) }

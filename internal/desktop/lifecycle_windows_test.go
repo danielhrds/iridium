@@ -383,7 +383,7 @@ func TestDeviceLossRestoresTransport(t *testing.T) {
 						t.Errorf("first restored frame: playhead %v, position %v, valid %t", playhead, v.state.Position, v.state.HasPosition)
 					}
 				}
-				if !v.controlsAvailable() || v.exit.needsBaseline || !v.state.Seekable || !v.state.HasDuration {
+				if !v.controlsAvailable() || v.exit.needsBaseline || !v.state.Seekable || !v.state.HasDuration || !v.selection.rangeValue.ready() {
 					return
 				}
 				const target = time.Second
@@ -474,7 +474,7 @@ func TestDeviceLossPreservesSessionIfReloadFails(t *testing.T) {
 		imgui.Begin("Preview")
 		v.Draw()
 		imgui.End()
-		if original == nil && v.controlsAvailable() && !v.exit.needsBaseline {
+		if original == nil && v.controlsAvailable() && !v.exit.needsBaseline && v.selection.rangeValue.ready() {
 			original = v.player
 			v.crop.flipV = true
 			smokeFailGraphics("Present")

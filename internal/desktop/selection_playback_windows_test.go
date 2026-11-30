@@ -69,7 +69,7 @@ func TestSelectionPlaybackFrameBoundaries(t *testing.T) {
 			h := newTransportHarness(t, video)
 			v := h.v
 			h.wait(func() bool {
-				return v.controlsAvailable() && v.state.Seekable && v.state.HasDuration && !v.state.Paused
+				return v.controlsAvailable() && v.state.Seekable && v.state.HasDuration && v.selection.rangeValue.ready() && !v.state.Paused
 			})
 			v.player.SetPaused(true)
 			h.wait(func() bool { return v.state.Paused })

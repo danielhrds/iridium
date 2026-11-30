@@ -36,7 +36,7 @@ func TestSteppedFrameComposition(t *testing.T) {
 	h := newTransportHarness(t, video)
 	h.capture = true
 	v := h.v
-	h.wait(func() bool { return v.controlsAvailable() && !v.state.Paused })
+	h.wait(func() bool { return v.controlsAvailable() && v.selection.rangeValue.ready() && !v.state.Paused })
 	v.player.SetPaused(true)
 	h.wait(func() bool { return v.state.Paused })
 	compare := func(frame int) {
