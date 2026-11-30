@@ -12,6 +12,11 @@ import (
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/domain"
+	"video-editor/internal/exportfile"
+	"video-editor/internal/exportqueue"
+	"video-editor/internal/preferences"
+	"video-editor/internal/project"
 )
 
 func TestIridiumThemeDynamicFontsAndDeviceLoss(t *testing.T) {
@@ -286,4 +291,210 @@ func TestIridiumMainScreenLayoutAndCapture(t *testing.T) {
 		saveCapture("iridium_main_1920x1080.png")
 		smokeWindow(0, 1440, 900)
 	}
+}
+
+func TestIridiumModalsAndCapture(t *testing.T) {
+	media := os.Getenv("VIDEO_EDITOR_CAPTURE_MEDIA")
+	if media == "" {
+		media = os.Getenv("VIDEO_EDITOR_SMOKE_VIDEO")
+	}
+	captureDir := os.Getenv("VIDEO_EDITOR_MODAL_CAPTURE_DIR")
+
+	prefsPath := filepath.Join(t.TempDir(), "settings.json")
+	prefsWorker := nativePreferences(t, prefsPath)
+	cfg := preferences.Defaults()
+	ytExport := preferences.Defaults().Export
+	ytExport.Mode = domain.Reencode
+	ytExport.FPS = 60
+	mkvExport := preferences.Defaults().Export
+	mkvExport.Mode = domain.StreamCopy
+	mkvExport.Container = domain.MKV
+	cfg.Profiles = []preferences.ExportProfile{
+		{Name: "YouTube 1080p60", Export: ytExport, Collision: exportfile.Rename},
+		{Name: "Fast Lossless MKV", Export: mkvExport, Collision: exportfile.Ask},
+	}
+	if !prefsWorker.Submit(cfg) {
+		t.Fatal("failed to seed sample export profiles")
+	}
+
+	opts := VideoOptions{
+		MediaPath:   media,
+		FFmpegPath:  os.Getenv("VIDEO_EDITOR_FFMPEG_PATH"),
+		FFprobePath: os.Getenv("VIDEO_EDITOR_FFPROBE_PATH"),
+		QueuePath:   filepath.Join(t.TempDir(), "queue.json"),
+		preferences: prefsWorker,
+	}
+	h := newPreviewHarnessOptions(t, opts)
+	h.editor = true
+	v := h.v
+	v.project.startPaused = true
+
+	smokeDPI(96)
+	smokeWindow(0, 1440, 900)
+
+	if media != "" {
+		h.wait(func() bool {
+			return v.controlsAvailable() && v.selection.rangeValue.ready() && !v.Source().Loading && v.frames > 0
+		})
+	} else {
+		h.wait(func() bool { return h.draws >= 4 })
+	}
+
+	saveCapture := func(filename string) {
+		if captureDir == "" {
+			return
+		}
+		if err := os.MkdirAll(captureDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		var captured *image.RGBA
+		var capErr error
+		h.afterDraw = func() {
+			captured, capErr = smokeCaptureBackbuffer()
+		}
+		h.step()
+		h.afterDraw = nil
+		if capErr != nil {
+			t.Fatal(capErr)
+		}
+		f, err := os.Create(filepath.Join(captureDir, filename))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, captured); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	visible := func(name string) bool {
+		w := imgui.InternalFindWindowByName(name)
+		return w != nil && w.CData != nil && w.Active()
+	}
+
+	// 1. Export modal — Precise mode with active crop (Lossless & Hybrid shown blocked at 55% alpha).
+	v.setExportMode(domain.Reencode)
+	v.crop.applied = true
+	if media != "" && v.selection.rangeValue.duration >= 3*time.Second {
+		dur := v.selection.rangeValue.duration
+		_ = v.segments.list.Add(dur*15/100, dur*55/100, dur)
+		_ = v.segments.list.Add(dur*65/100, dur*90/100, dur)
+		v.segments.selected = 0
+		v.syncTimeline()
+	}
+	v.layout.showExport, v.layout.focusExport = true, true
+	for range 4 {
+		h.step()
+	}
+	if !visible(winExportID) {
+		t.Fatal("Export modal did not open")
+	}
+	if v.encoding.mode != domain.Reencode {
+		t.Fatalf("unexpected export mode: %v", v.encoding.mode)
+	}
+	saveCapture("export_precise.png")
+
+	// 2. Export modal — Lossless mode with keyframe alignment bar.
+	v.crop.applied = false
+	v.setExportMode(domain.StreamCopy)
+	if media != "" && v.selection.rangeValue.duration >= 3*time.Second {
+		v.analyzeCuts()
+		h.wait(func() bool {
+			return v.cuts.worker != nil && !v.cuts.worker.Snapshot().Loading
+		})
+	}
+	for range 4 {
+		h.step()
+	}
+	if v.encoding.mode != domain.StreamCopy {
+		t.Fatalf("expected StreamCopy mode without auto-switching, got %v", v.encoding.mode)
+	}
+	saveCapture("export_lossless.png")
+	v.layout.showExport = false
+
+	// 3. Dockable Export Queue window with realistic jobs + selected details.
+	m := v.ensureQueue()
+	h.wait(func() bool { return m.Snapshot().Loaded })
+	if media != "" {
+		v.setExportMode(domain.Reencode)
+		v.encoding.fps = 60
+		if req, err := v.encodeRequest(true); err == nil {
+			out1 := filepath.Join(t.TempDir(), "gameplay_highlight_1080p60.mp4")
+			if id, err := m.Add(exportqueue.Input{Request: req, Profile: v.encoding.profile, Destination: out1, Collision: exportfile.Rename}); err == nil {
+				v.selectQueueJob(id)
+			}
+			v.encoding.fps = 0
+			v.cuts.format = domain.MKV
+			if req2, err := v.encodeRequest(true); err == nil {
+				out2 := filepath.Join(t.TempDir(), "raw_cut_archive.mkv")
+				_, _ = m.Add(exportqueue.Input{Request: req2, Profile: v.encoding.profile, Destination: out2, Collision: exportfile.Ask})
+			}
+		}
+	}
+	v.queue.visible = true
+	for range 4 {
+		h.step()
+	}
+	if !visible(winQueueID) {
+		t.Fatal("Export queue window did not open")
+	}
+	saveCapture("export_queue.png")
+	v.queue.visible = false
+
+	// 4. Unified Preferences modal (Export, Profiles, Shortcuts with conflict, Appearance).
+	v.openPreferencesTab(prefsTabExport)
+	for range 3 {
+		h.step()
+	}
+	if !v.shortcutInputBlocked() {
+		t.Fatal("Preferences modal did not block global shortcuts")
+	}
+	saveCapture("prefs_export.png")
+
+	v.layout.prefsTab = prefsTabProfiles
+	for range 3 {
+		h.step()
+	}
+	saveCapture("prefs_profiles.png")
+
+	v.openPreferencesTab(prefsTabShortcuts)
+	for range 3 {
+		h.step()
+	}
+	// Trigger a duplicate shortcut conflict to verify Warn border + banner.
+	v.shortcuts.draft.Split.Primary = v.shortcuts.draft.PlayPause.Primary
+	v.shortcuts.validateDraft()
+	if v.shortcuts.errorText == "" {
+		t.Fatal("expected shortcut conflict validation error")
+	}
+	for range 3 {
+		h.step()
+	}
+	saveCapture("prefs_shortcuts_conflict.png")
+
+	v.layout.prefsTab = prefsTabAppearance
+	for range 3 {
+		h.step()
+	}
+	saveCapture("prefs_appearance.png")
+
+	// Close Preferences cleanly.
+	v.layout.prefsOpen = false
+	for range 2 {
+		h.step()
+	}
+
+	// 5. Themed Exit confirmation dialog.
+	baseline := project.Document{Source: "baseline.mp4"}
+	v.exit.baseline = &baseline
+	v.exit.needsBaseline = false
+	v.exit.requested = true
+	h.after = func() {
+		v.drawExitPrompt()
+	}
+	for range 3 {
+		h.step()
+	}
+	saveCapture("dialog_exit.png")
+	h.after = nil
 }

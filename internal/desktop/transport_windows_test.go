@@ -102,7 +102,7 @@ func (h *transportHarness) step() {
 		h.v.DrawEditor()
 	} else {
 		imgui.SetNextWindowPos(imgui.Vec2{})
-		imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 500})
+		imgui.SetNextWindowSize(imgui.Vec2{X: 700, Y: 600})
 		imgui.BeginV("Preview", nil, imgui.WindowFlagsNoDecoration)
 		h.v.DrawTransport()
 		h.sliderMin, h.sliderMax = imgui.ItemRectMin(), imgui.ItemRectMax()
