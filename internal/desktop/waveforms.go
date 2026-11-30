@@ -37,6 +37,21 @@ func waveformDisplayLevel(sample int16) float32 {
 	return float32(max(0, 1-db/waveformDisplayFloorDB))
 }
 
+func waveformDisplayLevelU16(sample uint16) float32 {
+	if sample == 0 {
+		return 0
+	}
+	db := 20 * math.Log10(float64(sample)/32768)
+	return float32(max(0, 1-db/waveformDisplayFloorDB))
+}
+
+// waveformBatchRect matches host_wave_rect in native_windows.h (20 bytes) so
+// all waveform columns render in a single cgo call via ImDrawList::PrimRectUV.
+type waveformBatchRect struct {
+	X0, Y0, X1, Y1 float32
+	Col            uint32
+}
+
 type waveformKey struct {
 	media         timelineMediaKey
 	stream, level int
@@ -207,16 +222,20 @@ type waveformControls struct {
 	dataRevision uint64
 	geometry     waveformGeometry
 	columns      []waveformColumn
+	batch        []waveformBatchRect
 }
 
 type waveformGeometry struct {
-	view             waveformView
-	width, rowHeight float32
-	dataRevision     uint64
+	view                     waveformView
+	width, rowHeight, rowGap float32
+	scale                    float32
+	dataRevision             uint64
 }
 
 type waveformColumn struct {
 	left, right, top, bottom float32
+	rmsTop, rmsBottom        float32
+	peakCol, rmsCol          uint32
 }
 
 func (w *waveformControls) hide() {
@@ -233,6 +252,7 @@ func (w *waveformControls) clear() {
 	w.coarsest = 0
 	w.geometry = waveformGeometry{}
 	w.columns = nil
+	w.batch = nil
 }
 
 func (w *waveformControls) collect(source uint64, room func() uint64) {
@@ -269,7 +289,7 @@ func (w *waveformControls) collect(source uint64, room func() uint64) {
 }
 
 func (w *waveformControls) store(key waveformKey, tile *waveform.Tile, used uint64) bool {
-	if _, exists := w.cache[key]; !exists && len(w.cache)*waveformTileBytes >= waveformTileLimit && !w.evict() {
+	if _, exists := w.cache[key]; !exists && len(w.cache) >= waveformCacheTiles && !w.evict() {
 		return false
 	}
 	w.cache[key] = cachedWaveform{tile: tile, used: used}
@@ -346,8 +366,12 @@ func (w *waveformControls) peak(stream int, start, end time.Duration) (waveform.
 			if tile != nil {
 				step := (waveform.BaseSpan << level) / waveform.Bins
 				offset := start % (waveform.BaseSpan << level)
-				peak = peak.Merge(tile.Range(int(offset/step), int((offset+length-1)/step)+1))
-				found = true
+				part := tile.Range(int(offset/step), int((offset+length-1)/step)+1)
+				if !found {
+					peak, found = part, true
+				} else {
+					peak = peak.Merge(part)
+				}
 				break
 			}
 			index /= 2

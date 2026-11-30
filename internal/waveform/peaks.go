@@ -1,16 +1,34 @@
 package waveform
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 const (
 	Bins     = 1024
 	BaseSpan = 16 * time.Second
 )
 
-type Peak struct{ Low, High int16 }
+type Peak struct {
+	Low, High int16
+	RMS       uint16
+}
+
+func mergeRMS(a, b uint16) uint16 {
+	if a == 0 && b == 0 {
+		return 0
+	}
+	fa, fb := float64(a), float64(b)
+	return uint16(math.Round(math.Sqrt(0.5 * (fa*fa + fb*fb))))
+}
 
 func (p Peak) Merge(other Peak) Peak {
-	return Peak{Low: min(p.Low, other.Low), High: max(p.High, other.High)}
+	return Peak{
+		Low:  min(p.Low, other.Low),
+		High: max(p.High, other.High),
+		RMS:  mergeRMS(p.RMS, other.RMS),
+	}
 }
 
 type Tile [2 * Bins]Peak
@@ -18,6 +36,19 @@ type Tile [2 * Bins]Peak
 func (t *Tile) Add(bin int, sample int16) {
 	p := &t[Bins+bin]
 	p.Low, p.High = min(p.Low, sample), max(p.High, sample)
+	mag := int32(sample)
+	if mag < 0 {
+		mag = -mag
+	}
+	// Fallback RMS approximation when callers push raw samples without SetRMS.
+	est := uint16(mag * 62 / 100)
+	if est > p.RMS {
+		p.RMS = est
+	}
+}
+
+func (t *Tile) SetRMS(bin int, rms uint16) {
+	t[Bins+bin].RMS = rms
 }
 
 func (t *Tile) Build() {
@@ -39,14 +70,23 @@ func Join(left, right *Tile) *Tile {
 
 func (t *Tile) Range(from, to int) Peak {
 	var peak Peak
+	have := false
 	for from, to = from+Bins, to+Bins; from < to; from, to = from/2, to/2 {
 		if from&1 != 0 {
-			peak = peak.Merge(t[from])
+			if !have {
+				peak, have = t[from], true
+			} else {
+				peak = peak.Merge(t[from])
+			}
 			from++
 		}
 		if to&1 != 0 {
 			to--
-			peak = peak.Merge(t[to])
+			if !have {
+				peak, have = t[to], true
+			} else {
+				peak = peak.Merge(t[to])
+			}
 		}
 	}
 	return peak

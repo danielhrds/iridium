@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os/exec"
 	"strconv"
 	"time"
@@ -35,9 +36,7 @@ func ReadWaveform(ctx context.Context, executable, path string, stream, rate, ch
 	if reducer.partial || reducer.channel != 0 {
 		return nil, io.ErrUnexpectedEOF
 	}
-	for index := range reducer.tiles {
-		reducer.tiles[index].Build()
-	}
+	reducer.finish()
 	return reducer.tiles, nil
 }
 
@@ -48,6 +47,8 @@ type waveformReducer struct {
 	channels       int
 	channel        int
 	tile, bin      int
+	binSumSq       uint64
+	binSamples     uint64
 	lowByte        byte
 	partial        bool
 }
@@ -67,6 +68,24 @@ func newWaveformReducer(framesPerTile int64, channels, count int) *waveformReduc
 
 func (r *waveformReducer) binEnd() int64 {
 	return (int64(r.bin+1)*r.framesPerTile + waveform.Bins - 1) / waveform.Bins
+}
+
+func (r *waveformReducer) flushBin() {
+	if r.tile < len(r.tiles) && r.binSamples > 0 {
+		rms := math.Sqrt(float64(r.binSumSq) / float64(r.binSamples))
+		if rms > 32768 {
+			rms = 32768
+		}
+		r.tiles[r.tile].SetRMS(r.bin, uint16(math.Round(rms)))
+	}
+	r.binSumSq, r.binSamples = 0, 0
+}
+
+func (r *waveformReducer) finish() {
+	r.flushBin()
+	for index := range r.tiles {
+		r.tiles[index].Build()
+	}
 }
 
 func (r *waveformReducer) Write(data []byte) (int, error) {
@@ -89,11 +108,17 @@ func (r *waveformReducer) add(sample int16) {
 	if r.tile == len(r.tiles) {
 		return
 	}
-	for r.frame >= r.nextBin && r.bin < waveform.Bins-1 {
-		r.bin++
-		r.nextBin = r.binEnd()
+	if r.frame >= r.nextBin && r.bin < waveform.Bins-1 {
+		r.flushBin()
+		for r.frame >= r.nextBin && r.bin < waveform.Bins-1 {
+			r.bin++
+			r.nextBin = r.binEnd()
+		}
 	}
 	r.tiles[r.tile].Add(r.bin, sample)
+	v := int64(sample)
+	r.binSumSq += uint64(v * v)
+	r.binSamples++
 	r.channel++
 	if r.channel != r.channels {
 		return
@@ -101,6 +126,7 @@ func (r *waveformReducer) add(sample int16) {
 	r.channel = 0
 	r.frame++
 	if r.frame == r.framesPerTile {
+		r.flushBin()
 		r.tile++
 		r.frame, r.bin = 0, 0
 		r.nextBin = r.binEnd()

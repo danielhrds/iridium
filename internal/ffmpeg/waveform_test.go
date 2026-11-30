@@ -25,20 +25,21 @@ func TestWaveformReducerPreservesChannelPeaksAcrossChunks(t *testing.T) {
 		}
 		data = data[n:]
 	}
-	for _, tile := range reducer.tiles {
-		tile.Build()
-	}
+	reducer.finish()
 	for _, test := range []struct {
 		tile, from, to int
-		want           waveform.Peak
+		wantLow        int16
+		wantHigh       int16
+		wantMinRMS     uint16
 	}{
-		{0, 0, 1, waveform.Peak{Low: -26000, High: 30000}},
-		{0, 1, 2, waveform.Peak{High: 12000}},
-		{0, 0, waveform.Bins, waveform.Peak{Low: -26000, High: 30000}},
-		{1, 0, 1, waveform.Peak{Low: -9000}},
+		{0, 0, 1, -26000, 30000, 19000}, // sqrt((0+0+30000^2+26000^2)/4) = 19849
+		{0, 1, 2, 0, 12000, 8000},       // sqrt((12000^2+0)/2) = 8485
+		{0, 0, waveform.Bins, -26000, 30000, 500},
+		{1, 0, 1, -9000, 0, 4000}, // sqrt((0+0+0+9000^2)/4) = 4500
 	} {
-		if got := reducer.tiles[test.tile].Range(test.from, test.to); got != test.want {
-			t.Fatalf("tile %d bins [%d,%d): got %+v, want %+v", test.tile, test.from, test.to, got, test.want)
+		got := reducer.tiles[test.tile].Range(test.from, test.to)
+		if got.Low != test.wantLow || got.High != test.wantHigh || got.RMS < test.wantMinRMS {
+			t.Fatalf("tile %d bins [%d,%d): got %+v, want Low=%d High=%d RMS>=%d", test.tile, test.from, test.to, got, test.wantLow, test.wantHigh, test.wantMinRMS)
 		}
 	}
 }
