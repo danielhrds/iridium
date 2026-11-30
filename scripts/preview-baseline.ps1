@@ -90,7 +90,7 @@ $manifest=[ordered]@{
     schema=3;quick=[bool]$Quick;p0=[bool]$P0;mixed=[bool]$Mixed;skipExport=[bool]$SkipExport;reopenCycles=$ReopenCycles;repeats=$Repeats;logicalProcessors=$logical
     original=[ordered]@{path=$inputPath;sha256=$originalHash}
     diagnostic=[ordered]@{path=$binary;sha256=(Hash $binary);tags=@('native_smoke','preview_baseline');optimized=$true}
-    release=if(Test-Path -LiteralPath (Join-Path $root 'bin/video-editor.exe')){[ordered]@{path='bin/video-editor.exe';sha256=(Hash (Join-Path $root 'bin/video-editor.exe'))}}else{$null}
+    release=if(Test-Path -LiteralPath (Join-Path $root 'bin/iridium.exe')){[ordered]@{path='bin/iridium.exe';sha256=(Hash (Join-Path $root 'bin/iridium.exe'))}}else{$null}
     dependencies=@(@('mpv',$dll),@('ffmpeg',$ffmpegPath),@('ffprobe',$ffprobePath)) | ForEach-Object { [ordered]@{name=$_[0];path=$_[1];sha256=(Hash $_[1])} }
     fixtureArguments=$fixtureArguments;sources=$sources
     os=(Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber)

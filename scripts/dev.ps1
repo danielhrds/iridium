@@ -176,7 +176,7 @@ try {
         $sysoPath = Join-Path $projectRoot 'cmd\video-editor\iridium_windows_amd64.syso'
         & $windres -O coff -i $rcPath -o $sysoPath
         if ($LASTEXITCODE -ne 0) { throw "windres failed with exit code $LASTEXITCODE." }
-        $outputPath = Join-Path $outputDirectory 'video-editor.exe'
+        $outputPath = Join-Path $outputDirectory 'iridium.exe'
         Invoke-Go -Arguments @(
             'build', '-mod=readonly', '-trimpath', '-ldflags=-s -w -H=windowsgui',
             '-o', $outputPath, './cmd/video-editor'

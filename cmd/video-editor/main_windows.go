@@ -20,7 +20,7 @@ func main() {
 	shortcut := flag.String(sendto.FlagName, "", "Windows Send To shortcut")
 	flag.Parse()
 	if *shortcut == "" && flag.NArg() > 1 {
-		exit(errors.New("usage: video-editor [options] [video]"), 2)
+		exit(errors.New("usage: iridium [options] [video]"), 2)
 	}
 	options := desktop.VideoOptions{LibraryPath: *library, FFprobePath: *ffprobe, FFmpegPath: *ffmpeg, ThumbnailCacheCapacity: *thumbnailCache}
 	queuePath, err := exportqueue.DefaultStorePath()
