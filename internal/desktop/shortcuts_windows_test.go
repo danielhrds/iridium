@@ -47,7 +47,8 @@ func TestCustomShortcutActionsAndFocus(t *testing.T) {
 	b.Delete = shortcuts.Binding{Primary: shortcuts.Chord{Key: "D", Ctrl: true}}
 	b.Undo.Primary, b.Redo.Primary = shortcuts.Chord{Key: "U", Ctrl: true}, shortcuts.Chord{Key: "R", Ctrl: true}
 	b.PlayPause.Primary = shortcuts.Chord{Key: "P", Ctrl: true}
-	b.PreviousFrame.Primary, b.NextFrame.Primary = shortcuts.Chord{Key: "Left", Ctrl: true}, shortcuts.Chord{Key: "Right", Ctrl: true}
+	b.PreviousFrame = shortcuts.Binding{Primary: shortcuts.Chord{Key: "Left", Ctrl: true}}
+	b.NextFrame = shortcuts.Binding{Primary: shortcuts.Chord{Key: "Right", Ctrl: true}}
 	if err := v.setShortcuts(b, false); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +73,7 @@ func TestCustomShortcutActionsAndFocus(t *testing.T) {
 	}
 	h.wait(func() bool { return !v.player.Moving() && !v.state.Seeking })
 	completed := v.state.CompletedMove
-	for _, key := range []imgui.Key{imgui.KeyS, imgui.KeyBackspace, imgui.KeyDelete, imgui.KeySpace, imgui.KeyComma, imgui.KeyPeriod} {
+	for _, key := range []imgui.Key{imgui.KeyS, imgui.KeyBackspace, imgui.KeyDelete, imgui.KeySpace, imgui.KeyLeftArrow, imgui.KeyRightArrow, imgui.KeyComma, imgui.KeyPeriod} {
 		selectionKey(h, key)
 	}
 	shortcutTap(h, imgui.KeyZ, true, false, false)

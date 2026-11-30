@@ -104,8 +104,8 @@ func Defaults() Bindings {
 		Undo:          Binding{Primary: Chord{Key: "Z", Ctrl: true}},
 		Redo:          Binding{Primary: Chord{Key: "Y", Ctrl: true}},
 		PlayPause:     Binding{Primary: Chord{Key: "Space"}},
-		PreviousFrame: Binding{Primary: Chord{Key: ","}},
-		NextFrame:     Binding{Primary: Chord{Key: "."}},
+		PreviousFrame: Binding{Primary: Chord{Key: "Left"}, Alternate: Chord{Key: ","}},
+		NextFrame:     Binding{Primary: Chord{Key: "Right"}, Alternate: Chord{Key: "."}},
 	}
 }
 

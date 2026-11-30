@@ -151,10 +151,22 @@ func (v *Preview) repeatingTransportKey() bool {
 	return v.editorShortcutsAvailable() && (v.shortcutHeld(shortcuts.PreviousFrame) || v.shortcutHeld(shortcuts.NextFrame))
 }
 
+func (v *Preview) claimShortcutKeys(action shortcuts.Action) {
+	owner := imgui.IDStr("##transport_shortcuts")
+	binding := v.shortcuts.bindings.For(action)
+	for _, chord := range [...]shortcuts.Chord{binding.Primary, binding.Alternate} {
+		if chord.Key != "" && shortcutModifiersMatch(chord) {
+			imgui.InternalSetKeyOwner(shortcutKeys[chord.Key], owner)
+		}
+	}
+}
+
 func (v *Preview) HandleTransportShortcuts() {
 	if !v.editorShortcutsAvailable() {
 		return
 	}
+	v.claimShortcutKeys(shortcuts.PreviousFrame)
+	v.claimShortcutKeys(shortcuts.NextFrame)
 	play := v.shortcutPressed(shortcuts.PlayPause, false)
 	direction := 0
 	if v.shortcutPressed(shortcuts.PreviousFrame, true) {

@@ -16,7 +16,7 @@ import (
 	"video-editor/internal/shortcuts"
 )
 
-const Version = 6
+const Version = 7
 
 var ErrNewerVersion = errors.New("preferences use a newer version; the file was preserved; restore defaults to replace it with a backup")
 
@@ -190,6 +190,18 @@ func decode(data []byte) (Config, bool, error) {
 		return Config{}, false, errors.New("invalid preferences version")
 	}
 	migrated := value.Version < Version
+	if value.Version < 7 {
+		legacyPrev := shortcuts.Binding{Primary: shortcuts.Chord{Key: ","}}
+		legacyNext := shortcuts.Binding{Primary: shortcuts.Chord{Key: "."}}
+		if value.Shortcuts.PreviousFrame == legacyPrev && value.Shortcuts.NextFrame == legacyNext {
+			candidate := value.Shortcuts
+			candidate.PreviousFrame = shortcuts.Defaults().PreviousFrame
+			candidate.NextFrame = shortcuts.Defaults().NextFrame
+			if candidate.Validate() == nil {
+				value.Shortcuts = candidate
+			}
+		}
+	}
 	value.Version = Version
 	if err := value.Validate(); err != nil {
 		return Config{}, false, fmt.Errorf("invalid preferences: %w", err)
