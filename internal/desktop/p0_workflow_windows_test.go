@@ -158,7 +158,7 @@ func TestP0OBSWorkflow(t *testing.T) {
 		if output.path == encodedPath {
 			assertWorkflowCadence(t, v.options.FFprobePath, metadata, cadence.Frames)
 		}
-		v.Open(output.path)
+		v.openVideo(output.path)
 		h.wait(func() bool {
 			return v.controlsAvailable() && !v.Source().Loading && v.Source().Path == output.path && v.frames >= 3 && !v.state.Paused
 		})

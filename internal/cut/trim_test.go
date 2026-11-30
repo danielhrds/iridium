@@ -199,7 +199,14 @@ func TestTrimExportIntegration(t *testing.T) {
 		t.Fatal("export modified source payload")
 	}
 	if obs := os.Getenv("VIDEO_EDITOR_CUT_OBS"); obs != "" {
-		r := testRequest(0, 4167*time.Millisecond)
+		probeReq := testRequest(0, time.Second)
+		probeReq.Path = obs
+		probeReq.Settings.Container = domain.MKV
+		report, err := Inspect(ctx, tools, probeReq)
+		if err != nil || len(report.Ranges) != 1 || report.Ranges[0].Out.Next == nil {
+			t.Fatalf("inspect OBS keyframe: %v %+v", err, report)
+		}
+		r := testRequest(0, *report.Ranges[0].Out.Next)
 		r.Path = obs
 		r.Settings.Container = domain.MKV
 		p, err := PrepareTrim(ctx, tools, r)
