@@ -16,6 +16,11 @@ type editorLayout struct {
 	initialized, rebuild, compact bool
 	showInspector, focusInspector bool
 	showExport, focusExport       bool
+	exportScopeSingle             bool
+	exportAutoSave                bool
+	exportGPUOpen                 bool
+	prefsOpen, prefsRequested     bool
+	prefsTab                      int
 	inspectorTab                  int // 0=Inspector, 1=Media, 2=Clips
 	requestedTab                  int
 	viewerOriginal                bool
@@ -69,12 +74,15 @@ func (v *Preview) DrawEditor() {
 		l.showInspector = l.focusInspector || v.preferredInspectorVisible()
 	}
 	v.syncTimeline()
-	v.drawShortcutDialog()
-	v.drawSendToDialog()
+	v.drawPreferencesModal()
 	v.drawDestinationVerification()
 	v.drawDestinationConflict()
+	v.drawLocateMediaDialog()
 	v.drawImportAudioDialog()
 	v.drawAboutDialog()
+	if !v.shortcutInputBlocked() && imgui.CurrentIO().KeyCtrl() && !imgui.CurrentIO().KeyShift() && !imgui.CurrentIO().KeyAlt() && imgui.IsKeyPressedBoolV(imgui.KeyComma, false) {
+		v.openPreferencesTab(l.prefsTab)
+	}
 	v.drawTopBar(viewport, compact)
 
 	dock := imgui.DockSpaceOverViewport()
@@ -493,20 +501,12 @@ func (v *Preview) drawEditMenuItems() {
 		v.removeMarkedTimelineRange()
 	}
 	imgui.Separator()
+	if imgui.MenuItemBoolV("Preferences…###menu_preferences", "Ctrl+,", false, true) {
+		v.openPreferencesTab(v.layout.prefsTab)
+	}
 	if imgui.MenuItemBool("Keyboard shortcuts…###menu_shortcuts") {
-		v.shortcuts.requested = true
+		v.openPreferencesTab(prefsTabShortcuts)
 	}
-	v.drawDestinationMenu()
-	v.drawProxySettings()
-	if imgui.MenuItemBool("Windows Send To…###menu_sendto") {
-		v.sendTo.requested = true
-	}
-	imgui.Separator()
-	imgui.BeginDisabledV(v.exportBusy() || v.picker != nil || v.wantDialog || v.project.task != nil)
-	if imgui.MenuItemBool("Restore default export settings###menu_reset_export") {
-		v.restoreDefaultPreferences()
-	}
-	imgui.EndDisabled()
 }
 
 func (v *Preview) drawHelpMenuItems() {
@@ -523,23 +523,36 @@ func (v *Preview) drawHelpMenuItems() {
 }
 
 func (v *Preview) drawAboutDialog() {
+	const popupID = "About Iridium###about_dialog"
 	if v.layout.aboutOpen {
-		imgui.OpenPopupStr("About Iridium###about_dialog")
+		imgui.OpenPopupStr(popupID)
 		v.layout.aboutOpen = false
 	}
-	viewport := imgui.MainViewport()
-	imgui.SetNextWindowPosV(imgui.Vec2{X: viewport.WorkPos().X + viewport.WorkSize().X*0.5, Y: viewport.WorkPos().Y + viewport.WorkSize().Y*0.5}, imgui.CondAppearing, imgui.Vec2{X: 0.5, Y: 0.5})
-	if imgui.BeginPopupModalV("About Iridium###about_dialog", nil, imgui.WindowFlagsAlwaysAutoResize) {
-		pushThemeFont(themeFontUIBold, 15)
-		imgui.TextUnformatted("Iridium")
-		popThemeFont()
-		imgui.TextDisabled("Lightweight, low-latency, non-destructive video editor for Windows 11 x64.")
-		imgui.TextDisabled("GPU preview via libmpv/D3D11VA · Lossless, precise, and hardware export via FFmpeg.")
-		imgui.Spacing()
-		if imgui.Button("Close###about_close") {
-			imgui.CloseCurrentPopup()
-		}
-		imgui.EndPopup()
+	if !imgui.IsPopupOpenStr(popupID) {
+		return
+	}
+	s := uiScale()
+	prepareModalPopup(400 * s)
+	pushModalDialogStyle()
+	open := imgui.BeginPopupModalV(popupID, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings)
+	popModalDialogStyle()
+	if !open {
+		return
+	}
+	defer imgui.EndPopup()
+
+	p := imgui.CursorScreenPos()
+	drawBrandLogo(p, 24*s, false)
+	imgui.SetCursorScreenPos(imgui.Vec2{X: p.X + 34*s, Y: p.Y + 2*s})
+	pushThemeFont(themeFontUIBold, 15)
+	imgui.TextUnformatted("Iridium")
+	popThemeFont()
+	imgui.Dummy(imgui.Vec2{Y: 6 * s})
+	imgui.TextWrapped("Lightweight, low-latency, non-destructive video editor for Windows 11 x64.")
+	imgui.TextDisabled("GPU preview via libmpv on D3D11 · Lossless, precise, and hardware export via FFmpeg.")
+	imgui.Dummy(imgui.Vec2{Y: 10 * s})
+	if accentButton("Close###about_close", imgui.Vec2{X: 88 * s, Y: 28 * s}) || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
+		imgui.CloseCurrentPopup()
 	}
 }
 
@@ -869,25 +882,6 @@ func (v *Preview) markTimelineEdge(isIn bool) {
 			}
 		}
 	}
-}
-
-func (v *Preview) drawExportWindow(viewport *imgui.Viewport) {
-	l := &v.layout
-	s := uiScale()
-	work := viewport.WorkSize()
-	origin := viewport.WorkPos()
-	winW := min(work.X*0.92, 760*s)
-	winH := min(work.Y*0.88, 680*s)
-	imgui.SetNextWindowSizeV(imgui.Vec2{X: winW, Y: winH}, imgui.CondFirstUseEver)
-	imgui.SetNextWindowPosV(imgui.Vec2{X: origin.X + work.X*0.5, Y: origin.Y + work.Y*0.5}, imgui.CondFirstUseEver, imgui.Vec2{X: 0.5, Y: 0.5})
-	if l.focusExport {
-		imgui.SetNextWindowFocus()
-		l.focusExport = false
-	}
-	if imgui.BeginV(winExportID, &l.showExport, imgui.WindowFlagsNoDocking) {
-		v.DrawCutAnalysis()
-	}
-	imgui.End()
 }
 
 func (v *Preview) undoSegments(redo bool) {

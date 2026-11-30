@@ -21,13 +21,22 @@ import (
 	"video-editor/internal/videogeometry"
 )
 
+type queueRowCache struct {
+	name     string
+	dir      string
+	fullPath string
+	config   string
+	selectID string
+}
+
 type queueControls struct {
 	manager            *exportqueue.Manager
 	visible            bool
 	workSize           imgui.Vec2
 	revision, selected uint64
 	rows               []exportqueue.Row
-	labels             []string
+	cache              []queueRowCache
+	countText          string
 	details, error     string
 	runningDurID       uint64
 	runningDur         float64
@@ -60,6 +69,78 @@ func (v *Preview) queueActive() bool {
 	return state.Enabled || state.RunningID != 0
 }
 
+func (v *Preview) syncQueueRows(m *exportqueue.Manager, state exportqueue.Snapshot) {
+	q := &v.queue
+	if state.Revision == q.revision && len(q.cache) == len(q.rows) && q.countText != "" {
+		return
+	}
+	q.rows, q.revision = m.Rows(), state.Revision
+	q.countText = fmt.Sprintf("%d / %d", state.Count, exportqueue.MaxJobs)
+	q.cache = make([]queueRowCache, len(q.rows))
+	for i, row := range q.rows {
+		path := row.Destination
+		if row.OutputPath != "" {
+			path = row.OutputPath
+		}
+		cfg := ""
+		if input, ok := m.CopyInput(row.ID); ok {
+			cfg = queueRowConfigSummary(input)
+		}
+		q.cache[i] = queueRowCache{
+			name:     filepath.Base(path),
+			dir:      filepath.Dir(path),
+			fullPath: path,
+			config:   cfg,
+			selectID: fmt.Sprintf("##job_row_%d", row.ID),
+		}
+	}
+}
+
+func queueRowConfigSummary(input exportqueue.Input) string {
+	settings := input.Request.Settings
+	fmtLabel := strings.ToUpper(string(settings.Container))
+	switch settings.Mode {
+	case domain.StreamCopy:
+		return "Lossless · " + fmtLabel
+	case domain.Hybrid:
+		return "Hybrid · " + fmtLabel + " · " + input.Profile.AudioName()
+	default:
+		parts := []string{"Precise", fmtLabel, input.Profile.VideoName()}
+		if rate := settings.FrameRate; rate != nil && rate.Denominator > 0 {
+			parts = append(parts, fmt.Sprintf("%d fps", rate.Numerator/rate.Denominator))
+		}
+		if !input.Profile.Resolution.Source() {
+			parts = append(parts, fmt.Sprintf("%dp", input.Profile.Resolution.Height))
+		}
+		if settings.MaxBytes != nil {
+			parts = append(parts, "≤"+megabytesText(*settings.MaxBytes)+" MB")
+		}
+		return strings.Join(parts, " · ")
+	}
+}
+
+func (v *Preview) queueRunningFraction(m *exportqueue.Manager, state exportqueue.Snapshot, rowID uint64) float32 {
+	q := &v.queue
+	if rowID == 0 || rowID != state.RunningID {
+		return 0
+	}
+	if q.runningDurID != rowID {
+		q.runningDurID = rowID
+		q.runningDur = 0
+		if input, ok := m.CopyInput(rowID); ok {
+			for _, clip := range input.Request.Project.Clips {
+				if d, err := clip.Range.Duration(); err == nil && d.Ticks > 0 && d.TimeBase.Denominator > 0 {
+					q.runningDur += float64(d.Ticks) * float64(d.TimeBase.Numerator) / float64(d.TimeBase.Denominator)
+				}
+			}
+		}
+	}
+	if q.runningDur > 0 && state.Progress.OutputTime > 0 {
+		return max(0, min(1, float32(state.Progress.OutputTime.Seconds()/q.runningDur)))
+	}
+	return 0
+}
+
 func (v *Preview) queueChipProgress() (completed, total int, fraction float32, running bool) {
 	q := &v.queue
 	if q.manager == nil {
@@ -69,10 +150,7 @@ func (v *Preview) queueChipProgress() (completed, total int, fraction float32, r
 	if !state.Loaded || state.Count == 0 {
 		return 0, 0, 0, false
 	}
-	if state.Revision != q.revision {
-		q.rows, q.revision = q.manager.Rows(), state.Revision
-		q.labels = nil
-	}
+	v.syncQueueRows(q.manager, state)
 	total = len(q.rows)
 	if total == 0 {
 		return 0, 0, 0, false
@@ -85,22 +163,7 @@ func (v *Preview) queueChipProgress() (completed, total int, fraction float32, r
 			completed++
 			accum += 1
 		case exportqueue.Running:
-			if row.ID == state.RunningID {
-				if q.runningDurID != row.ID {
-					q.runningDurID = row.ID
-					q.runningDur = 0
-					if input, ok := q.manager.CopyInput(row.ID); ok {
-						for _, clip := range input.Request.Project.Clips {
-							if d, err := clip.Range.Duration(); err == nil && d.Ticks > 0 && d.TimeBase.Denominator > 0 {
-								q.runningDur += float64(d.Ticks) * float64(d.TimeBase.Numerator) / float64(d.TimeBase.Denominator)
-							}
-						}
-					}
-				}
-				if q.runningDur > 0 && state.Progress.OutputTime > 0 {
-					accum += max(0, min(1, float32(state.Progress.OutputTime.Seconds()/q.runningDur)))
-				}
-			}
+			accum += v.queueRunningFraction(q.manager, state, row.ID)
 		}
 	}
 	return completed, total, accum / float32(total), running
@@ -257,8 +320,8 @@ func (v *Preview) selectQueueJob(id uint64) {
 	for _, audio := range input.Request.ExternalAudio {
 		fmt.Fprintf(&text, "Audio: %s · %s to %s · timeline %s · gain %d dB · muted %t\n", audio.Path, boundaryTimecode(audio.Start), boundaryTimecode(audio.End), boundaryTimecode(audio.Position), audio.GainDB, audio.Muted)
 	}
-	if max := input.Request.Settings.MaxBytes; max != nil {
-		fmt.Fprintf(&text, "Maximum: %s MB\n", megabytesText(*max))
+	if maxB := input.Request.Settings.MaxBytes; maxB != nil {
+		fmt.Fprintf(&text, "Maximum: %s MB\n", megabytesText(*maxB))
 	}
 	if input.Request.Settings.Mode != domain.StreamCopy {
 		p := input.Profile
@@ -313,6 +376,7 @@ func (v *Preview) drawQueue() {
 	if m == nil {
 		return
 	}
+	s := uiScale()
 	const title = winQueueID
 	viewport := imgui.MainViewport()
 	work := viewport.WorkSize()
@@ -335,122 +399,345 @@ func (v *Preview) drawQueue() {
 			}
 		}
 	}
-	imgui.SetNextWindowSizeV(imgui.Vec2{X: imgui.FrameHeight() * 42, Y: imgui.FrameHeight() * 30}, imgui.CondFirstUseEver)
+	imgui.SetNextWindowSizeV(imgui.Vec2{X: min(work.X*0.92, 920*s), Y: min(work.Y*0.85, 520*s)}, imgui.CondFirstUseEver)
 	imgui.SetNextWindowBgAlpha(1)
-	if imgui.BeginV(title, &q.visible, 0) {
+	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.Vec2{})
+	open := imgui.BeginV(title, &q.visible, imgui.WindowFlagsNoCollapse)
+	imgui.PopStyleVar()
+	if open {
 		state := m.Snapshot()
 		if !state.Loaded {
-			imgui.TextUnformatted("Loading saved queue...")
+			imgui.SetCursorPos(imgui.Vec2{X: 16 * s, Y: 16 * s})
+			imgui.TextDisabled("Loading saved queue…")
 		} else {
-			if state.Revision != q.revision || len(q.labels) != len(q.rows) {
-				q.rows, q.revision = m.Rows(), state.Revision
-				q.labels = make([]string, len(q.rows))
-				for i, row := range q.rows {
-					label := string(row.State)
-					if row.ID == state.RunningID && state.Cancelling {
-						label = "cancelling"
-					}
-					path := row.Destination
-					if row.OutputPath != "" {
-						path = row.OutputPath
-					}
-					q.labels[i] = fmt.Sprintf("#%d · %s · %s###job%d", row.ID, label, filepath.Base(path), row.ID)
-				}
-			}
-			imgui.BeginDisabledV(state.Enabled || state.Count == 0 || v.exportBusy() || v.picker != nil || v.wantDialog)
-			if imgui.Button("Start queue") {
-				m.Start()
-			}
-			imgui.EndDisabled()
-			imgui.SameLine()
-			imgui.BeginDisabledV(!state.Enabled)
-			if imgui.Button("Pause after current") {
-				m.Pause()
-			}
-			imgui.EndDisabled()
-			imgui.SameLine()
-			if imgui.Button("Clear finished") {
-				m.ClearFinished()
-			}
-			imgui.TextUnformatted(fmt.Sprintf("%d / %d jobs · one export at a time", state.Count, exportqueue.MaxJobs))
-			if !state.Enabled && state.RunningID == 0 {
-				imgui.TextDisabled("Stopped. Saved jobs resume only when you start the queue.")
-			}
-			if state.RunningID != 0 {
-				imgui.TextUnformatted(fmt.Sprintf("Job %d: %s · %s", state.RunningID, state.Progress.Stage, boundaryTimecode(state.Progress.OutputTime)))
-			}
-			if imgui.BeginChildStrV("##queue jobs", imgui.Vec2{Y: imgui.TextLineHeightWithSpacing() * 7}, imgui.ChildFlagsBorders, 0) {
-				for i, row := range q.rows {
-					if imgui.SelectableBoolV(q.labels[i], q.selected == row.ID, 0, imgui.Vec2{}) {
-						v.selectQueueJob(row.ID)
-					}
-				}
-			}
-			imgui.EndChild()
-			selected := exportqueue.Row{}
-			for _, row := range q.rows {
-				if row.ID == q.selected {
-					selected = row
-					break
-				}
-			}
-			imgui.BeginDisabledV(selected.ID == 0 || selected.State != exportqueue.Pending)
-			if imgui.Button("Up") {
-				m.Move(selected.ID, -1)
-			}
-			imgui.SameLine()
-			if imgui.Button("Down") {
-				m.Move(selected.ID, 1)
-			}
-			imgui.EndDisabled()
-			imgui.SameLine()
-			imgui.BeginDisabledV(selected.ID == 0 || selected.State == exportqueue.Running)
-			if imgui.Button("Remove") {
-				m.Remove(selected.ID)
-				q.selected, q.details = 0, ""
-			}
-			imgui.EndDisabled()
-			imgui.BeginDisabledV(selected.State != exportqueue.Pending && selected.State != exportqueue.Running || selected.ID == state.RunningID && state.Cancelling)
-			if imgui.Button("Cancel job") {
-				v.cancelQueueJob(selected.ID)
-			}
-			imgui.EndDisabled()
-			imgui.SameLine()
-			imgui.BeginDisabledV(selected.State != exportqueue.Failed && selected.State != exportqueue.Cancelled)
-			if imgui.Button("Retry job") {
-				v.retryQueueJob(selected.ID)
-			}
-			imgui.EndDisabled()
-			imgui.TextDisabled("Retry adds a new attempt at the end with the same settings and destination.")
-			if selected.State == exportqueue.Failed || selected.State == exportqueue.Cancelled {
-				imgui.BeginDisabledV(v.picker != nil || v.wantDialog || v.destination.conflict != nil)
-				if imgui.Button("Retry with another destination...") {
-					v.requestQueueRetryDestination(selected.ID)
-				}
-				imgui.EndDisabled()
-			}
-			if selected.OutputPath != "" {
-				imgui.TextWrapped("Saved to: " + selected.OutputPath)
-			}
-			if selected.Error != "" {
-				imgui.TextWrapped(selected.Error)
-			}
-			if state.StorageError != "" {
-				imgui.TextWrapped(state.StorageError)
-			}
-			if q.error != "" {
-				imgui.TextWrapped(q.error)
-			}
-			if selected.ID == 0 {
-				q.details = "Select a job to inspect its captured settings."
-			}
-			if imgui.BeginChildStrV("##queue settings", imgui.Vec2{}, 0, 0) {
-				imgui.TextWrapped(q.details)
-			}
-			imgui.EndChild()
+			v.syncQueueRows(m, state)
+			v.drawQueueBody(m, state)
 		}
 	}
 	imgui.End()
+}
+
+func (v *Preview) drawQueueBody(m *exportqueue.Manager, state exportqueue.Snapshot) {
+	q := &v.queue
+	s := uiScale()
+	dl := imgui.WindowDrawList()
+
+	// Top toolbar (44 px, #121313 bg + bottom border).
+	barH := 44 * s
+	barMin, barMax := drawPanelHeaderBar(barH)
+	btnH := 26 * s
+	btnY := barMin.Y + (barH-btnH)*0.5
+	x := barMin.X + 12*s
+
+	// Start (Accent green).
+	imgui.SetCursorScreenPos(imgui.Vec2{X: x, Y: btnY})
+	pushThemeFont(themeFontUIBold, 12)
+	startW := imgui.CalcTextSize("Start").X + 24*s
+	popThemeFont()
+	imgui.BeginDisabledV(state.Enabled || state.Count == 0 || v.exportBusy() || v.picker != nil || v.wantDialog)
+	if accentButton("Start###queue_start", imgui.Vec2{X: startW, Y: btnH}) {
+		m.Start()
+	}
+	imgui.EndDisabled()
+	x += startW + 8*s
+
+	// Pause after current.
+	imgui.SetCursorScreenPos(imgui.Vec2{X: x, Y: btnY})
+	imgui.BeginDisabledV(!state.Enabled)
+	pauseLabel := "Pause after current"
+	pauseW := imgui.CalcTextSize(pauseLabel).X + 20*s
+	if imgui.ButtonV(pauseLabel+"###queue_pause", imgui.Vec2{X: pauseW, Y: btnH}) {
+		m.Pause()
+	}
+	imgui.EndDisabled()
+	x += pauseW + 8*s
+
+	// Clear finished.
+	imgui.SetCursorScreenPos(imgui.Vec2{X: x, Y: btnY})
+	clearLabel := "Clear finished"
+	clearW := imgui.CalcTextSize(clearLabel).X + 20*s
+	if imgui.ButtonV(clearLabel+"###queue_clear", imgui.Vec2{X: clearW, Y: btnH}) {
+		m.ClearFinished()
+	}
+
+	// Right-aligned counter & state badge.
+	statusLabel := "Idle"
+	statusCol := themeColTextFaint
+	if state.RunningID != 0 {
+		statusLabel = "Running"
+		statusCol = themeColAccent
+	} else if state.Enabled {
+		statusLabel = "Starting"
+		statusCol = themeColAccent
+	}
+	pushThemeFont(themeFontMono, 11)
+	cntSz := imgui.CalcTextSize(q.countText)
+	popThemeFont()
+	pushThemeFont(themeFontSmall, 11)
+	stSz := imgui.CalcTextSize(statusLabel)
+	popThemeFont()
+	rightEdge := barMax.X - 14*s
+	if rightEdge-(cntSz.X+stSz.X+28*s) > x+clearW+8*s {
+		cx := rightEdge - cntSz.X
+		pushThemeFont(themeFontMono, 11)
+		dl.AddTextVec2(imgui.Vec2{X: cx, Y: barMin.Y + (barH-cntSz.Y)*0.5}, themeU32(themeColTextMuted, 1), q.countText)
+		popThemeFont()
+		sx := cx - 14*s - stSz.X
+		pushThemeFont(themeFontSmall, 11)
+		dl.AddTextVec2(imgui.Vec2{X: sx, Y: barMin.Y + (barH-stSz.Y)*0.5}, themeU32(themeColTextMuted, 1), statusLabel)
+		popThemeFont()
+		drawStatusDot(dl, sx-8*s, barMin.Y+barH*0.5, 3.5*s, themeU32(statusCol, 1))
+	}
+
+	// Split remaining height: Table on top, Details panel on bottom.
+	imgui.SetCursorScreenPos(imgui.Vec2{X: barMin.X, Y: barMax.Y})
+	avail := imgui.ContentRegionAvail()
+	detailsH := min(168*s, max(96*s, avail.Y*0.32))
+	if avail.Y < 220*s {
+		detailsH = max(60*s, avail.Y*0.38)
+	}
+	tableH := max(64*s, avail.Y-detailsH)
+
+	// Jobs table area.
+	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.Vec2{X: 12 * s, Y: 8 * s})
+	imgui.PushStyleColorVec4(imgui.ColChildBg, themeVec4(themeColBg, 1))
+	if imgui.BeginChildStrV("##queue_table_wrap", imgui.Vec2{X: avail.X, Y: tableH}, imgui.ChildFlagsAlwaysUseWindowPadding, 0) {
+		if len(q.rows) == 0 {
+			imgui.Dummy(imgui.Vec2{Y: 16 * s})
+			imgui.TextDisabled("Export queue is empty. Use Export -> Add to queue to batch jobs.")
+			imgui.TextDisabled("Jobs run one at a time and resume only when you click Start.")
+		} else {
+			v.drawQueueTable(m, state)
+		}
+	}
+	imgui.EndChild()
+	imgui.PopStyleColor()
+	imgui.PopStyleVar()
+
+	// Details panel (darker #0E0F0F surface).
+	detMin := imgui.Vec2{X: barMin.X, Y: barMax.Y + tableH}
+	dl.AddLine(detMin, imgui.Vec2{X: detMin.X + avail.X, Y: detMin.Y}, themeU32(themeColLine, 1))
+	imgui.SetCursorScreenPos(imgui.Vec2{X: detMin.X, Y: detMin.Y + 1})
+	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.Vec2{X: 14 * s, Y: 10 * s})
+	imgui.PushStyleColorVec4(imgui.ColChildBg, themeVec4(themeColSurfaceDark, 1))
+	if imgui.BeginChildStrV("##queue_details_panel", imgui.Vec2{X: avail.X, Y: max(1, detailsH-1)}, imgui.ChildFlagsAlwaysUseWindowPadding, 0) {
+		v.drawQueueDetailsPanel(state)
+	}
+	imgui.EndChild()
+	imgui.PopStyleColor()
+	imgui.PopStyleVar()
+}
+
+func (v *Preview) drawQueueTable(m *exportqueue.Manager, state exportqueue.Snapshot) {
+	q := &v.queue
+	s := uiScale()
+	flags := imgui.TableFlagsBordersInnerH | imgui.TableFlagsRowBg | imgui.TableFlagsSizingStretchProp | imgui.TableFlagsScrollY
+	imgui.PushStyleVarVec2(imgui.StyleVarCellPadding, imgui.Vec2{X: 8 * s, Y: 6 * s})
+	if imgui.BeginTableV("##queue_jobs_table", 4, flags, imgui.Vec2{X: 0, Y: 0}, 0) {
+		imgui.TableSetupScrollFreeze(0, 1)
+		imgui.TableSetupColumnV("Item", imgui.TableColumnFlagsWidthStretch, 2.2, 0)
+		imgui.TableSetupColumnV("Config", imgui.TableColumnFlagsWidthStretch, 1.6, 0)
+		imgui.TableSetupColumnV("Status", imgui.TableColumnFlagsWidthFixed, 130*s, 0)
+		imgui.TableSetupColumnV("Action", imgui.TableColumnFlagsWidthFixed, 232*s, 0)
+		imgui.TableHeadersRow()
+
+		for i, row := range q.rows {
+			rc := q.cache[i]
+			selected := q.selected == row.ID
+			imgui.TableNextRowV(0, 38*s)
+			imgui.PushIDInt(int32(row.ID))
+
+			// Column 1: Item (name + mono destination dir).
+			imgui.TableNextColumn()
+			cellPos := imgui.CursorScreenPos()
+			if imgui.SelectableBoolV(rc.selectID, selected, imgui.SelectableFlagsSpanAllColumns|imgui.SelectableFlagsAllowOverlap, imgui.Vec2{X: 0, Y: 32 * s}) {
+				v.selectQueueJob(row.ID)
+			}
+			if imgui.IsItemHovered() && rc.fullPath != "" {
+				imgui.SetTooltip(rc.fullPath)
+			}
+			dl := imgui.WindowDrawList()
+			colW := imgui.ColumnWidth()
+			dl.PushClipRectV(cellPos, imgui.Vec2{X: cellPos.X + max(20*s, colW-4*s), Y: cellPos.Y + 34*s}, true)
+			pushThemeFont(themeFontUIBold, 12)
+			dl.AddTextVec2(imgui.Vec2{X: cellPos.X + 2*s, Y: cellPos.Y + 1*s}, themeU32(themeColText, 1), rc.name)
+			popThemeFont()
+			pushThemeFont(themeFontMono, 10)
+			dl.AddTextVec2(imgui.Vec2{X: cellPos.X + 2*s, Y: cellPos.Y + 18*s}, themeU32(themeColTextDim, 1), rc.dir)
+			popThemeFont()
+			dl.PopClipRect()
+
+			// Column 2: Config summary.
+			imgui.TableNextColumn()
+			pushThemeFont(themeFontSmall, 11)
+			imgui.PushStyleColorVec4(imgui.ColText, themeVec4(themeColTextMuted, 1))
+			imgui.TextUnformatted(rc.config)
+			imgui.PopStyleColor()
+			popThemeFont()
+
+			// Column 3: Status (8 px dot + label + optional progress bar).
+			imgui.TableNextColumn()
+			dotCol, statusText := queueStatusAppearance(row, state)
+			sp := imgui.CursorScreenPos()
+			drawStatusDot(imgui.WindowDrawList(), sp.X+5*s, sp.Y+imgui.TextLineHeight()*0.5+1*s, 4*s, themeU32(dotCol, 1))
+			imgui.SetCursorScreenPos(imgui.Vec2{X: sp.X + 15*s, Y: sp.Y})
+			imgui.TextUnformatted(statusText)
+			if row.State == exportqueue.Running && row.ID == state.RunningID {
+				frac := v.queueRunningFraction(m, state, row.ID)
+				drawThemedProgressBar(frac, 4*s, "")
+			}
+
+			// Column 4: Per-row actions.
+			imgui.TableNextColumn()
+			v.drawQueueRowActions(m, state, row, rc)
+
+			imgui.PopID()
+		}
+		imgui.EndTable()
+	}
+	imgui.PopStyleVar()
+}
+
+func queueStatusAppearance(row exportqueue.Row, state exportqueue.Snapshot) (uint32, string) {
+	switch row.State {
+	case exportqueue.Completed:
+		return themeColAccent, "Completed"
+	case exportqueue.Running:
+		if row.ID == state.RunningID && state.Cancelling {
+			return themeColWarn, "Cancelling…"
+		}
+		return themeColAccent, "Exporting"
+	case exportqueue.Failed:
+		return themeColDanger, "Failed"
+	case exportqueue.Cancelled:
+		return themeColWarn, "Cancelled"
+	case exportqueue.Skipped:
+		return themeColWarn, "Skipped"
+	default:
+		return themeColTextFaint, "Queued"
+	}
+}
+
+func (v *Preview) drawQueueRowActions(m *exportqueue.Manager, state exportqueue.Snapshot, row exportqueue.Row, rc queueRowCache) {
+	s := uiScale()
+	switch row.State {
+	case exportqueue.Completed:
+		if imgui.SmallButton("Open folder###open") {
+			openPathInExplorer(rc.fullPath)
+		}
+		imgui.SameLineV(0, 4*s)
+		if imgui.SmallButton("Remove###rm") {
+			m.Remove(row.ID)
+			if v.queue.selected == row.ID {
+				v.queue.selected, v.queue.details = 0, ""
+			}
+		}
+	case exportqueue.Running:
+		imgui.BeginDisabledV(row.ID == state.RunningID && state.Cancelling)
+		if imgui.SmallButton("Cancel###cancel") {
+			v.cancelQueueJob(row.ID)
+		}
+		imgui.EndDisabled()
+	case exportqueue.Pending:
+		if imgui.SmallButton("Up###up") {
+			m.Move(row.ID, -1)
+		}
+		imgui.SameLineV(0, 3*s)
+		if imgui.SmallButton("Dn###dn") {
+			m.Move(row.ID, 1)
+		}
+		imgui.SameLineV(0, 4*s)
+		if imgui.SmallButton("Cancel###cancel") {
+			v.cancelQueueJob(row.ID)
+		}
+		imgui.SameLineV(0, 4*s)
+		if imgui.SmallButton("Remove###rm") {
+			m.Remove(row.ID)
+			if v.queue.selected == row.ID {
+				v.queue.selected, v.queue.details = 0, ""
+			}
+		}
+	case exportqueue.Failed, exportqueue.Cancelled:
+		if imgui.SmallButton("Retry###retry") {
+			v.retryQueueJob(row.ID)
+		}
+		imgui.SameLineV(0, 4*s)
+		imgui.BeginDisabledV(v.picker != nil || v.wantDialog || v.destination.conflict != nil)
+		if imgui.SmallButton("Other dest###dest") {
+			v.requestQueueRetryDestination(row.ID)
+		}
+		imgui.EndDisabled()
+		imgui.SameLineV(0, 4*s)
+		if imgui.SmallButton("Remove###rm") {
+			m.Remove(row.ID)
+			if v.queue.selected == row.ID {
+				v.queue.selected, v.queue.details = 0, ""
+			}
+		}
+	case exportqueue.Skipped:
+		imgui.BeginDisabledV(v.picker != nil || v.wantDialog || v.destination.conflict != nil)
+		if imgui.SmallButton("Other dest###dest") {
+			v.requestQueueRetryDestination(row.ID)
+		}
+		imgui.EndDisabled()
+		imgui.SameLineV(0, 4*s)
+		if imgui.SmallButton("Remove###rm") {
+			m.Remove(row.ID)
+			if v.queue.selected == row.ID {
+				v.queue.selected, v.queue.details = 0, ""
+			}
+		}
+	}
+}
+
+func (v *Preview) drawQueueDetailsPanel(state exportqueue.Snapshot) {
+	q := &v.queue
+	s := uiScale()
+	drawSectionLabel("DETAILS")
+	if state.RunningID != 0 {
+		imgui.SameLineV(0, 12*s)
+		pushThemeFont(themeFontMono, 11)
+		imgui.PushStyleColorVec4(imgui.ColText, themeVec4(themeColTextMuted, 1))
+		imgui.TextUnformatted(fmt.Sprintf("Job #%d: %s · %s", state.RunningID, state.Progress.Stage, boundaryTimecode(state.Progress.OutputTime)))
+		imgui.PopStyleColor()
+		popThemeFont()
+	}
+	imgui.Dummy(imgui.Vec2{Y: 4 * s})
+
+	if state.StorageError != "" {
+		drawNoticeCard(state.StorageError, themeColDanger)
+		imgui.Dummy(imgui.Vec2{Y: 4 * s})
+	}
+	if q.error != "" {
+		drawNoticeCard(q.error, themeColDanger)
+		imgui.Dummy(imgui.Vec2{Y: 4 * s})
+	}
+
+	var selected exportqueue.Row
+	for _, row := range q.rows {
+		if row.ID == q.selected {
+			selected = row
+			break
+		}
+	}
+	if selected.ID == 0 {
+		q.details = "Select a job above to inspect its captured settings and status."
+		imgui.TextDisabled(q.details)
+		return
+	}
+	if selected.OutputPath != "" {
+		drawNoticeCard("Saved to: "+selected.OutputPath, themeColAccent)
+		imgui.Dummy(imgui.Vec2{Y: 4 * s})
+	}
+	if selected.Error != "" {
+		drawNoticeCard(selected.Error, themeColDanger)
+		imgui.Dummy(imgui.Vec2{Y: 4 * s})
+	}
+	pushThemeFont(themeFontMono, 11)
+	imgui.PushStyleColorVec4(imgui.ColText, themeVec4(themeColTextMuted, 1))
+	imgui.TextWrapped(q.details)
+	imgui.PopStyleColor()
+	popThemeFont()
 }
 
 func (v *Preview) cancelQueueJob(id uint64) {

@@ -161,9 +161,12 @@ func (v *Preview) drawImportAudioDialog() {
 		imgui.OpenPopupStr(popup)
 		a.dialog = true
 	}
-	width := min(imgui.MainViewport().WorkSize().X-imgui.FrameHeight()*2, imgui.FrameHeight()*22)
-	imgui.SetNextWindowSizeV(imgui.Vec2{X: max(1, width)}, imgui.CondAlways)
-	if !imgui.BeginPopupModalV(popup, nil, imgui.WindowFlagsAlwaysAutoResize) {
+	s := uiScale()
+	prepareModalPopup(max(420*s, imgui.FrameHeight()*22))
+	pushModalDialogStyle()
+	open := imgui.BeginPopupModalV(popup, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings)
+	popModalDialogStyle()
+	if !open {
 		a.dialog, a.draft = false, nil
 		return
 	}
@@ -173,14 +176,25 @@ func (v *Preview) drawImportAudioDialog() {
 		imgui.CloseCurrentPopup()
 		return
 	}
+	pushThemeFont(themeFontUIBold, 13)
 	imgui.TextWrapped(filepath.Base(a.draft.Path))
-	imgui.TextUnformatted("Start on timeline")
+	popThemeFont()
+	imgui.Dummy(imgui.Vec2{Y: 6 * s})
+	imgui.TextDisabled("Start position on timeline (negative values start before video 00:00:00.000)")
 	if imgui.IsWindowAppearing() {
 		imgui.SetKeyboardFocusHere()
 	}
 	imgui.SetNextItemWidth(-1)
+	pushThemeFont(themeFontMono, 12)
 	enter := imgui.InputTextWithHint("##audio position", "[-]HH:MM:SS.mmm", &a.offset, imgui.InputTextFlagsAutoSelectAll|imgui.InputTextFlagsEnterReturnsTrue, nil)
-	if imgui.Button("Import") || enter {
+	popThemeFont()
+	if a.errorText != "" {
+		imgui.Dummy(imgui.Vec2{Y: 6 * s})
+		drawNoticeCard(a.errorText, themeColDanger)
+	}
+	imgui.Dummy(imgui.Vec2{Y: 10 * s})
+	btnH := 28 * s
+	if accentButton("Import###import_audio_go", imgui.Vec2{X: 90 * s, Y: btnH}) || enter {
 		offset, err := parseAudioPosition(a.offset)
 		if err == nil {
 			a.draft.Offset = offset
@@ -194,13 +208,10 @@ func (v *Preview) drawImportAudioDialog() {
 		}
 		a.errorText = err.Error()
 	}
-	imgui.SameLine()
-	if imgui.Button("Cancel") || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
+	imgui.SameLineV(0, 8*s)
+	if imgui.ButtonV("Cancel###import_audio_cancel", imgui.Vec2{X: 80 * s, Y: btnH}) || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
 		a.dialog, a.draft = false, nil
 		imgui.CloseCurrentPopup()
-	}
-	if a.errorText != "" {
-		imgui.TextWrapped(a.errorText)
 	}
 }
 

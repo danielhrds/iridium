@@ -428,7 +428,15 @@ func (v *Preview) drawProxyConfirmation() {
 		imgui.OpenPopupStr(title)
 		p.popup = false
 	}
-	if !imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings) {
+	if !imgui.IsPopupOpenStr(title) {
+		return
+	}
+	s := uiScale()
+	prepareModalPopup(430 * s)
+	pushModalDialogStyle()
+	open := imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings)
+	popModalDialogStyle()
+	if !open {
 		return
 	}
 	defer imgui.EndPopup()
@@ -436,24 +444,32 @@ func (v *Preview) drawProxyConfirmation() {
 		imgui.CloseCurrentPopup()
 		return
 	}
+	pushThemeFont(themeFontMono, 12)
 	imgui.TextUnformatted(p.estimate)
+	popThemeFont()
+	imgui.Dummy(imgui.Vec2{Y: 4 * s})
+	imgui.TextDisabled("Proxies improve scrubbing and backward stepping. Export always uses the original media.")
 	if p.offer.Encoder != "hevc_amf" {
-		imgui.TextUnformatted("AMF unavailable for this source. Confirm the alternate encoder.")
+		imgui.Dummy(imgui.Vec2{Y: 6 * s})
+		drawNoticeCard("AMF hardware encoder is unavailable for this source. Confirm the alternate encoder below.", themeColWarn)
 		if p.offer.Reason != "" && imgui.CollapsingHeaderTreeNodeFlags("Encoder details") {
 			imgui.TextWrapped(p.offer.Reason)
 		}
 	}
 	if p.offer.NeedsSpace() {
-		imgui.TextUnformatted("Increase the proxy cache limit in Settings or free disk space, then try again.")
+		imgui.Dummy(imgui.Vec2{Y: 6 * s})
+		drawNoticeCard("Increase the proxy cache limit in Preferences -> General or free disk space, then try again.", themeColDanger)
 	}
+	imgui.Dummy(imgui.Vec2{Y: 10 * s})
+	btnH := 28 * s
 	imgui.BeginDisabledV(p.offer.NeedsSpace())
-	if imgui.Button("Generate") {
+	if accentButton("Generate###proxy_confirm_go", imgui.Vec2{X: 100 * s, Y: btnH}) {
 		v.generateProxy()
 		imgui.CloseCurrentPopup()
 	}
 	imgui.EndDisabled()
-	imgui.SameLine()
-	if imgui.Button("Cancel") {
+	imgui.SameLineV(0, 8*s)
+	if imgui.ButtonV("Cancel###proxy_confirm_cancel", imgui.Vec2{X: 80 * s, Y: btnH}) || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
 		p.offer = nil
 		imgui.CloseCurrentPopup()
 	}

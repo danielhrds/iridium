@@ -59,11 +59,12 @@ type projectTask struct {
 }
 
 type projectControls struct {
-	task        *projectTask
-	missing     *projectResult
-	path        string
-	status      string
-	startPaused bool
+	task         *projectTask
+	missing      *projectResult
+	locatePrompt bool
+	path         string
+	status       string
+	startPaused  bool
 }
 
 func (v *Preview) cancelProject() {
@@ -111,6 +112,9 @@ func (v *Preview) finishProjectPicker(action projectAction, status int, path, di
 	if status != 1 {
 		if action == projectSave {
 			v.finishCloseSave(false)
+		}
+		if action == projectLocate && v.project.missing != nil {
+			v.project.locatePrompt = true
 		}
 		return
 	}
@@ -340,6 +344,9 @@ func (v *Preview) updateProject() {
 		case discarded || v.closing:
 		case result.err != nil:
 			p.status = result.err.Error()
+			if p.missing != nil {
+				p.locatePrompt = true
+			}
 		case result.missing:
 			p.missing = &result
 			p.status = "Video missing: " + result.load.document.Source
@@ -413,7 +420,55 @@ func (v *Preview) drawProjectMenu() {
 	}
 	imgui.EndDisabled()
 	if v.project.missing != nil && imgui.MenuItemBool("Locate Project Video…") {
+		v.project.locatePrompt = true
+	}
+	imgui.EndDisabled()
+}
+
+func (v *Preview) drawLocateMediaDialog() {
+	const popupID = "Locate missing media###locate_media_dialog"
+	p := &v.project
+	if p.missing == nil {
+		p.locatePrompt = false
+		return
+	}
+	if p.locatePrompt {
+		imgui.OpenPopupStr(popupID)
+		p.locatePrompt = false
+	}
+	if !imgui.IsPopupOpenStr(popupID) {
+		return
+	}
+	v.shortcuts.blocked = true
+	s := uiScale()
+	prepareModalPopup(460 * s)
+	pushModalDialogStyle()
+	open := imgui.BeginPopupModalV(popupID, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings)
+	popModalDialogStyle()
+	if !open {
+		return
+	}
+	defer imgui.EndPopup()
+
+	imgui.TextWrapped("The video referenced by this project could not be found at its saved location.")
+	imgui.Dummy(imgui.Vec2{Y: 6 * s})
+	pushThemeFont(themeFontMono, 11)
+	imgui.TextWrapped(p.missing.load.document.Source)
+	popThemeFont()
+	if p.status != "" && !strings.HasPrefix(p.status, "Video missing:") {
+		imgui.Dummy(imgui.Vec2{Y: 6 * s})
+		drawNoticeCard(p.status, themeColWarn)
+	}
+	imgui.Dummy(imgui.Vec2{Y: 10 * s})
+	btnH := 28 * s
+	imgui.BeginDisabledV(v.picker != nil || v.wantDialog || p.task != nil || v.exportBusy())
+	if accentButton("Locate video…###locate_pick", imgui.Vec2{X: 0, Y: btnH}) {
+		imgui.CloseCurrentPopup()
 		v.requestProjectPicker(projectLocate)
 	}
 	imgui.EndDisabled()
+	imgui.SameLineV(0, 8*s)
+	if imgui.ButtonV("Cancel###locate_cancel", imgui.Vec2{X: 0, Y: btnH}) || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
+		imgui.CloseCurrentPopup()
+	}
 }

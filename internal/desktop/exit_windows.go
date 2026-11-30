@@ -125,8 +125,12 @@ func (v *Preview) drawExitPrompt() {
 		u.dismiss = false
 		return
 	}
-	imgui.SetNextWindowSizeV(imgui.Vec2{X: min(imgui.MainViewport().WorkSize().X*.95, imgui.FontSize()*28)}, imgui.CondAppearing)
-	if !imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings) {
+	s := uiScale()
+	prepareModalPopup(440 * s)
+	pushModalDialogStyle()
+	open := imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings)
+	popModalDialogStyle()
+	if !open {
 		return
 	}
 	defer imgui.EndPopup()
@@ -142,28 +146,36 @@ func (v *Preview) drawExitPrompt() {
 	}
 	if unsaved {
 		imgui.TextWrapped("The current edit has unsaved changes.")
+		imgui.Dummy(imgui.Vec2{Y: 4 * s})
 	}
 	switch {
 	case exporting && opening:
-		imgui.TextWrapped("An export is running. Opening another video cancels it.")
+		drawNoticeCard("An export is currently running. Opening another video will cancel it.", themeColWarn)
+		imgui.Dummy(imgui.Vec2{Y: 4 * s})
 	case exporting:
-		imgui.TextWrapped("An export is running. Closing the editor cancels it.")
+		drawNoticeCard("An export is currently running. Closing Iridium will cancel it.", themeColWarn)
+		imgui.Dummy(imgui.Vec2{Y: 4 * s})
 	}
 	if u.saving {
-		imgui.TextUnformatted("Saving project…")
+		imgui.TextDisabled("Saving project…")
 	} else if v.project.status != "" && v.project.status != "Project saved." {
-		imgui.TextWrapped(v.project.status)
+		drawNoticeCard(v.project.status, themeColDanger)
 	}
+	if unsaved && v.exportBusy() {
+		imgui.TextDisabled("Saving is available once the running export finishes.")
+	}
+	imgui.Dummy(imgui.Vec2{Y: 8 * s})
 	imgui.BeginDisabledV(u.saving)
+	btnH := 28 * s
 	if unsaved {
 		imgui.BeginDisabledV(!v.canSaveProject())
-		if imgui.Button("Save Project…") {
+		if accentButton("Save Project…", imgui.Vec2{X: 0, Y: btnH}) {
 			u.saving = true
 			v.requestProjectPicker(projectSave)
 			u.saving = v.picker != nil
 		}
 		imgui.EndDisabled()
-		imgui.SameLine()
+		imgui.SameLineV(0, 8*s)
 	}
 	proceed := "Close anyway"
 	switch {
@@ -174,7 +186,7 @@ func (v *Preview) drawExitPrompt() {
 	case unsaved:
 		proceed = "Close without saving"
 	}
-	if imgui.Button(proceed) {
+	if imgui.ButtonV(proceed, imgui.Vec2{X: 0, Y: btnH}) {
 		if opening {
 			v.openPending()
 		} else {
@@ -182,13 +194,10 @@ func (v *Preview) drawExitPrompt() {
 		}
 		imgui.CloseCurrentPopup()
 	}
-	imgui.SameLine()
-	if imgui.Button("Cancel") || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
+	imgui.SameLineV(0, 8*s)
+	if imgui.ButtonV("Cancel", imgui.Vec2{X: 0, Y: btnH}) || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
 		u.open = nil
 		imgui.CloseCurrentPopup()
 	}
 	imgui.EndDisabled()
-	if unsaved && v.exportBusy() {
-		imgui.TextWrapped("Saving is available after the export finishes.")
-	}
 }

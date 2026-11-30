@@ -25,6 +25,9 @@ const (
 // Palette tokens matching iridium_theme_windows.h (0xRRGGBB).
 const (
 	themeColBg           uint32 = 0x121313
+	themeColSurfaceDark  uint32 = 0x0E0F0F
+	themeColCardBg       uint32 = 0x171918
+	themeColCardSelected uint32 = 0x16221C
 	themeColLine         uint32 = 0x232625
 	themeColLineSoft     uint32 = 0x262928
 	themeColField        uint32 = 0x1C1E1D

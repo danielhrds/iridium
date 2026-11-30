@@ -120,6 +120,18 @@ func (v *Preview) finishDestinationFolder(status int, path, diagnostic string) {
 	}
 }
 
+func (v *Preview) requestDefaultDestinationFolder() {
+	if v.picker != nil || v.wantDialog || v.destination.conflict != nil {
+		return
+	}
+	dir := C.CString(v.destination.settings.Directory)
+	started := v.startPicker(&filePicker{native: C.picker_create_folder(C.host_window_handle(), dir), folder: true})
+	C.free(unsafe.Pointer(dir))
+	if !started {
+		v.destination.error = "Cannot open the folder picker."
+	}
+}
+
 func (v *Preview) drawDestinationMenu() {
 	if !imgui.BeginMenu("Export destination") {
 		return
@@ -219,7 +231,12 @@ func (v *Preview) drawDestinationVerification() {
 	if !imgui.IsPopupOpenStr(title) {
 		return
 	}
-	if !imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings) {
+	s := uiScale()
+	prepareModalPopup(380 * s)
+	pushModalDialogStyle()
+	open := imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings)
+	popModalDialogStyle()
+	if !open {
 		return
 	}
 	defer imgui.EndPopup()
@@ -229,11 +246,12 @@ func (v *Preview) drawDestinationVerification() {
 	}
 	v.shortcuts.blocked = true
 	if picker.cancelled {
-		imgui.TextUnformatted("Cancelling destination check...")
+		imgui.TextDisabled("Cancelling destination check…")
 		return
 	}
-	imgui.TextUnformatted("Reading the existing file before approving replacement.")
-	if imgui.Button("Cancel") || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
+	imgui.TextWrapped("Inspecting the existing file before approving replacement.")
+	imgui.Dummy(imgui.Vec2{Y: 8 * s})
+	if imgui.ButtonV("Cancel###dest_verify_cancel", imgui.Vec2{X: 0, Y: 28 * s}) || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
 		v.cancelPicker()
 	}
 }
@@ -249,34 +267,47 @@ func (v *Preview) drawDestinationConflict() {
 		imgui.OpenPopupStr(title)
 		picker.video.conflict = false
 	}
-	imgui.SetNextWindowSize(imgui.Vec2{X: min(imgui.MainViewport().WorkSize().X*.9, imgui.FontSize()*38)})
-	if !imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings) {
+	s := uiScale()
+	prepareModalPopup(480 * s)
+	pushModalDialogStyle()
+	open := imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings)
+	popModalDialogStyle()
+	if !open {
 		return
 	}
 	defer imgui.EndPopup()
 	target := picker.video.target
+	imgui.TextDisabled("A file already exists at this destination:")
+	imgui.Dummy(imgui.Vec2{Y: 4 * s})
+	pushThemeFont(themeFontMono, 11)
 	imgui.TextWrapped(target.Path)
-	if imgui.Button("Rename export") {
+	popThemeFont()
+	if err := picker.video.replacementErr; err != nil {
+		imgui.Dummy(imgui.Vec2{Y: 6 * s})
+		drawNoticeCard(err.Error(), themeColWarn)
+	}
+	imgui.Dummy(imgui.Vec2{Y: 10 * s})
+	btnH := 28 * s
+	if accentButton("Rename export###conflict_rename", imgui.Vec2{X: 0, Y: btnH}) {
 		target.Policy, target.Replacement = exportfile.Rename, nil
 		v.submitVideoSave(picker, target)
 		v.destination.conflict = nil
 	}
+	imgui.SameLineV(0, 8*s)
 	imgui.BeginDisabledV(target.Replacement == nil)
-	if imgui.Button("Overwrite selected file") {
+	if imgui.ButtonV("Overwrite file###conflict_overwrite", imgui.Vec2{X: 0, Y: btnH}) {
 		target.Policy = exportfile.Overwrite
 		v.submitVideoSave(picker, target)
 		v.destination.conflict = nil
 	}
 	imgui.EndDisabled()
-	if err := picker.video.replacementErr; err != nil {
-		imgui.TextWrapped(err.Error())
-	}
-	if imgui.Button("Skip export") {
+	imgui.SameLineV(0, 8*s)
+	if imgui.ButtonV("Skip###conflict_skip", imgui.Vec2{X: 0, Y: btnH}) {
 		v.videoSaveMessage(picker, exportfile.ErrSkipped.Error())
 		v.destination.conflict = nil
 	}
-	imgui.SameLine()
-	if imgui.Button("Cancel") || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
+	imgui.SameLineV(0, 8*s)
+	if imgui.ButtonV("Cancel###conflict_cancel", imgui.Vec2{X: 0, Y: btnH}) || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
 		v.destination.conflict = nil
 	}
 	if v.destination.conflict == nil {

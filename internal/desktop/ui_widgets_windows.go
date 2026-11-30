@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"math"
+	"os/exec"
+	"path/filepath"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 )
@@ -307,4 +309,324 @@ func drawPanelHeaderBar(height float32) (minPos, maxPos imgui.Vec2) {
 	dl.AddRectFilled(minPos, maxPos, themeU32(themeColBg, 1))
 	dl.AddLine(imgui.Vec2{X: minPos.X, Y: maxPos.Y - 1}, imgui.Vec2{X: maxPos.X, Y: maxPos.Y - 1}, themeU32(themeColLine, 1))
 	return minPos, maxPos
+}
+
+// drawModalHeaderBar renders a 40 px modal header bar with a bold title, optional muted subtitle,
+// bottom 1 px border, and right-aligned close button.
+func drawModalHeaderBar(title, subtitle string, closeID string, onClose func()) (minPos, maxPos imgui.Vec2) {
+	s := uiScale()
+	h := 40 * s
+	minPos, maxPos = drawPanelHeaderBar(h)
+	dl := imgui.WindowDrawList()
+
+	x := minPos.X + 16*s
+	pushThemeFont(themeFontUIBold, 14)
+	titleSz := imgui.CalcTextSize(title)
+	dl.AddTextVec2(imgui.Vec2{X: x, Y: minPos.Y + (h-titleSz.Y)*0.5}, themeU32(themeColText, 1), title)
+	popThemeFont()
+	x += titleSz.X + 10*s
+
+	closeW := 28 * s
+	closeBtnMin := imgui.Vec2{X: maxPos.X - 10*s - closeW, Y: minPos.Y + (h-closeW)*0.5}
+
+	if subtitle != "" && closeBtnMin.X-10*s > x+12*s {
+		pushThemeFont(themeFontUI, 12)
+		subSz := imgui.CalcTextSize(subtitle)
+		dl.PushClipRectV(imgui.Vec2{X: x, Y: minPos.Y}, imgui.Vec2{X: closeBtnMin.X - 10*s, Y: maxPos.Y}, true)
+		dl.AddTextVec2(imgui.Vec2{X: x, Y: minPos.Y + (h-subSz.Y)*0.5}, themeU32(themeColTextDim, 1), subtitle)
+		dl.PopClipRect()
+		popThemeFont()
+	}
+
+	if onClose != nil {
+		imgui.SetCursorScreenPos(closeBtnMin)
+		if imgui.InvisibleButton(closeID, imgui.Vec2{X: closeW, Y: closeW}) {
+			onClose()
+		}
+		hov := imgui.IsItemHovered()
+		held := imgui.IsItemActive()
+		fg := themeU32(themeColTextMuted, 1)
+		if held {
+			dl.AddRectFilledV(closeBtnMin, imgui.Vec2{X: closeBtnMin.X + closeW, Y: closeBtnMin.Y + closeW}, themeU32(themeColButtonActive, 1), 3*s, 0)
+			fg = themeU32(themeColText, 1)
+		} else if hov {
+			dl.AddRectFilledV(closeBtnMin, imgui.Vec2{X: closeBtnMin.X + closeW, Y: closeBtnMin.Y + closeW}, themeU32(themeColField, 1), 3*s, 0)
+			fg = themeU32(themeColText, 1)
+		}
+		cx := float32(math.Round(float64(closeBtnMin.X + closeW*0.5)))
+		cy := float32(math.Round(float64(closeBtnMin.Y + closeW*0.5)))
+		r := 4.5 * s
+		dl.AddLineArgs(imgui.Vec2{X: cx - r, Y: cy - r}, imgui.Vec2{X: cx + r, Y: cy + r}, fg, 1.2)
+		dl.AddLineArgs(imgui.Vec2{X: cx + r, Y: cy - r}, imgui.Vec2{X: cx - r, Y: cy + r}, fg, 1.2)
+	}
+	imgui.SetCursorScreenPos(imgui.Vec2{X: minPos.X, Y: maxPos.Y})
+	return minPos, maxPos
+}
+
+// drawSectionLabel renders an uppercase 11 px muted section title matching the Inspector style.
+func drawSectionLabel(label string) {
+	pushThemeFont(themeFontSmall, 11)
+	imgui.PushStyleColorVec4(imgui.ColText, themeVec4(themeColTextMuted, 1))
+	imgui.TextUnformatted(label)
+	imgui.PopStyleColor()
+	popThemeFont()
+}
+
+// drawMutedWrapped renders wrapped secondary helper text in muted neutral color without horizontal clipping.
+func drawMutedWrapped(text string) {
+	pushThemeFont(themeFontSmall, 11)
+	imgui.PushStyleColorVec4(imgui.ColText, themeVec4(themeColTextMuted, 1))
+	imgui.TextWrapped(text)
+	imgui.PopStyleColor()
+	popThemeFont()
+}
+
+// drawRadioCard renders a clickable option card with a circular radio indicator.
+// When blocked is true, it renders at 55% opacity with the one-line reason below without forcing a mode switch.
+func drawRadioCard(id, title, subtitle string, selected, blocked bool, blockReason string) bool {
+	s := uiScale()
+	w := max(1, imgui.ContentRegionAvail().X)
+	padX, padY := 11*s, 9*s
+	radioR := 5.5 * s
+	textLeft := padX + radioR*2 + 9*s
+	wrapW := max(24*s, w-textLeft-padX)
+
+	pushThemeFont(themeFontUIBold, 13)
+	titleH := imgui.CalcTextSizeV(title, false, wrapW).Y
+	popThemeFont()
+
+	var subH, reasonH float32
+	if subtitle != "" {
+		pushThemeFont(themeFontSmall, 11)
+		subH = imgui.CalcTextSizeV(subtitle, false, wrapW).Y
+		popThemeFont()
+	}
+	if blocked && blockReason != "" {
+		pushThemeFont(themeFontSmall, 11)
+		reasonH = imgui.CalcTextSizeV(blockReason, false, wrapW).Y
+		popThemeFont()
+	}
+
+	h := padY*2 + titleH
+	if subH > 0 {
+		h += 3*s + subH
+	}
+	if reasonH > 0 {
+		h += 4*s + reasonH
+	}
+
+	pos := imgui.CursorScreenPos()
+	pMax := imgui.Vec2{X: pos.X + w, Y: pos.Y + h}
+	pressed := imgui.InvisibleButton(id, imgui.Vec2{X: w, Y: h})
+	hov := imgui.IsItemHovered()
+
+	alpha := float32(1)
+	if blocked {
+		alpha = 0.55
+	}
+	dl := imgui.WindowDrawList()
+	bg := themeU32(themeColCardBg, alpha)
+	border := themeU32(themeColLine, alpha)
+	if selected {
+		bg = themeU32(themeColCardSelected, alpha)
+		border = themeU32(themeColAccent, alpha)
+	} else if hov {
+		bg = themeU32(themeColButtonHover, alpha)
+		border = themeU32(themeColOutline, alpha)
+	}
+	dl.AddRectFilledV(pos, pMax, bg, 3*s, 0)
+	dl.AddRectV(pos, pMax, border, 3*s, 1, 0)
+
+	// Radio circle aligned with the first line of the title.
+	rc := imgui.Vec2{X: pos.X + padX + radioR, Y: pos.Y + padY + titleH*0.5}
+	if selected {
+		dl.AddCircleV(rc, radioR, themeU32(themeColAccent, alpha), 18, 1.5*s)
+		dl.AddCircleFilledV(rc, radioR*0.52, themeU32(themeColAccent, alpha), 14)
+	} else {
+		dl.AddCircleV(rc, radioR, themeU32(themeColTextDim, alpha), 18, 1.2*s)
+	}
+
+	clipRect := imgui.Vec4{X: pos.X, Y: pos.Y, Z: pMax.X, W: pMax.Y}
+	dl.PushClipRectV(pos, pMax, true)
+	ty := pos.Y + padY
+	pushThemeFont(themeFontUIBold, 13)
+	dl.AddTextFontPtrV(imgui.CurrentFont(), imgui.FontSize(), imgui.Vec2{X: pos.X + textLeft, Y: ty}, themeU32(themeColText, alpha), title, wrapW, &clipRect)
+	popThemeFont()
+	ty += titleH
+
+	if subH > 0 {
+		ty += 3 * s
+		pushThemeFont(themeFontSmall, 11)
+		dl.AddTextFontPtrV(imgui.CurrentFont(), imgui.FontSize(), imgui.Vec2{X: pos.X + textLeft, Y: ty}, themeU32(themeColTextMuted, alpha), subtitle, wrapW, &clipRect)
+		popThemeFont()
+		ty += subH
+	}
+	if reasonH > 0 {
+		ty += 4 * s
+		pushThemeFont(themeFontSmall, 11)
+		dl.AddTextFontPtrV(imgui.CurrentFont(), imgui.FontSize(), imgui.Vec2{X: pos.X + textLeft, Y: ty}, themeU32(themeColWarn, 0.92), blockReason, wrapW, &clipRect)
+		popThemeFont()
+	}
+	dl.PopClipRect()
+	return pressed
+}
+
+// drawPillRow returns the clicked index, or -1 if unchanged.
+func drawPillRow(idPrefix string, options []string, active int) int {
+	s := uiScale()
+	h := 24 * s
+	padX := 10 * s
+	gap := 5 * s
+	avail := max(1, imgui.ContentRegionAvail().X)
+	startX := imgui.CursorScreenPos().X
+	curX := startX
+	curY := imgui.CursorScreenPos().Y
+	dl := imgui.WindowDrawList()
+	clicked := -1
+
+	pushThemeFont(themeFontSmall, 11)
+	defer popThemeFont()
+
+	for i, label := range options {
+		ts := imgui.CalcTextSize(label)
+		w := ts.X + padX*2
+		if i > 0 && curX-startX+w > avail {
+			curX = startX
+			curY += h + gap
+		}
+		pMin := imgui.Vec2{X: curX, Y: curY}
+		pMax := imgui.Vec2{X: curX + w, Y: curY + h}
+		imgui.SetCursorScreenPos(pMin)
+		imgui.PushIDInt(int32(i))
+		if imgui.InvisibleButton(idPrefix, imgui.Vec2{X: w, Y: h}) {
+			clicked = i
+		}
+		imgui.PopID()
+		hov := imgui.IsItemHovered()
+		held := imgui.IsItemActive()
+		isActive := i == active
+
+		bg := themeU32(themeColField, 1)
+		border := themeU32(themeColLine, 1)
+		fg := themeU32(themeColTextMuted, 1)
+		if isActive {
+			bg = themeU32(themeColCardSelected, 1)
+			border = themeU32(themeColAccent, 1)
+			fg = themeU32(themeColText, 1)
+		} else if held {
+			bg = themeU32(themeColButtonActive, 1)
+			fg = themeU32(themeColText, 1)
+		} else if hov {
+			bg = themeU32(themeColButtonHover, 1)
+			border = themeU32(themeColOutline, 1)
+			fg = themeU32(themeColText, 1)
+		}
+		dl.AddRectFilledV(pMin, pMax, bg, 3*s, 0)
+		dl.AddRectV(pMin, pMax, border, 3*s, 1, 0)
+		dl.AddTextVec2(imgui.Vec2{X: pMin.X + (w-ts.X)*0.5, Y: pMin.Y + (h-ts.Y)*0.5}, fg, label)
+		curX += w + gap
+	}
+	imgui.SetCursorScreenPos(imgui.Vec2{X: startX, Y: curY + h})
+	imgui.Dummy(imgui.Vec2{X: 0, Y: 0})
+	return clicked
+}
+
+// drawNoticeCard draws a slim neutral card with a 2 px colored left accent strip for warnings,
+// errors, or inline status notes.
+func drawNoticeCard(text string, accentRGB uint32) {
+	if text == "" {
+		return
+	}
+	s := uiScale()
+	w := max(1, imgui.ContentRegionAvail().X)
+	padX, padY := 10*s, 7*s
+	wrapW := max(24*s, w-padX*2-4*s)
+
+	pushThemeFont(themeFontSmall, 11)
+	defer popThemeFont()
+	ts := imgui.CalcTextSizeV(text, false, wrapW)
+	h := ts.Y + padY*2
+	pos := imgui.CursorScreenPos()
+	pMax := imgui.Vec2{X: pos.X + w, Y: pos.Y + h}
+	dl := imgui.WindowDrawList()
+	dl.AddRectFilledV(pos, pMax, themeU32(themeColCardBg, 1), 3*s, 0)
+	dl.AddRectV(pos, pMax, themeU32(accentRGB, 0.45), 3*s, 1, 0)
+	dl.AddRectFilled(imgui.Vec2{X: pos.X, Y: pos.Y + 1}, imgui.Vec2{X: pos.X + 2.5*s, Y: pMax.Y - 1}, themeU32(accentRGB, 1))
+	textCol := themeU32(themeColText, 1)
+	if accentRGB == themeColWarn {
+		textCol = themeU32(themeColWarn, 1)
+	}
+	clipRect := imgui.Vec4{X: pos.X, Y: pos.Y, Z: pMax.X, W: pMax.Y}
+	dl.AddTextFontPtrV(imgui.CurrentFont(), imgui.FontSize(), imgui.Vec2{X: pos.X + padX + 2*s, Y: pos.Y + padY}, textCol, text, wrapW, &clipRect)
+	imgui.Dummy(imgui.Vec2{X: w, Y: h})
+}
+
+// drawStatusDot renders a smooth filled status dot (typically 8 px diameter).
+func drawStatusDot(dl *imgui.DrawList, cx, cy, radius float32, col uint32) {
+	dl.AddCircleFilledV(imgui.Vec2{X: cx, Y: cy}, radius, col, 16)
+}
+
+func drawThemedProgressBar(fraction, height float32, label string) {
+	s := uiScale()
+	if height <= 0 {
+		height = 6 * s
+	}
+	w := max(1, imgui.ContentRegionAvail().X)
+	frac := max(0, min(1, fraction))
+	pos := imgui.CursorScreenPos()
+	dl := imgui.WindowDrawList()
+	barW := w
+	var labelSz imgui.Vec2
+	if label != "" {
+		pushThemeFont(themeFontMono, 11)
+		labelSz = imgui.CalcTextSize(label)
+		popThemeFont()
+		barW = max(24*s, w-labelSz.X-8*s)
+	}
+	rowH := max(height, labelSz.Y)
+	barY := pos.Y + (rowH-height)*0.5
+	dl.AddRectFilledV(imgui.Vec2{X: pos.X, Y: barY}, imgui.Vec2{X: pos.X + barW, Y: barY + height}, themeU32(themeColSliderTrack, 1), height*0.5, 0)
+	if frac > 0 {
+		fillW := max(height, barW*frac)
+		dl.AddRectFilledV(imgui.Vec2{X: pos.X, Y: barY}, imgui.Vec2{X: pos.X + min(barW, fillW), Y: barY + height}, themeU32(themeColAccent, 1), height*0.5, 0)
+	}
+	if label != "" {
+		pushThemeFont(themeFontMono, 11)
+		dl.AddTextVec2(imgui.Vec2{X: pos.X + barW + 8*s, Y: pos.Y + (rowH-labelSz.Y)*0.5}, themeU32(themeColTextMuted, 1), label)
+		popThemeFont()
+	}
+	imgui.Dummy(imgui.Vec2{X: w, Y: rowH})
+}
+
+func prepareModalPopup(width float32) {
+	s := uiScale()
+	vp := imgui.MainViewport()
+	work := vp.WorkSize()
+	origin := vp.WorkPos()
+	clampedW := min(work.X*0.92, max(240*s, width))
+	imgui.SetNextWindowSizeV(imgui.Vec2{X: clampedW, Y: 0}, imgui.CondAlways)
+	imgui.SetNextWindowPosV(imgui.Vec2{X: origin.X + work.X*0.5, Y: origin.Y + work.Y*0.5}, imgui.CondAppearing, imgui.Vec2{X: 0.5, Y: 0.5})
+}
+
+func pushModalDialogStyle() {
+	s := uiScale()
+	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.Vec2{X: 16 * s, Y: 14 * s})
+	imgui.PushStyleVarFloat(imgui.StyleVarWindowRounding, 0)
+	imgui.PushStyleVarFloat(imgui.StyleVarWindowBorderSize, 1)
+	imgui.PushStyleColorVec4(imgui.ColPopupBg, themeVec4(themeColBg, 1))
+	imgui.PushStyleColorVec4(imgui.ColBorder, themeVec4(themeColOutline, 1))
+}
+
+func popModalDialogStyle() {
+	imgui.PopStyleColorV(2)
+	imgui.PopStyleVarV(3)
+}
+
+// openPathInExplorer reveals a file in Windows File Explorer without blocking the UI thread.
+func openPathInExplorer(path string) {
+	if path == "" {
+		return
+	}
+	clean := filepath.Clean(path)
+	_ = exec.Command("explorer.exe", "/select,"+clean).Start()
 }

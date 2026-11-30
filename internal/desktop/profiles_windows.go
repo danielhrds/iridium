@@ -78,8 +78,30 @@ func (v *Preview) drawExportProfiles(focused bool) {
 	v.drawProfileNameDialog()
 }
 
+func (v *Preview) deleteExportProfile(index int) {
+	if v.preferences == nil {
+		return
+	}
+	config := v.preferences.Snapshot().Config
+	if index < 0 || index >= len(config.Profiles) {
+		return
+	}
+	name := config.Profiles[index].Name
+	next := make([]preferences.ExportProfile, 0, len(config.Profiles)-1)
+	next = append(next, config.Profiles[:index]...)
+	next = append(next, config.Profiles[index+1:]...)
+	config.Profiles = next
+	if v.preferences.Submit(config) {
+		v.profiles.status = "Deleted profile " + name
+	}
+}
+
 func (v *Preview) chooseExportProfile(label string) (preferences.ExportProfile, bool) {
-	imgui.SetNextItemWidth(-1)
+	return v.chooseExportProfileWidth(label, -1)
+}
+
+func (v *Preview) chooseExportProfileWidth(label string, width float32) (preferences.ExportProfile, bool) {
+	imgui.SetNextItemWidth(width)
 	if !imgui.BeginCombo("##"+label, label) {
 		return preferences.ExportProfile{}, false
 	}
@@ -115,39 +137,47 @@ func (v *Preview) drawProfileNameDialog() {
 	if !imgui.IsPopupOpenStr(title) {
 		return
 	}
-	imgui.SetNextWindowSizeV(imgui.Vec2{X: min(imgui.MainViewport().WorkSize().X*.95, imgui.FontSize()*28)}, imgui.CondAppearing)
-	if !imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings) {
+	s := uiScale()
+	prepareModalPopup(400 * s)
+	pushModalDialogStyle()
+	open := imgui.BeginPopupModalV(title, nil, imgui.WindowFlagsAlwaysAutoResize|imgui.WindowFlagsNoSavedSettings)
+	popModalDialogStyle()
+	if !open {
 		return
 	}
 	defer imgui.EndPopup()
 	if u.imported == nil {
-		imgui.TextWrapped("Save the export settings and filename conflict policy.")
+		imgui.TextDisabled("Saves the current export mode, encoder, audio, and filename conflict settings.")
 	} else {
 		imgui.TextWrapped("A profile named " + u.imported.Name + " already exists. Enter a new name for the imported profile.")
 	}
+	imgui.Dummy(imgui.Vec2{Y: 6 * s})
 	if imgui.IsWindowAppearing() {
 		imgui.SetKeyboardFocusHere()
 	}
 	imgui.SetNextItemWidth(-1)
 	enter := imgui.InputTextWithHint("##profile name", "Profile name", &u.name, imgui.InputTextFlagsEnterReturnsTrue|imgui.InputTextFlagsAutoSelectAll, nil)
+	if u.validation != "" {
+		imgui.Dummy(imgui.Vec2{Y: 6 * s})
+		drawNoticeCard(u.validation, themeColWarn)
+	}
+	imgui.Dummy(imgui.Vec2{Y: 10 * s})
 	action := "Save profile"
 	if u.imported != nil {
 		action = "Import profile"
 	}
-	if imgui.Button(action) || enter {
+	btnH := 28 * s
+	if accentButton(action+"###profile_confirm", imgui.Vec2{X: 0, Y: btnH}) || enter {
 		if err := v.confirmProfileName(); err != nil {
 			u.validation = err.Error()
 		} else {
 			imgui.CloseCurrentPopup()
 		}
 	}
-	imgui.SameLine()
-	if imgui.Button("Cancel") || imgui.IsKeyPressedBool(imgui.KeyEscape) {
+	imgui.SameLineV(0, 8*s)
+	if imgui.ButtonV("Cancel###profile_cancel", imgui.Vec2{X: 0, Y: btnH}) || imgui.IsKeyPressedBoolV(imgui.KeyEscape, false) {
 		u.imported = nil
 		imgui.CloseCurrentPopup()
-	}
-	if u.validation != "" {
-		imgui.TextWrapped(u.validation)
 	}
 }
 
