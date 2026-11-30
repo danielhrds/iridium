@@ -303,15 +303,55 @@ func (v *Preview) hasImportedAudioInExport(all bool) bool {
 	return false
 }
 
-func (v *Preview) drawImportedAudioClips(draw *imgui.DrawList, rows timelineAudioRows, left, right float32, project func(time.Duration) float32) {
+func (v *Preview) drawImportedAudioHeaders(draw *imgui.DrawList, importedTop, rowHeight, rowGap, x, left, scale float32, mouse imgui.Vec2, hovered bool) {
 	a := &v.importedAudio
+	stride := rowHeight + rowGap
+	btnW, btnH := 14*scale, 18*scale
+	muteX := left - 8*scale - btnW
 	for index, track := range a.tracks {
-		row := len(v.timeline.audioTracks) + index
-		y := rows.y(row)
-		if y+rows.height <= draw.ClipRectMin().Y || y >= draw.ClipRectMax().Y {
+		y := importedTop + float32(index)*stride
+		if y+rowHeight <= draw.ClipRectMin().Y || y >= draw.ClipRectMax().Y {
 			continue
 		}
-		draw.AddLine(imgui.Vec2{X: left, Y: y}, imgui.Vec2{X: right, Y: y}, imgui.ColorU32Col(imgui.ColBorder))
+		waveRGB, _ := trackWaveAndBody(index, true)
+		chipH := rowHeight * 0.55
+		chipY := y + (rowHeight-chipH)*0.5
+		draw.AddRectFilledV(imgui.Vec2{X: x + 10*scale, Y: chipY}, imgui.Vec2{X: x + 13*scale, Y: chipY + chipH}, themeU32(waveRGB, 1), 1.5*scale, 0)
+
+		pushThemeFont(themeFontMono, 10)
+		idText := fmt.Sprintf("M%d", index+1)
+		idSz := imgui.CalcTextSize(idText)
+		draw.AddTextVec2(imgui.Vec2{X: x + 21*scale, Y: y + (rowHeight-idSz.Y)*0.5}, themeU32(themeColTextFaint, 1), idText)
+		popThemeFont()
+
+		nameLeft := x + 21*scale + idSz.X + 6*scale
+		nameRight := muteX - 4*scale
+		pushThemeFont(themeFontUI, 12)
+		if nameRight > nameLeft+4 {
+			draw.PushClipRectV(imgui.Vec2{X: nameLeft, Y: y}, imgui.Vec2{X: nameRight, Y: y + rowHeight}, true)
+			draw.AddTextVec2(imgui.Vec2{X: nameLeft, Y: y + (rowHeight-imgui.TextLineHeight())*0.5}, themeU32(themeColText, 1), track.name)
+			draw.PopClipRect()
+		}
+		popThemeFont()
+
+		btnY := y + (rowHeight-btnH)*0.5
+		muted := len(track.clips) > 0 && track.clips[0].Muted
+		mHov := hovered && mouse.X >= muteX && mouse.X <= muteX+btnW && mouse.Y >= btnY && mouse.Y <= btnY+btnH
+		drawTrackHeaderToggle(draw, muteX, btnY, btnW, btnH, scale, "M", muted, mHov, false)
+	}
+}
+
+func (v *Preview) drawImportedAudioClips(draw *imgui.DrawList, importedTop, rowHeight, rowGap, left, right, scale float32, project func(time.Duration) float32) {
+	a := &v.importedAudio
+	stride := rowHeight + rowGap
+	topPad := min(12*scale, rowHeight*0.3)
+	botPad := min(2*scale, rowHeight*0.08)
+	for index, track := range a.tracks {
+		y := importedTop + float32(index)*stride
+		if y+rowHeight <= draw.ClipRectMin().Y || y >= draw.ClipRectMax().Y {
+			continue
+		}
+		waveRGB, bodyRGB := trackWaveAndBody(index, true)
 		for _, clip := range track.clips {
 			if a.gesture.active && a.gesture.preview.ID == clip.ID {
 				clip = a.gesture.preview
@@ -320,25 +360,33 @@ func (v *Preview) drawImportedAudioClips(draw *imgui.DrawList, rows timelineAudi
 				continue
 			}
 			x1, x2 := max(left, project(max(0, clip.Offset))), min(right, project(clip.End()))
-			if x2 > x1 {
-				color := imgui.ColHeaderHovered
-				if clip.ID == a.selected {
-					color = imgui.ColHeaderActive
-				}
-				draw.AddRectFilled(imgui.Vec2{X: x1, Y: y + 2}, imgui.Vec2{X: x2, Y: y + rows.height - 2}, imgui.ColorU32Col(color))
-				if clip.Muted {
-					draw.AddRectFilled(imgui.Vec2{X: x1, Y: y + 2}, imgui.Vec2{X: x2, Y: y + rows.height - 2}, imgui.ColorU32ColV(imgui.ColWindowBg, .65))
-				}
-				draw.PushClipRectV(imgui.Vec2{X: x1, Y: y}, imgui.Vec2{X: x2, Y: y + rows.height}, true)
-				label := track.name + "  " + audioGainLabel(clip.GainDB)
-				if clip.Muted {
-					label += "  Muted"
-				}
-				draw.AddTextVec2(imgui.Vec2{X: x1 + 4, Y: y + (rows.height-imgui.TextLineHeight())/2}, imgui.ColorU32Col(imgui.ColText), label)
-				for _, x := range []float32{x1, x2 - 1} {
-					draw.AddLine(imgui.Vec2{X: x, Y: y + 3}, imgui.Vec2{X: x, Y: y + rows.height - 3}, imgui.ColorU32Col(imgui.ColBorder))
-				}
-				draw.PopClipRect()
+			if x2 <= x1 {
+				continue
+			}
+			pMin := imgui.Vec2{X: x1, Y: y}
+			pMax := imgui.Vec2{X: x2, Y: y + rowHeight}
+			draw.AddRectFilledV(pMin, pMax, themeU32(bodyRGB, 1), 1*scale, 0)
+
+			// Waveform band (baseline or cached source waveform if detached) + gain line.
+			waveTop, waveBot := y+topPad, y+rowHeight-botPad
+			midY := (waveTop + waveBot) * 0.5
+			draw.AddLine(imgui.Vec2{X: x1, Y: midY}, imgui.Vec2{X: x2, Y: midY}, themeU32(waveRGB, 0.55))
+			if !clip.Muted {
+				drawAudioGainLine(draw, x1, x2, waveTop, waveBot, clip.GainDB)
+			}
+
+			draw.PushClipRectV(pMin, pMax, true)
+			pushThemeFont(themeFontSmall, 10)
+			draw.AddTextVec2(imgui.Vec2{X: x1 + 6*scale, Y: y + 1*scale}, themeU32(0xFFFFFF, 0.85), track.name)
+			popThemeFont()
+			if clip.Muted {
+				drawAudioMuteHatch(draw, pMin, pMax, scale)
+			} else if clip.GainDB > 0 {
+				drawAudioGainBadge(draw, x1, x2, y, scale, clip.GainDB)
+			}
+			draw.PopClipRect()
+			if clip.ID == a.selected {
+				draw.AddRectV(imgui.Vec2{X: x1 + 1, Y: y + 1}, imgui.Vec2{X: x2 - 1, Y: y + rowHeight - 1}, themeU32(themeColAccent, 1), 1*scale, 2*scale, 0)
 			}
 		}
 	}

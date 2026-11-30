@@ -12,7 +12,7 @@ import (
 
 // The prompts share one popup ID so a close request can take over an open prompt.
 const (
-	exitPromptTitle        = "Close Video Editor?###unsaved-changes"
+	exitPromptTitle        = "Close Iridium?###unsaved-changes"
 	openVideoPromptTitle   = "Open another video?###unsaved-changes"
 	openProjectPromptTitle = "Open another project?###unsaved-changes"
 )

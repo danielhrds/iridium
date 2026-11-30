@@ -73,26 +73,6 @@ func (v *Preview) handleVideoAudioDetach(mouse imgui.Vec2, top, bottom, left flo
 	imgui.EndDisabled()
 }
 
-func (v *Preview) drawDetachedAudio(draw *imgui.DrawList, rows timelineAudioRows, left, right float32, project func(time.Duration) float32) {
-	s := &v.segments.list
-	if !s.HasDetachedAudio() {
-		return
-	}
-	for index := v.timeline.first; index < v.timeline.last; index++ {
-		clip := v.timeline.index.At(index)
-		x1, x2 := max(left, project(clip.Start)), min(right, project(clip.End))
-		for row := rows.first; row < rows.last; row++ {
-			if s.AudioDetached(index, v.timeline.audioTracks[row].stream) {
-				y := rows.y(row)
-				draw.AddRectFilled(imgui.Vec2{X: x1, Y: y + 2}, imgui.Vec2{X: x2, Y: y + rows.height - 2}, imgui.ColorU32Col(imgui.ColFrameBg))
-				draw.PushClipRectV(imgui.Vec2{X: x1, Y: y}, imgui.Vec2{X: x2, Y: y + rows.height}, true)
-				draw.AddTextVec2(imgui.Vec2{X: x1 + 4, Y: y + (rows.height-imgui.TextLineHeight())/2}, imgui.ColorU32Col(imgui.ColTextDisabled), "Detached")
-				draw.PopClipRect()
-			}
-		}
-	}
-}
-
 func (v *Preview) sourceAudioLinked(clip, stream int) bool {
 	if clip >= 0 {
 		return !v.segments.list.AudioDetached(clip, stream)

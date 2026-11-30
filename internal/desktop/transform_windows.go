@@ -30,7 +30,11 @@ func (v *Preview) imageEditsActive() bool {
 }
 
 func (v *Preview) previewProjection(viewport, clip videogeometry.Rect) (videogeometry.Projection, bool) {
-	source, transform := v.previewSource(), v.videoTransform().Geometry()
+	source := v.previewSource()
+	if v.layout.viewerOriginal {
+		return videogeometry.Project(source, videogeometry.Transform{}, viewport, clip)
+	}
+	transform := v.videoTransform().Geometry()
 	if v.crop.enabled {
 		transform.Crop = videogeometry.Rect{}
 		return videogeometry.Project(source, transform, viewport, clip)

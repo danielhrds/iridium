@@ -4,6 +4,40 @@
 extern "C" {
 #endif
 int host_open(void *context);
+enum {
+    HOST_FONT_UI = 0,
+    HOST_FONT_UI_BOLD = 1,
+    HOST_FONT_SMALL = 2,
+    HOST_FONT_MONO = 3,
+    HOST_FONT_MONO_BIG = 4
+};
+int host_load_fonts(
+    const void *sans_regular, int sans_regular_size,
+    const void *sans_semibold, int sans_semibold_size,
+    const void *sans_medium, int sans_medium_size,
+    const void *mono_regular, int mono_regular_size,
+    const void *mono_medium, int mono_medium_size,
+    const void *lucide, int lucide_size);
+void host_push_font(int font_id, float size_base);
+void host_pop_font(void);
+int host_accent_button(const char *label, float width, float height);
+void host_draw_logo(float x, float y, float size, int on_green);
+void host_font_atlas_stats(int *font_count, int *tex_count, int *width, int *height, uint64_t *bytes);
+const char *host_font_loader_name(void);
+void host_window_minimize(void);
+void host_window_toggle_maximize(void);
+int host_window_is_maximized(void);
+void host_window_close(void);
+void host_set_titlebar_layout(float height, const float *rects, int rect_count);
+void host_dock_node_hide_tab_bar(unsigned int node_id);
+typedef struct {
+    float x0, y0, x1, y1;
+    uint32_t col;
+} host_wave_rect;
+void host_draw_waveform_batch(float ox, float oy, const host_wave_rect *rects, int count);
+uintptr_t host_thumb_atlas_init(int cols, int rows, int cell_w, int cell_h);
+int host_thumb_atlas_upload(int slot, int w, int h, const unsigned char *pixels);
+void host_thumb_atlas_release(void);
 enum { HOST_MESSAGES = 1, HOST_FRAME_AVAILABLE = 2, HOST_DIAGNOSTICS = 4 };
 #define HOST_WAIT_INFINITE UINT32_MAX
 int host_events(unsigned timeout_ms);

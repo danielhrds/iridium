@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/editing"
 )
 
@@ -83,34 +82,53 @@ func (v *Preview) updateTimelineWaveforms(rows timelineAudioRows, span time.Dura
 	})
 }
 
-func (w *waveformControls) draw(draw *imgui.DrawList, u *timelineControls, rows timelineAudioRows, left, width float32, project func(time.Duration) float32) {
+func (w *waveformControls) draw(v *Preview, rows timelineAudioRows, left, width, scale float32, project func(time.Duration) float32) {
 	if w.view.span == 0 || len(w.cache) == 0 {
 		return
 	}
-	geometry := waveformGeometry{view: w.view, width: width, rowHeight: rows.height, dataRevision: w.dataRevision}
+	u := &v.timeline
+	geometry := waveformGeometry{
+		view:         w.view,
+		width:        width,
+		rowHeight:    rows.height,
+		rowGap:       rows.gap,
+		scale:        scale,
+		dataRevision: w.dataRevision,
+	}
 	if w.geometry != geometry {
 		w.geometry = geometry
 		w.columns = w.columns[:0]
+		clipGap := 2 * scale
 		for index := u.first; index < u.last; index++ {
 			clip := u.index.At(index)
-			x1 := max(left, project(clip.Start)) + 1 - left
-			x2 := min(left+width, project(clip.End)) - 1 - left
-			w.projectClip(clip, rows, u.audioTracks, x1, x2)
+			x1 := max(left, project(clip.Start)) - left
+			x2 := min(left+width, project(clip.End)-clipGap) - left
+			w.projectClip(v, index, clip, rows, u.audioTracks, x1, x2, scale)
 		}
+		w.rebuildBatch()
 	}
-	signal := imgui.ColorU32Col(imgui.ColText)
-	baseline := imgui.ColorU32Col(imgui.ColTextDisabled)
-	for _, column := range w.columns {
-		color := signal
-		if column.bottom-column.top <= 1 {
-			color = baseline
+	drawWaveformBatch(left, rows.top, w.batch)
+}
+
+func (w *waveformControls) rebuildBatch() {
+	maxRects := len(w.columns) * 2
+	if cap(w.batch) < maxRects {
+		w.batch = make([]waveformBatchRect, 0, min(2*waveformMaxColumns, max(512, maxRects)))
+	}
+	w.batch = w.batch[:0]
+	for _, col := range w.columns {
+		w.batch = append(w.batch, waveformBatchRect{
+			X0: col.left, Y0: col.top, X1: col.right, Y1: col.bottom, Col: col.peakCol,
+		})
+		if col.rmsBottom-col.rmsTop >= 0.5 && col.rmsCol != 0 {
+			w.batch = append(w.batch, waveformBatchRect{
+				X0: col.left, Y0: col.rmsTop, X1: col.right, Y1: col.rmsBottom, Col: col.rmsCol,
+			})
 		}
-		draw.AddRectFilled(imgui.Vec2{X: left + column.left, Y: rows.top + column.top},
-			imgui.Vec2{X: left + column.right, Y: rows.top + column.bottom}, color)
 	}
 }
 
-func (w *waveformControls) projectClip(clip editing.TimelineClip, rows timelineAudioRows, tracks []timelineAudioTrack, x1, x2 float32) {
+func (w *waveformControls) projectClip(v *Preview, clipIndex int, clip editing.TimelineClip, rows timelineAudioRows, tracks []timelineAudioTrack, x1, x2, scale float32) {
 	if x2 <= x1 {
 		return
 	}
@@ -121,7 +139,10 @@ func (w *waveformControls) projectClip(clip editing.TimelineClip, rows timelineA
 		return
 	}
 	columns := max(1, int(math.Ceil(float64(x2-x1)/2)))
-	height := (rows.height - 8) / 2
+	topPad := min(14*scale, rows.height*0.25)
+	botPad := min(2*scale, rows.height*0.08)
+	waveH := max(2, rows.height-topPad-botPad)
+	halfH := waveH * 0.48
 	columnWidth := (x2 - x1) / float32(columns)
 	left := x1
 	for column := range columns {
@@ -136,14 +157,40 @@ func (w *waveformControls) projectClip(clip editing.TimelineClip, rows timelineA
 		to = min(end, max(from+1, to))
 		right := x1 + columnWidth*float32(column+1)
 		for row := rows.first; row < rows.last; row++ {
-			peak, ok := w.peak(tracks[row].stream, from, to)
+			stream := tracks[row].stream
+			if v.segments.list.AudioDetached(clipIndex, stream) {
+				continue
+			}
+			peak, ok := w.peak(stream, from, to)
 			if !ok {
 				continue
 			}
-			center := (float32(row) + .5) * rows.height
-			top := center - max(.5, waveformDisplayLevel(peak.High)*height)
-			bottom := center + max(.5, waveformDisplayLevel(peak.Low)*height)
-			w.addColumn(waveformColumn{left: left, right: right, top: top, bottom: bottom})
+			waveRGB, _ := trackWaveAndBody(row, false)
+			rowY := float32(row) * (rows.height + rows.gap)
+			center := rowY + topPad + waveH*0.5
+			hi := waveformDisplayLevel(peak.High)
+			lo := waveformDisplayLevel(peak.Low)
+			if hi == 0 && lo == 0 {
+				w.addColumn(waveformColumn{
+					left: left, right: right,
+					top: center - 0.5, bottom: center + 0.5,
+					peakCol: themeU32(waveRGB, 0.30),
+				})
+				continue
+			}
+			pTop := center - max(0.5, hi*halfH)
+			pBot := center + max(0.5, lo*halfH)
+			rms := min(max(hi, lo), waveformDisplayLevelU16(peak.RMS))
+			rHalf := rms * halfH
+			rTop := max(pTop, center-rHalf)
+			rBot := min(pBot, center+rHalf)
+			w.addColumn(waveformColumn{
+				left: left, right: right,
+				top: pTop, bottom: pBot,
+				rmsTop: rTop, rmsBottom: rBot,
+				peakCol: themeU32(waveRGB, 0.45),
+				rmsCol:  themeU32(waveRGB, 1.0),
+			})
 		}
 		left = right
 	}

@@ -29,6 +29,8 @@ type queueControls struct {
 	rows               []exportqueue.Row
 	labels             []string
 	details, error     string
+	runningDurID       uint64
+	runningDur         float64
 }
 
 type queuedExport struct {
@@ -56,6 +58,52 @@ func (v *Preview) queueActive() bool {
 	}
 	state := v.queue.manager.Snapshot()
 	return state.Enabled || state.RunningID != 0
+}
+
+func (v *Preview) queueChipProgress() (completed, total int, fraction float32, running bool) {
+	q := &v.queue
+	if q.manager == nil {
+		return 0, 0, 0, false
+	}
+	state := q.manager.Snapshot()
+	if !state.Loaded || state.Count == 0 {
+		return 0, 0, 0, false
+	}
+	if state.Revision != q.revision {
+		q.rows, q.revision = q.manager.Rows(), state.Revision
+		q.labels = nil
+	}
+	total = len(q.rows)
+	if total == 0 {
+		return 0, 0, 0, false
+	}
+	running = state.RunningID != 0
+	var accum float32
+	for _, row := range q.rows {
+		switch row.State {
+		case exportqueue.Completed, exportqueue.Skipped:
+			completed++
+			accum += 1
+		case exportqueue.Running:
+			if row.ID == state.RunningID {
+				if q.runningDurID != row.ID {
+					q.runningDurID = row.ID
+					q.runningDur = 0
+					if input, ok := q.manager.CopyInput(row.ID); ok {
+						for _, clip := range input.Request.Project.Clips {
+							if d, err := clip.Range.Duration(); err == nil && d.Ticks > 0 && d.TimeBase.Denominator > 0 {
+								q.runningDur += float64(d.Ticks) * float64(d.TimeBase.Numerator) / float64(d.TimeBase.Denominator)
+							}
+						}
+					}
+				}
+				if q.runningDur > 0 && state.Progress.OutputTime > 0 {
+					accum += max(0, min(1, float32(state.Progress.OutputTime.Seconds()/q.runningDur)))
+				}
+			}
+		}
+	}
+	return completed, total, accum / float32(total), running
 }
 
 func (v *Preview) requestQueueEncode(all bool) {
@@ -265,7 +313,7 @@ func (v *Preview) drawQueue() {
 	if m == nil {
 		return
 	}
-	const title = "Export queue"
+	const title = winQueueID
 	viewport := imgui.MainViewport()
 	work := viewport.WorkSize()
 	imgui.SetNextWindowSizeConstraints(imgui.Vec2{}, work)
@@ -294,7 +342,7 @@ func (v *Preview) drawQueue() {
 		if !state.Loaded {
 			imgui.TextUnformatted("Loading saved queue...")
 		} else {
-			if state.Revision != q.revision {
+			if state.Revision != q.revision || len(q.labels) != len(q.rows) {
 				q.rows, q.revision = m.Rows(), state.Revision
 				q.labels = make([]string, len(q.rows))
 				for i, row := range q.rows {

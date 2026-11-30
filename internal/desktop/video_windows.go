@@ -394,7 +394,7 @@ func (v *Preview) drawPreviewImage() {
 		draw.AddImageQuadV(*v.texture, points[0], points[1], points[2], points[3], imgui.Vec2{}, imgui.Vec2{X: 1}, imgui.Vec2{X: 1, Y: 1}, imgui.Vec2{Y: 1}, 0xffffffff)
 		draw.PopClipRect()
 	}
-	if v.crop.enabled && !v.inAudioTail() {
+	if v.crop.enabled && !v.layout.viewerOriginal && !v.inAudioTail() {
 		trace := v.compositionTrace()
 		var cropStart uint64
 		if trace != nil {

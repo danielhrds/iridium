@@ -50,15 +50,11 @@ func (v *Preview) setTextSize(percent int) {
 	}
 }
 
-func (v *Preview) drawViewMenu() {
-	if !imgui.BeginMenu("View") {
-		return
-	}
-	defer imgui.EndMenu()
-	if imgui.MenuItemBoolV("Diagnostics", "Ctrl+Shift+D", v.diagnostic.open, true) {
+func (v *Preview) drawViewMenuItems() {
+	if imgui.MenuItemBoolV("Diagnostics###view_diagnostics", "Ctrl+Shift+D", v.diagnostic.open, true) {
 		v.diagnostic.open = !v.diagnostic.open
 	}
-	if imgui.BeginMenu("Text size") {
+	if imgui.BeginMenu("Text size###view_text_size") {
 		for _, percent := range preferences.TextSizes() {
 			if imgui.MenuItemBoolV(strconv.Itoa(percent)+"%", "", v.appearance.TextSize == percent, true) {
 				v.setTextSize(percent)
@@ -67,19 +63,19 @@ func (v *Preview) drawViewMenu() {
 		imgui.EndMenu()
 	}
 	imgui.Separator()
-	imgui.Checkbox("Preview", &v.appearance.ShowPreview)
-	imgui.Checkbox("Timeline", &v.appearance.ShowTimeline)
-	if imgui.Checkbox("Properties", &v.layout.showInspector) {
+	imgui.Checkbox("Viewer###view_viewer", &v.appearance.ShowPreview)
+	imgui.Checkbox("Timeline###view_timeline", &v.appearance.ShowTimeline)
+	if imgui.Checkbox("Inspector###view_inspector", &v.layout.showInspector) {
 		v.appearance.Properties = preferences.PropertiesHidden
 		if v.layout.showInspector {
 			v.appearance.Properties = preferences.PropertiesShown
 		}
 	}
-	if imgui.Checkbox("Export queue", &v.queue.visible) {
+	if imgui.Checkbox("Export queue###view_queue", &v.queue.visible) {
 		v.appearance.ShowQueue = v.queue.visible
 	}
 	imgui.Separator()
-	if imgui.MenuItemBool("Restore default appearance") {
+	if imgui.MenuItemBool("Restore default layout###view_reset") {
 		v.restoreDefaultAppearance()
 	}
 }

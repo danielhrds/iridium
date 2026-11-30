@@ -196,8 +196,8 @@ extern "C" int picker_show(file_picker *picker) {
     if (SUCCEEDED(result)) result = picker->dialog->SetOptions(options);
     const COMDLG_FILTERSPEC output = picker->format == PICKER_PNG ? COMDLG_FILTERSPEC{L"PNG image", L"*.png"} :
         picker->format == PICKER_MKV ? COMDLG_FILTERSPEC{L"Matroska video", L"*.mkv"} : COMDLG_FILTERSPEC{L"MP4 video", L"*.mp4"};
-    const COMDLG_FILTERSPEC project = {L"Video editor project", L"*.veproj"};
-    const COMDLG_FILTERSPEC profile = {L"Video editor export profile", L"*.veprofile"};
+    const COMDLG_FILTERSPEC project = {L"Iridium project", L"*.irid"};
+    const COMDLG_FILTERSPEC profile = {L"Iridium export profile", L"*.veprofile"};
     const COMDLG_FILTERSPEC diagnostics = {L"Diagnostics JSON", L"*.json"};
     const bool project_file = picker->project == PROJECT_OPEN || picker->project == PROJECT_SAVE;
     const COMDLG_FILTERSPEC *types = picker->project == PROJECT_IMPORT_AUDIO ? audio_filters : filters;
@@ -206,7 +206,7 @@ extern "C" int picker_show(file_picker *picker) {
     if (project_file) {
         types = &project;
         type_count = 1;
-        extension = L"veproj";
+        extension = L"irid";
     } else if (picker->format == PICKER_PROFILE) {
         types = &profile;
         type_count = 1;

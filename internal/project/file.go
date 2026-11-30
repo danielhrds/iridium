@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	Extension = ".veproj"
+	Extension = ".irid"
 	version   = 10
 	maxBytes  = 4 << 20
 )

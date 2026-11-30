@@ -123,6 +123,60 @@ func offsetTimelinePosition(position, delta, low, high time.Duration) time.Durat
 	return position + delta
 }
 
+func (v *Preview) splitTimelineAtPlayhead() {
+	if !v.controlsAvailable() || v.exportBusy() {
+		return
+	}
+	v.syncTimeline()
+	if v.importedAudio.selected != 0 {
+		v.splitImportedClip()
+		return
+	}
+	u := &v.timeline
+	if position, ok := v.editorTimelinePosition(); ok && !v.inAudioTail() {
+		if right, changed := u.index.Split(position); changed {
+			v.loadSegment(right)
+			v.syncTimeline()
+		}
+	}
+}
+
+func (v *Preview) removeMarkedTimelineRange() {
+	if !v.controlsAvailable() || v.exportBusy() {
+		return
+	}
+	v.syncTimeline()
+	if v.importedAudio.selected != 0 {
+		v.removeImportedClip()
+		return
+	}
+	v.deleteTimelineSelection()
+}
+
+func (v *Preview) playMarkedTimelineRange() {
+	if !v.controlsAvailable() {
+		return
+	}
+	v.syncTimeline()
+	u := &v.timeline
+	if !u.mark.active() {
+		v.seekTimelineAt(0, true)
+		return
+	}
+	srcStart, clipA, okA := u.index.SourceTime(u.mark.start)
+	srcEnd, clipB, okB := u.index.SourceTime(max(u.mark.start, u.mark.end-1))
+	if okA && okB && clipA == clipB {
+		srcEnd = min(u.index.At(clipB).SourceEnd, srcEnd+1)
+		v.clearSequencePlayback()
+		v.seekResume = false
+		if id := v.player.PlayRange(srcStart, srcEnd); id != 0 {
+			v.trackSeek(id, srcStart)
+			return
+		}
+	}
+	v.seekTimelineAt(u.mark.start, true)
+}
+
 func (v *Preview) handleTimelineShortcuts() {
 	u := &v.timeline
 	if !u.focused || !v.editorShortcutsAvailable() {
@@ -139,22 +193,9 @@ func (v *Preview) handleTimelineShortcuts() {
 	case v.shortcutPressed(shortcuts.Redo, false):
 		v.undoSegments(true)
 	case v.shortcutPressed(shortcuts.Split, false):
-		if v.importedAudio.selected != 0 {
-			v.splitImportedClip()
-			return
-		}
-		if position, ok := v.editorTimelinePosition(); ok && !v.inAudioTail() {
-			if right, changed := u.index.Split(position); changed {
-				v.loadSegment(right)
-				v.syncTimeline()
-			}
-		}
+		v.splitTimelineAtPlayhead()
 	case v.shortcutPressed(shortcuts.Delete, false):
-		if v.importedAudio.selected != 0 {
-			v.removeImportedClip()
-			return
-		}
-		v.deleteTimelineSelection()
+		v.removeMarkedTimelineRange()
 	}
 }
 

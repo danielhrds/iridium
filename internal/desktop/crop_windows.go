@@ -26,6 +26,9 @@ type cropControls struct {
 	source        videogeometry.Source
 	sourceKnown   bool
 	sourceError   string
+	badgeW        int
+	badgeH        int
+	badgeText     string
 }
 
 func (v *Preview) syncCrop() {
@@ -120,19 +123,50 @@ func (v *Preview) drawCropOverlay(draw *imgui.DrawList, projection videogeometry
 	for _, mask := range [4]cropRect{{Right: u.width, Bottom: r.Top}, {Top: r.Bottom, Right: u.width, Bottom: u.height}, {Top: r.Top, Right: r.Left, Bottom: r.Bottom}, {Left: r.Right, Top: r.Top, Right: u.width, Bottom: r.Bottom}} {
 		if mask.Right > mask.Left && mask.Bottom > mask.Top {
 			p := quad(mask)
-			draw.AddQuadFilled(p[0], p[1], p[2], p[3], 0x99000000)
+			draw.AddQuadFilled(p[0], p[1], p[2], p[3], 0x8c000000)
+		}
+	}
+	// Rule-of-thirds grid (18% white) inside the crop rectangle.
+	gridCol := themeU32(0xFFFFFF, 0.18)
+	cw := float64(r.Right - r.Left)
+	ch := float64(r.Bottom - r.Top)
+	if cw > 0 && ch > 0 {
+		for _, frac := range [...]float64{1.0 / 3.0, 2.0 / 3.0} {
+			vx := float64(r.Left) + cw*frac
+			a := projection.ToScreen(videogeometry.Point{X: vx, Y: float64(r.Top)})
+			b := projection.ToScreen(videogeometry.Point{X: vx, Y: float64(r.Bottom)})
+			draw.AddLineArgs(imgui.Vec2{X: float32(a.X), Y: float32(a.Y)}, imgui.Vec2{X: float32(b.X), Y: float32(b.Y)}, gridCol, 1)
+			hy := float64(r.Top) + ch*frac
+			c := projection.ToScreen(videogeometry.Point{X: float64(r.Left), Y: hy})
+			d := projection.ToScreen(videogeometry.Point{X: float64(r.Right), Y: hy})
+			draw.AddLineArgs(imgui.Vec2{X: float32(c.X), Y: float32(c.Y)}, imgui.Vec2{X: float32(d.X), Y: float32(d.Y)}, gridCol, 1)
 		}
 	}
 	p := quad(r)
-	color := imgui.ColorU32Col(imgui.ColPlotHistogram)
-	draw.AddQuadV(p[0], p[1], p[2], p[3], 0xff000000, 3)
-	draw.AddQuadV(p[0], p[1], p[2], p[3], color, 1)
+	accent := themeU32(themeColAccent, 1)
+	draw.AddQuadV(p[0], p[1], p[2], p[3], accent, 1)
+	// Dimension badge ("1440 × 1080") at top-left of the crop rectangle.
+	minX := min(min(p[0].X, p[1].X), min(p[2].X, p[3].X))
+	minY := min(min(p[0].Y, p[1].Y), min(p[2].Y, p[3].Y))
+	if r.Right-r.Left > 0 && r.Bottom-r.Top > 0 {
+		s := uiScale()
+		if u.badgeW != r.Right-r.Left || u.badgeH != r.Bottom-r.Top || u.badgeText == "" {
+			u.badgeW, u.badgeH = r.Right-r.Left, r.Bottom-r.Top
+			u.badgeText = fmt.Sprintf("%d × %d", u.badgeW, u.badgeH)
+		}
+		pushThemeFont(themeFontMono, 11)
+		ts := imgui.CalcTextSize(u.badgeText)
+		bx, by := minX+8*s, minY+8*s
+		draw.AddRectFilledV(imgui.Vec2{X: bx, Y: by}, imgui.Vec2{X: bx + ts.X + 12*s, Y: by + ts.Y + 4*s}, themeU32(0x000000, 0.65), 3*s, 0)
+		draw.AddTextVec2(imgui.Vec2{X: bx + 6*s, Y: by + 2*s}, 0xffffffff, u.badgeText)
+		popThemeFont()
+	}
 	half := float32(radius / 2)
 	for _, handle := range r.handles() {
-		p := projection.ToScreen(handle)
-		low := imgui.Vec2{X: float32(p.X) - half, Y: float32(p.Y) - half}
-		high := imgui.Vec2{X: float32(p.X) + half, Y: float32(p.Y) + half}
-		draw.AddRectFilled(low, high, color)
+		hp := projection.ToScreen(handle)
+		low := imgui.Vec2{X: float32(hp.X) - half, Y: float32(hp.Y) - half}
+		high := imgui.Vec2{X: float32(hp.X) + half, Y: float32(hp.Y) + half}
+		draw.AddRectFilled(low, high, accent)
 		draw.AddRect(low, high, 0xff000000)
 	}
 }

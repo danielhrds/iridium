@@ -91,28 +91,47 @@ func (v *Preview) openImportedAudioMenu(clip domain.ImportedAudio) {
 	imgui.OpenPopupStr("##imported audio settings")
 }
 
-func (v *Preview) handleImportedAudio(rows timelineAudioRows, mouse imgui.Vec2, left float32, position time.Duration, hovered, activated, interactive bool, project func(time.Duration) float32) {
+func (v *Preview) handleImportedAudio(importedTop, rowHeight, rowGap float32, mouse imgui.Vec2, left, scale float32, position time.Duration, hovered, activated, interactive bool, project func(time.Duration) float32) {
 	a := &v.importedAudio
-	row := int((mouse.Y-rows.top)/rows.height) - len(v.timeline.audioTracks)
-	if hovered && interactive && row >= 0 && row < len(a.tracks) && mouse.Y >= rows.top && mouse.X >= left {
-		for _, clip := range a.tracks[row].clips {
-			if position < max(0, clip.Offset) || position > clip.End() {
-				continue
+	stride := max(1, rowHeight+rowGap)
+	row := -1
+	if mouse.Y >= importedTop {
+		row = int((mouse.Y - importedTop) / stride)
+	}
+	if hovered && interactive && row >= 0 && row < len(a.tracks) {
+		if mouse.X < left {
+			// Click on M button in imported track header toggles mute on the track.
+			y := importedTop + float32(row)*stride
+			btnW, btnH := 14*scale, 18*scale
+			btnY := y + (rowHeight-btnH)*0.5
+			muteX := left - 8*scale - btnW
+			if activated && mouse.X >= muteX && mouse.X <= muteX+btnW && mouse.Y >= btnY && mouse.Y <= btnY+btnH && len(a.tracks[row].clips) > 0 {
+				nextMute := !a.tracks[row].clips[0].Muted
+				for _, c := range a.tracks[row].clips {
+					c.Muted = nextMute
+					v.updateImportedClip(c)
+				}
 			}
-			x1, x2 := project(clip.Offset), project(clip.End())
-			edge := timelineEdgeAt(mouse.X, x1, x2, min(imgui.FrameHeight()/3, (x2-x1)/3))
-			if edge != selectionNone {
-				imgui.SetMouseCursor(imgui.MouseCursorResizeEW)
+		} else {
+			for _, clip := range a.tracks[row].clips {
+				if position < max(0, clip.Offset) || position > clip.End() {
+					continue
+				}
+				x1, x2 := project(clip.Offset), project(clip.End())
+				edge := timelineEdgeAt(mouse.X, x1, x2, min(8*scale, (x2-x1)/3))
+				if edge != selectionNone {
+					imgui.SetMouseCursor(imgui.MouseCursorResizeEW)
+				}
+				if activated {
+					v.selectImportedClip(clip.ID)
+					a.gesture = importedAudioGesture{active: true, edge: edge, anchor: position, original: clip, preview: clip}
+				}
+				if imgui.IsMouseClickedBoolV(imgui.MouseButtonRight, false) {
+					v.openImportedAudioMenu(clip)
+				}
+				imgui.SetTooltip("Drag to move. Drag an edge to trim. S splits the selected audio. Right-click for clip settings.")
+				break
 			}
-			if activated {
-				v.selectImportedClip(clip.ID)
-				a.gesture = importedAudioGesture{active: true, edge: edge, anchor: position, original: clip, preview: clip}
-			}
-			if imgui.IsMouseClickedBoolV(imgui.MouseButtonRight, false) {
-				v.openImportedAudioMenu(clip)
-			}
-			imgui.SetTooltip("Drag to move. Drag an edge to trim. S splits the selected audio. Right-click for clip settings.")
-			break
 		}
 	}
 	if g := &a.gesture; g.active {
