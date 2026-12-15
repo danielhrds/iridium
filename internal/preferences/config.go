@@ -16,7 +16,7 @@ import (
 	"video-editor/internal/shortcuts"
 )
 
-const Version = 7
+const Version = 8
 
 var ErrNewerVersion = errors.New("preferences use a newer version; the file was preserved; restore defaults to replace it with a backup")
 
@@ -25,6 +25,7 @@ type Config struct {
 	Export      Export             `json:"export"`
 	Shortcuts   shortcuts.Bindings `json:"shortcuts"`
 	Appearance  Appearance         `json:"appearance"`
+	Playback    Playback           `json:"playback"`
 	Proxy       Proxy              `json:"proxy"`
 	Destination Destination        `json:"destination"`
 	Profiles    []ExportProfile    `json:"profiles,omitempty"`
@@ -32,8 +33,17 @@ type Config struct {
 
 func (c Config) Equal(other Config) bool {
 	return c.Version == other.Version && c.Export == other.Export && c.Shortcuts == other.Shortcuts &&
-		c.Appearance == other.Appearance && c.Proxy == other.Proxy && c.Destination == other.Destination && slices.Equal(c.Profiles, other.Profiles)
+		c.Appearance == other.Appearance && c.Playback == other.Playback && c.Proxy == other.Proxy &&
+		c.Destination == other.Destination && slices.Equal(c.Profiles, other.Profiles)
 }
+
+// Playback holds transport behavior shared by the editor and the viewer.
+type Playback struct {
+	// StopReturnsToStart makes Play/stop return to where playback started; Pause here keeps the position.
+	StopReturnsToStart bool `json:"stop_returns_to_start"`
+}
+
+func DefaultPlayback() Playback { return Playback{StopReturnsToStart: true} }
 
 type Destination struct {
 	Directory string                     `json:"directory"`
@@ -102,7 +112,7 @@ type Export struct {
 }
 
 func Defaults() Config {
-	return Config{Version: Version, Shortcuts: shortcuts.Defaults(), Appearance: DefaultAppearance(), Destination: DefaultDestination(), Proxy: DefaultProxy(), Export: Export{
+	return Config{Version: Version, Shortcuts: shortcuts.Defaults(), Appearance: DefaultAppearance(), Playback: DefaultPlayback(), Destination: DefaultDestination(), Proxy: DefaultProxy(), Export: Export{
 		Mode: domain.StreamCopy, Container: domain.MP4, Profile: reencode.BuiltinProfiles()[1],
 		SizePresetMB: 50, CustomMaxMB: "50", CustomSize: [2]int32{1920, 1080},
 	}}
@@ -201,6 +211,23 @@ func decode(data []byte) (Config, bool, error) {
 				value.Shortcuts = candidate
 			}
 		}
+	}
+	if value.Version < 8 {
+		// Version 8 added these actions with default keys; a key the user already gave to another
+		// action keeps its action, and the new one starts unassigned.
+		added := [...]shortcuts.Action{shortcuts.PauseHere, shortcuts.PreviousVideo, shortcuts.NextVideo}
+		merged := value.Shortcuts
+		for _, action := range added {
+			*merged.For(action) = shortcuts.Binding{}
+		}
+		for _, action := range added {
+			candidate := merged
+			*candidate.For(action) = *value.Shortcuts.For(action)
+			if candidate.Validate() == nil {
+				merged = candidate
+			}
+		}
+		value.Shortcuts = merged
 	}
 	value.Version = Version
 	if err := value.Validate(); err != nil {

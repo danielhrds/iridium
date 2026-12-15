@@ -794,11 +794,16 @@ func (v *Preview) drawEditorTransport(width, height float32) {
 
 	playing := available && v.timelinePlaying()
 	imgui.SetCursorScreenPos(imgui.Vec2{X: cx, Y: playY})
-	if drawWhitePlayButton("###playback", playing) {
-		v.toggleEditorPlayback()
+	if drawWhitePlayButton("###playback", playing, v.showPlayStart()) {
+		v.playStop()
 	}
 	if imgui.IsItemHovered() {
-		imgui.SetTooltip("Play / Pause (" + v.shortcuts.bindings.PlayPause.String() + ")")
+		b := &v.shortcuts.bindings
+		if v.playback.StopReturnsToStart {
+			imgui.SetTooltip("Play / stop (" + b.PlayPause.String() + "): stopping returns to where playback started.\nPause here (" + b.PauseHere.String() + ")")
+		} else {
+			imgui.SetTooltip("Play / pause (" + b.PlayPause.String() + ")")
+		}
 	}
 	cx += playW + playGap
 

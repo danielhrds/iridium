@@ -79,7 +79,11 @@ func (v *Preview) syncTimeline() {
 
 func (v *Preview) seekTimeline(position time.Duration) {
 	if v.controlsAvailable() {
-		v.seekTimelineAt(position, v.timelinePlaying())
+		playing := v.timelinePlaying()
+		v.seekTimelineAt(position, playing)
+		if playing {
+			v.movePlayStart(position)
+		}
 	}
 }
 
@@ -108,6 +112,14 @@ func (v *Preview) finishTimelineScrub(source time.Duration, clip int) {
 	u.dragging, v.scrubbing = false, false
 	refined := u.scrubRefined && u.scrubRefinedPos == source
 	v.clearTimelineScrubRefine()
+	if v.seekResume {
+		// Releasing a scrub made during playback moves the start point to the release position.
+		if v.inAudioTail() && clip < 0 {
+			v.movePlayStart(v.importedAudio.tail.position)
+		} else {
+			v.movePlayStartToSource(source)
+		}
+	}
 	if v.inAudioTail() && clip < 0 {
 		v.setAudioTail(v.importedAudio.tail.position, v.seekResume, time.Now())
 		return
@@ -500,6 +512,13 @@ func (v *Preview) DrawTimeline() {
 		}
 
 		draw.PopClipRect() // right tracks pane
+
+		// While playing, a dashed marker shows where Play/stop will return.
+		if v.showPlayStart() {
+			if sx := project(v.playStart.at); sx >= left-1 && sx <= left+trackWidth+1 {
+				drawPlayStartMarker(draw, sx, rulerTop, origin.Y+surfaceH)
+			}
+		}
 
 		// Emerald playhead: 1 px vertical line + 13×14 px pentagonal head at top of ruler.
 		// Drawn outside the strict [left, left+trackWidth] clip so t=0 shows the full symmetrical head.

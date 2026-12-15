@@ -150,6 +150,27 @@ func TestAppearanceMigrationFromVersionTwo(t *testing.T) {
 	}
 }
 
+func TestNewShortcutsYieldToExistingKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	raw := `{"version":7,"export":{"fps":60},"shortcuts":{"previous_frame":{"primary":{"key":"Left","ctrl":true}},"split":{"primary":{"key":"K"}}}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := testWorker(t, path)
+	finishWorker(t, w)
+	got := fileConfig(t, path)
+	b := got.Shortcuts
+	if b.PreviousFrame.Primary != (shortcuts.Chord{Key: "Left", Ctrl: true}) || b.Split.Primary != (shortcuts.Chord{Key: "K"}) {
+		t.Fatalf("migration changed the user's keys: %+v", b)
+	}
+	if b.PreviousVideo != (shortcuts.Binding{}) || b.PauseHere != (shortcuts.Binding{}) {
+		t.Fatalf("new actions kept conflicting defaults: previous video %v, pause here %v", b.PreviousVideo, b.PauseHere)
+	}
+	if b.NextVideo != shortcuts.Defaults().NextVideo || !got.Playback.StopReturnsToStart {
+		t.Fatalf("non-conflicting defaults were not applied: %+v", got)
+	}
+}
+
 func TestDestinationMigrationAndPersistence(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")

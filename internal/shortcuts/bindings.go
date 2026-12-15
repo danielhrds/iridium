@@ -17,11 +17,14 @@ const (
 	PlayPause
 	PreviousFrame
 	NextFrame
+	PauseHere
+	PreviousVideo
+	NextVideo
 	ActionCount
 )
 
 func (a Action) String() string {
-	return [...]string{"Split", "Delete", "Undo", "Redo", "Play / pause", "Previous frame", "Next frame"}[a]
+	return [...]string{"Split", "Delete", "Undo", "Redo", "Play / stop", "Previous frame", "Next frame", "Pause here", "Previous video", "Next video"}[a]
 }
 
 type Chord struct {
@@ -95,6 +98,9 @@ type Bindings struct {
 	PlayPause     Binding `json:"play_pause"`
 	PreviousFrame Binding `json:"previous_frame"`
 	NextFrame     Binding `json:"next_frame"`
+	PauseHere     Binding `json:"pause_here"`
+	PreviousVideo Binding `json:"previous_video"`
+	NextVideo     Binding `json:"next_video"`
 }
 
 func Defaults() Bindings {
@@ -106,6 +112,9 @@ func Defaults() Bindings {
 		PlayPause:     Binding{Primary: Chord{Key: "Space"}},
 		PreviousFrame: Binding{Primary: Chord{Key: "Left"}, Alternate: Chord{Key: ","}},
 		NextFrame:     Binding{Primary: Chord{Key: "Right"}, Alternate: Chord{Key: "."}},
+		PauseHere:     Binding{Primary: Chord{Key: "K"}},
+		PreviousVideo: Binding{Primary: Chord{Key: "Left", Ctrl: true}},
+		NextVideo:     Binding{Primary: Chord{Key: "Right", Ctrl: true}},
 	}
 }
 
@@ -125,6 +134,12 @@ func (b *Bindings) For(action Action) *Binding {
 		return &b.PreviousFrame
 	case NextFrame:
 		return &b.NextFrame
+	case PauseHere:
+		return &b.PauseHere
+	case PreviousVideo:
+		return &b.PreviousVideo
+	case NextVideo:
+		return &b.NextVideo
 	default:
 		panic("invalid shortcut action")
 	}

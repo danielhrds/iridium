@@ -238,6 +238,18 @@ func (v *Preview) drawPreferencesGeneralTab() {
 	imgui.Separator()
 	imgui.Dummy(imgui.Vec2{Y: 12 * s})
 
+	drawSectionLabel("PLAYBACK")
+	imgui.Dummy(imgui.Vec2{Y: 4 * s})
+	returns := v.playback.StopReturnsToStart
+	if imgui.Checkbox("Stopping returns to where playback started###prefs_stop_returns", &returns) {
+		v.setPlayback(preferences.Playback{StopReturnsToStart: returns})
+	}
+	drawMutedWrapped(v.shortcuts.bindings.PlayPause.String() + " plays and stops. " + v.shortcuts.bindings.PauseHere.String() + " pauses where playback is.")
+
+	imgui.Dummy(imgui.Vec2{Y: 16 * s})
+	imgui.Separator()
+	imgui.Dummy(imgui.Vec2{Y: 12 * s})
+
 	drawSectionLabel("PREVIEW PROXIES")
 	imgui.Dummy(imgui.Vec2{Y: 4 * s})
 	drawMutedWrapped("Proxies speed up scrubbing and backward stepping on long-GOP media. Export always reads the original file.")

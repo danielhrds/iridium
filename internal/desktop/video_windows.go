@@ -81,6 +81,8 @@ type Preview struct {
 	proxy              proxyControls
 
 	appearance       preferences.Appearance
+	playback         preferences.Playback
+	playStart        playStart
 	textScalePending bool
 	redrawNextFrame  bool
 	destination      destinationControls
@@ -93,6 +95,7 @@ func newPreview(options *VideoOptions) *Preview {
 	v := &Preview{
 		shortcuts:        shortcutControls{bindings: shortcuts.Defaults()},
 		appearance:       preferences.DefaultAppearance(),
+		playback:         preferences.DefaultPlayback(),
 		textScalePending: true,
 		proxy:            proxyControls{settings: preferences.DefaultProxy()},
 		destination:      destinationControls{settings: preferences.DefaultDestination()},
@@ -106,6 +109,7 @@ func newPreview(options *VideoOptions) *Preview {
 			v.applyExportPreferences(config.Export)
 			v.shortcuts.bindings = config.Shortcuts
 			v.appearance = config.Appearance
+			v.playback = config.Playback
 			v.proxy.settings = config.Proxy
 			v.destination.settings = config.Destination
 			v.queue.visible = v.appearance.ShowQueue

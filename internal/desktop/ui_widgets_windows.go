@@ -192,7 +192,9 @@ func drawOutlinedButton(id, label string, width float32) bool {
 	return pressed
 }
 
-func drawWhitePlayButton(id string, playing bool) bool {
+// drawWhitePlayButton shows play when stopped; while playing it shows stop when stopping
+// returns to the start point, otherwise pause.
+func drawWhitePlayButton(id string, playing, stop bool) bool {
 	s := uiScale()
 	w, h := 40*s, 32*s
 	pos := imgui.CursorScreenPos()
@@ -209,7 +211,10 @@ func drawWhitePlayButton(id string, playing bool) bool {
 	dl.AddRectFilledV(pos, imgui.Vec2{X: pos.X + w, Y: pos.Y + h}, bg, 3*s, 0)
 	fg := themeU32(themeColPlayFg, 1)
 	cx, cy := pos.X+w*0.5, pos.Y+h*0.5
-	if playing {
+	if playing && stop {
+		half := 5 * s
+		dl.AddRectFilledV(imgui.Vec2{X: cx - half, Y: cy - half}, imgui.Vec2{X: cx + half, Y: cy + half}, fg, 1*s, 0)
+	} else if playing {
 		bw, bh, gap := 3*s, 11*s, 3*s
 		dl.AddRectFilled(imgui.Vec2{X: cx - gap*0.5 - bw, Y: cy - bh*0.5}, imgui.Vec2{X: cx - gap*0.5, Y: cy + bh*0.5}, fg)
 		dl.AddRectFilled(imgui.Vec2{X: cx + gap*0.5, Y: cy - bh*0.5}, imgui.Vec2{X: cx + gap*0.5 + bw, Y: cy + bh*0.5}, fg)

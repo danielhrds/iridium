@@ -43,6 +43,7 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata, identity 
 		v.diagnostic.seekID = 0
 	}
 	v.deviceRecovery = nil
+	v.playStart = playStart{}
 	v.resetProxySource()
 	v.resetCutAnalysis()
 	v.resetTrim()

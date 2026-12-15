@@ -35,10 +35,14 @@ func (v *Preview) Seek(position time.Duration) uint64 {
 	if !v.controlsAvailable() {
 		return 0
 	}
+	playing := v.timelinePlaying()
 	id := v.player.Seek(position)
 	if id != 0 {
 		v.clearSequencePlayback()
 		v.trackSeek(id, position)
+		if playing {
+			v.movePlayStartToSource(position)
+		}
 	}
 	return id
 }
@@ -168,6 +172,14 @@ func (v *Preview) HandleTransportShortcuts() {
 	v.claimShortcutKeys(shortcuts.PreviousFrame)
 	v.claimShortcutKeys(shortcuts.NextFrame)
 	play := v.shortcutPressed(shortcuts.PlayPause, false)
+	if !play && v.shortcutPressed(shortcuts.PauseHere, false) {
+		if v.layout.initialized {
+			v.pauseHere()
+		} else {
+			v.TogglePlayback()
+		}
+		return
+	}
 	direction := 0
 	if v.shortcutPressed(shortcuts.PreviousFrame, true) {
 		direction = -1
@@ -176,7 +188,7 @@ func (v *Preview) HandleTransportShortcuts() {
 	}
 	if play {
 		if v.layout.initialized {
-			v.toggleEditorPlayback()
+			v.playStop()
 		} else {
 			v.TogglePlayback()
 		}

@@ -49,6 +49,9 @@ func TestCustomShortcutActionsAndFocus(t *testing.T) {
 	b.PlayPause.Primary = shortcuts.Chord{Key: "P", Ctrl: true}
 	b.PreviousFrame = shortcuts.Binding{Primary: shortcuts.Chord{Key: "Left", Ctrl: true}}
 	b.NextFrame = shortcuts.Binding{Primary: shortcuts.Chord{Key: "Right", Ctrl: true}}
+	// Ctrl+Left/Right default to previous/next video and K to pause here; free them, since this
+	// test rebinds frame steps to Ctrl+arrows and taps K to check partial modifier matches.
+	b.PreviousVideo, b.NextVideo, b.PauseHere = shortcuts.Binding{}, shortcuts.Binding{}, shortcuts.Binding{}
 	if err := v.setShortcuts(b, false); err != nil {
 		t.Fatal(err)
 	}
