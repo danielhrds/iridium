@@ -51,6 +51,10 @@ func (v *Preview) setTextSize(percent int) {
 }
 
 func (v *Preview) drawViewMenuItems() {
+	if imgui.MenuItemBoolV("Viewer mode###view_viewer_mode", "", false, v.Source().Path != "") {
+		v.enterViewerMode()
+	}
+	imgui.Separator()
 	if imgui.MenuItemBoolV("Diagnostics###view_diagnostics", "Ctrl+Shift+D", v.diagnostic.open, true) {
 		v.diagnostic.open = !v.diagnostic.open
 	}

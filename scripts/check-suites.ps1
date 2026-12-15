@@ -39,6 +39,8 @@ $optIns = @(
     [pscustomobject]@{ Package = 'desktop'; Test = 'TestTimelineSeekProfile'; Setting = 'VIDEO_EDITOR_SEEK_PROFILE'; Profile = $true }
     [pscustomobject]@{ Package = 'desktop'; Test = 'TestImportedAudioClockBaseline'; Setting = 'VIDEO_EDITOR_AUDIO_DRIFT_OUTPUT'; Profile = $true }
     [pscustomobject]@{ Package = 'desktop'; Test = 'TestImportedAudioClockAlignment'; Setting = 'VIDEO_EDITOR_AUDIO_DRIFT_OUTPUT'; Profile = $true }
+    [pscustomobject]@{ Package = 'desktop'; Test = 'TestViewerModeCapture'; Setting = 'VIDEO_EDITOR_VIEWER_CAPTURE'; Profile = $true }
+    [pscustomobject]@{ Package = 'desktop'; Test = 'TestViewerSwitchLatency'; Setting = 'VIDEO_EDITOR_VIEWER_SWITCH_ROUNDS'; Profile = $true }
 )
 
 function New-TestPattern([string[]]$Names) {

@@ -8,6 +8,7 @@ import (
 
 	"video-editor/internal/desktop"
 	"video-editor/internal/exportqueue"
+	"video-editor/internal/openwith"
 	"video-editor/internal/preferences"
 	"video-editor/internal/sendto"
 )
@@ -18,11 +19,12 @@ func main() {
 	ffmpeg := flag.String("ffmpeg", "", "ffmpeg executable path (default: beside the executable or in PATH)")
 	thumbnailCache := flag.Int("thumbnail-cache", desktop.DefaultThumbnailCacheCapacity, "number of timeline thumbnails retained in memory (32–512)")
 	shortcut := flag.String(sendto.FlagName, "", "Windows Send To shortcut")
+	viewer := flag.Bool(openwith.FlagName, false, "open the video in viewer mode (used by Windows \"Open with\")")
 	flag.Parse()
 	if *shortcut == "" && flag.NArg() > 1 {
 		exit(errors.New("usage: iridium [options] [video]"), 2)
 	}
-	options := desktop.VideoOptions{LibraryPath: *library, FFprobePath: *ffprobe, FFmpegPath: *ffmpeg, ThumbnailCacheCapacity: *thumbnailCache}
+	options := desktop.VideoOptions{LibraryPath: *library, FFprobePath: *ffprobe, FFmpegPath: *ffmpeg, ThumbnailCacheCapacity: *thumbnailCache, ViewerMode: *viewer}
 	queuePath, err := exportqueue.DefaultStorePath()
 	if err != nil {
 		exit(err, 1)

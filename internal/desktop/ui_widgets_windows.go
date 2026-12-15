@@ -17,7 +17,33 @@ const (
 	winTimelineID  = "Timeline###timeline_window"
 	winExportID    = "Export###export_window"
 	winQueueID     = "Export queue###queue_window"
+	// winViewerModeID is the full-window surface of viewer mode.
+	winViewerModeID = "##iridium_viewer_mode"
 )
+
+// drawFilledButton renders a secondary button: #1F2120 fill, 3 px corners, text centered.
+func drawFilledButton(id, label string, size imgui.Vec2) bool {
+	s := uiScale()
+	if size.X <= 0 {
+		size.X = imgui.CalcTextSize(label).X + 20*s
+	}
+	if size.Y <= 0 {
+		size.Y = 28 * s
+	}
+	pos := imgui.CursorScreenPos()
+	pressed := imgui.InvisibleButton(id, size)
+	bg := themeU32(themeColButton, 1)
+	if imgui.IsItemActive() {
+		bg = themeU32(themeColButtonActive, 1)
+	} else if imgui.IsItemHovered() {
+		bg = themeU32(themeColButtonHover, 1)
+	}
+	dl := imgui.WindowDrawList()
+	dl.AddRectFilledV(pos, imgui.Vec2{X: pos.X + size.X, Y: pos.Y + size.Y}, bg, 3*s, 0)
+	ts := imgui.CalcTextSize(label)
+	dl.AddTextVec2(imgui.Vec2{X: pos.X + (size.X-ts.X)*0.5, Y: pos.Y + (size.Y-ts.Y)*0.5}, themeU32(themeColText, 1), label)
+	return pressed
+}
 
 func drawSwitchToggle(id string, value *bool) bool {
 	s := uiScale()

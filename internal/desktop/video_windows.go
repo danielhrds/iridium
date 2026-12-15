@@ -25,7 +25,9 @@ type VideoOptions struct {
 	ProxyCachePath                                  string
 	PreferencesPath                                 string
 	StartupProfile, StartupNotice                   string
-	preferences                                     *preferences.Worker
+	// ViewerMode opens MediaPath in viewer mode, as "Open with" does.
+	ViewerMode  bool
+	preferences *preferences.Worker
 }
 
 type Preview struct {
@@ -83,6 +85,8 @@ type Preview struct {
 	appearance       preferences.Appearance
 	playback         preferences.Playback
 	playStart        playStart
+	viewer           viewerControls
+	openWith         openWithControls
 	textScalePending bool
 	redrawNextFrame  bool
 	destination      destinationControls
@@ -125,6 +129,9 @@ func newPreview(options *VideoOptions) *Preview {
 		if options.MediaPath != "" {
 			v.Open(options.MediaPath)
 			v.startPending()
+			if options.ViewerMode {
+				v.enterViewerMode()
+			}
 		}
 		v.importError = launchNotice
 	}
@@ -398,7 +405,7 @@ func (v *Preview) drawPreviewImage() {
 		draw.AddImageQuadV(*v.texture, points[0], points[1], points[2], points[3], imgui.Vec2{}, imgui.Vec2{X: 1}, imgui.Vec2{X: 1, Y: 1}, imgui.Vec2{Y: 1}, 0xffffffff)
 		draw.PopClipRect()
 	}
-	if v.crop.enabled && !v.layout.viewerOriginal && !v.inAudioTail() {
+	if v.crop.enabled && !v.layout.viewerOriginal && !v.viewer.active && !v.inAudioTail() {
 		trace := v.compositionTrace()
 		var cropStart uint64
 		if trace != nil {

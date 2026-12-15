@@ -83,6 +83,20 @@ func (v *Preview) DrawEditor() {
 	if !v.shortcutInputBlocked() && imgui.CurrentIO().KeyCtrl() && !imgui.CurrentIO().KeyShift() && !imgui.CurrentIO().KeyAlt() && imgui.IsKeyPressedBoolV(imgui.KeyComma, false) {
 		v.openPreferencesTab(l.prefsTab)
 	}
+	if v.viewer.active {
+		// Viewer mode replaces the docked panels; end the gestures they own.
+		v.crop.drag = cropGesture{}
+		v.importedAudio.gesture = importedAudioGesture{}
+		if v.timeline.dragging {
+			v.finishTimelineScrub(v.seekTarget, -1)
+		}
+		v.timeline.cancelEditGesture()
+		v.drawViewerMode(viewport)
+		if v.appearance != previousAppearance {
+			v.rememberAppearance()
+		}
+		return
+	}
 	v.drawTopBar(viewport, compact)
 
 	dock := imgui.DockSpaceOverViewport()
@@ -245,7 +259,12 @@ func (v *Preview) drawTopBar(viewport *imgui.Viewport, compact bool) {
 			{"View", "###menu_view", "##popup_view"},
 			{"Help", "###menu_help", "##popup_help"},
 		}
-		for _, m := range menuNames {
+		menus := menuNames[:]
+		if v.viewer.active {
+			// Viewer mode keeps the bar minimal; its actions live in the More menu.
+			menus = nil
+		}
+		for _, m := range menus {
 			w := imgui.CalcTextSize(m.label).X + 14*s
 			imgui.SetCursorScreenPos(imgui.Vec2{X: x, Y: btnY})
 			popupOpen := imgui.IsPopupOpenStr(m.popup)
@@ -303,112 +322,117 @@ func (v *Preview) drawTopBar(viewport *imgui.Viewport, compact bool) {
 		dl.AddLine(imgui.Vec2{X: rightX, Y: winPos.Y + 9*ds}, imgui.Vec2{X: rightX, Y: winPos.Y + topH - 10*ds}, themeU32(themeColLine, 1))
 		rightX -= 8 * ds
 
-		// Export (Accent green #34C27A, dark text #06140C).
-		pushThemeFont(themeFontUIBold, 13)
-		exportW := imgui.CalcTextSize("Export").X + 24*s
-		popThemeFont()
-		rightX -= exportW
-		imgui.SetCursorScreenPos(imgui.Vec2{X: rightX, Y: btnY})
-		if accentButton("Export###toolbar_export", imgui.Vec2{X: exportW, Y: btnH}) {
-			l.showExport, l.focusExport = true, true
-		}
-		l.exportButtonPos = imgui.Vec2{X: rightX + exportW*0.5, Y: btnY + btnH*0.5}
-		recordLastItem()
-		rightX -= 8 * s
+		if v.viewer.active {
+			rightX = v.drawViewerTopActions(rightX, winPos.Y+topH, btnY, btnH, recordLastItem)
+		} else {
 
-		// Queue chip: [Queue  ===---  1/3]
-		doneCount, totalCount, frac, _ := v.queueChipProgress()
-		if l.queueChipText == "" || l.queueChipDone != doneCount || l.queueChipTotal != totalCount {
-			l.queueChipDone, l.queueChipTotal = doneCount, totalCount
-			if totalCount > 0 {
-				l.queueChipText = fmt.Sprintf("%d/%d", doneCount, totalCount)
-			} else {
-				l.queueChipText = "0"
-			}
-		}
-		qLabelW := imgui.CalcTextSize("Queue").X
-		pushThemeFont(themeFontMono, 11)
-		qCountW := imgui.CalcTextSize(l.queueChipText).X
-		popThemeFont()
-		barW := 64 * s
-		if compact {
-			barW = 36 * s
-		}
-		chipW := 10*s + qLabelW + 10*s + barW + 8*s + qCountW + 10*s
-		rightX -= chipW
-		imgui.SetCursorScreenPos(imgui.Vec2{X: rightX, Y: btnY})
-		chipMin := imgui.Vec2{X: rightX, Y: btnY}
-		chipMax := imgui.Vec2{X: rightX + chipW, Y: btnY + btnH}
-		if imgui.InvisibleButton("###toolbar_queue", imgui.Vec2{X: chipW, Y: btnH}) {
-			v.queue.visible = !v.queue.visible
-			v.appearance.ShowQueue = v.queue.visible
-			if v.queue.visible {
-				v.ensureQueue()
-			}
-		}
-		recordLastItem()
-		chipBg := themeU32(themeColButton, 1)
-		if imgui.IsItemActive() {
-			chipBg = themeU32(themeColButtonActive, 1)
-		} else if imgui.IsItemHovered() {
-			chipBg = themeU32(themeColButtonHover, 1)
-		}
-		dl.AddRectFilledV(chipMin, chipMax, chipBg, 3*s, 0)
-		cx := chipMin.X + 10*s
-		qLabelSz := imgui.CalcTextSize("Queue")
-		dl.AddTextVec2(imgui.Vec2{X: cx, Y: chipMin.Y + (btnH-qLabelSz.Y)*0.5}, themeU32(themeColText, 1), "Queue")
-		cx += qLabelSz.X + 10*s
-		barH := 3 * s
-		barY := chipMin.Y + (btnH-barH)*0.5
-		dl.AddRectFilledV(imgui.Vec2{X: cx, Y: barY}, imgui.Vec2{X: cx + barW, Y: barY + barH}, themeU32(themeColSliderTrack, 1), barH*0.5, 0)
-		if frac > 0 {
-			dl.AddRectFilledV(imgui.Vec2{X: cx, Y: barY}, imgui.Vec2{X: cx + barW*frac, Y: barY + barH}, themeU32(themeColAccent, 1), barH*0.5, 0)
-		}
-		cx += barW + 8*s
-		pushThemeFont(themeFontMono, 11)
-		cSz := imgui.CalcTextSize(l.queueChipText)
-		dl.AddTextVec2(imgui.Vec2{X: cx, Y: chipMin.Y + (btnH-cSz.Y)*0.5}, themeU32(themeColTextMuted, 1), l.queueChipText)
-		popThemeFont()
-		rightX -= 6 * s
-
-		// Redo & Undo icon buttons (28×28 transparent).
-		iconBtnW := 28 * s
-		rightX -= iconBtnW
-		imgui.SetCursorScreenPos(imgui.Vec2{X: rightX, Y: btnY})
-		canRedo := v.segments.list.CanRedo() && v.controlsAvailable()
-		imgui.BeginDisabledV(!canRedo)
-		if drawTransparentButton("###toolbar_redo", iconRedo, imgui.Vec2{X: iconBtnW, Y: btnH}, themeU32(themeColTextMuted, 1), false) {
-			v.undoSegments(true)
-		}
-		if imgui.IsItemHoveredV(imgui.HoveredFlagsAllowWhenDisabled) {
-			imgui.SetTooltip("Redo (" + v.shortcuts.bindings.Redo.String() + ")")
-		}
-		imgui.EndDisabled()
-		recordLastItem()
-		rightX -= 2 * s
-
-		rightX -= iconBtnW
-		imgui.SetCursorScreenPos(imgui.Vec2{X: rightX, Y: btnY})
-		canUndo := v.segments.list.CanUndo() && v.controlsAvailable()
-		imgui.BeginDisabledV(!canUndo)
-		if drawTransparentButton("###toolbar_undo", iconUndo, imgui.Vec2{X: iconBtnW, Y: btnH}, themeU32(themeColTextMuted, 1), false) {
-			v.undoSegments(false)
-		}
-		if imgui.IsItemHoveredV(imgui.HoveredFlagsAllowWhenDisabled) {
-			imgui.SetTooltip("Undo (" + v.shortcuts.bindings.Undo.String() + ")")
-		}
-		imgui.EndDisabled()
-		recordLastItem()
-
-		if compact {
-			rightX -= 6 * s
-			inspW := imgui.CalcTextSize("Inspector").X + 14*s
-			rightX -= inspW
+			// Export (Accent green #34C27A, dark text #06140C).
+			pushThemeFont(themeFontUIBold, 13)
+			exportW := imgui.CalcTextSize("Export").X + 24*s
+			popThemeFont()
+			rightX -= exportW
 			imgui.SetCursorScreenPos(imgui.Vec2{X: rightX, Y: btnY})
-			if drawTransparentButton("###toolbar_inspector", "Inspector", imgui.Vec2{X: inspW, Y: btnH}, themeU32(themeColTextMuted, 1), l.showInspector) {
-				l.showInspector, l.focusInspector = true, true
+			if accentButton("Export###toolbar_export", imgui.Vec2{X: exportW, Y: btnH}) {
+				l.showExport, l.focusExport = true, true
+			}
+			l.exportButtonPos = imgui.Vec2{X: rightX + exportW*0.5, Y: btnY + btnH*0.5}
+			recordLastItem()
+			rightX -= 8 * s
+
+			// Queue chip: [Queue  ===---  1/3]
+			doneCount, totalCount, frac, _ := v.queueChipProgress()
+			if l.queueChipText == "" || l.queueChipDone != doneCount || l.queueChipTotal != totalCount {
+				l.queueChipDone, l.queueChipTotal = doneCount, totalCount
+				if totalCount > 0 {
+					l.queueChipText = fmt.Sprintf("%d/%d", doneCount, totalCount)
+				} else {
+					l.queueChipText = "0"
+				}
+			}
+			qLabelW := imgui.CalcTextSize("Queue").X
+			pushThemeFont(themeFontMono, 11)
+			qCountW := imgui.CalcTextSize(l.queueChipText).X
+			popThemeFont()
+			barW := 64 * s
+			if compact {
+				barW = 36 * s
+			}
+			chipW := 10*s + qLabelW + 10*s + barW + 8*s + qCountW + 10*s
+			rightX -= chipW
+			imgui.SetCursorScreenPos(imgui.Vec2{X: rightX, Y: btnY})
+			chipMin := imgui.Vec2{X: rightX, Y: btnY}
+			chipMax := imgui.Vec2{X: rightX + chipW, Y: btnY + btnH}
+			if imgui.InvisibleButton("###toolbar_queue", imgui.Vec2{X: chipW, Y: btnH}) {
+				v.queue.visible = !v.queue.visible
+				v.appearance.ShowQueue = v.queue.visible
+				if v.queue.visible {
+					v.ensureQueue()
+				}
 			}
 			recordLastItem()
+			chipBg := themeU32(themeColButton, 1)
+			if imgui.IsItemActive() {
+				chipBg = themeU32(themeColButtonActive, 1)
+			} else if imgui.IsItemHovered() {
+				chipBg = themeU32(themeColButtonHover, 1)
+			}
+			dl.AddRectFilledV(chipMin, chipMax, chipBg, 3*s, 0)
+			cx := chipMin.X + 10*s
+			qLabelSz := imgui.CalcTextSize("Queue")
+			dl.AddTextVec2(imgui.Vec2{X: cx, Y: chipMin.Y + (btnH-qLabelSz.Y)*0.5}, themeU32(themeColText, 1), "Queue")
+			cx += qLabelSz.X + 10*s
+			barH := 3 * s
+			barY := chipMin.Y + (btnH-barH)*0.5
+			dl.AddRectFilledV(imgui.Vec2{X: cx, Y: barY}, imgui.Vec2{X: cx + barW, Y: barY + barH}, themeU32(themeColSliderTrack, 1), barH*0.5, 0)
+			if frac > 0 {
+				dl.AddRectFilledV(imgui.Vec2{X: cx, Y: barY}, imgui.Vec2{X: cx + barW*frac, Y: barY + barH}, themeU32(themeColAccent, 1), barH*0.5, 0)
+			}
+			cx += barW + 8*s
+			pushThemeFont(themeFontMono, 11)
+			cSz := imgui.CalcTextSize(l.queueChipText)
+			dl.AddTextVec2(imgui.Vec2{X: cx, Y: chipMin.Y + (btnH-cSz.Y)*0.5}, themeU32(themeColTextMuted, 1), l.queueChipText)
+			popThemeFont()
+			rightX -= 6 * s
+
+			// Redo & Undo icon buttons (28×28 transparent).
+			iconBtnW := 28 * s
+			rightX -= iconBtnW
+			imgui.SetCursorScreenPos(imgui.Vec2{X: rightX, Y: btnY})
+			canRedo := v.segments.list.CanRedo() && v.controlsAvailable()
+			imgui.BeginDisabledV(!canRedo)
+			if drawTransparentButton("###toolbar_redo", iconRedo, imgui.Vec2{X: iconBtnW, Y: btnH}, themeU32(themeColTextMuted, 1), false) {
+				v.undoSegments(true)
+			}
+			if imgui.IsItemHoveredV(imgui.HoveredFlagsAllowWhenDisabled) {
+				imgui.SetTooltip("Redo (" + v.shortcuts.bindings.Redo.String() + ")")
+			}
+			imgui.EndDisabled()
+			recordLastItem()
+			rightX -= 2 * s
+
+			rightX -= iconBtnW
+			imgui.SetCursorScreenPos(imgui.Vec2{X: rightX, Y: btnY})
+			canUndo := v.segments.list.CanUndo() && v.controlsAvailable()
+			imgui.BeginDisabledV(!canUndo)
+			if drawTransparentButton("###toolbar_undo", iconUndo, imgui.Vec2{X: iconBtnW, Y: btnH}, themeU32(themeColTextMuted, 1), false) {
+				v.undoSegments(false)
+			}
+			if imgui.IsItemHoveredV(imgui.HoveredFlagsAllowWhenDisabled) {
+				imgui.SetTooltip("Undo (" + v.shortcuts.bindings.Undo.String() + ")")
+			}
+			imgui.EndDisabled()
+			recordLastItem()
+
+			if compact {
+				rightX -= 6 * s
+				inspW := imgui.CalcTextSize("Inspector").X + 14*s
+				rightX -= inspW
+				imgui.SetCursorScreenPos(imgui.Vec2{X: rightX, Y: btnY})
+				if drawTransparentButton("###toolbar_inspector", "Inspector", imgui.Vec2{X: inspW, Y: btnH}, themeU32(themeColTextMuted, 1), l.showInspector) {
+					l.showInspector, l.focusInspector = true, true
+				}
+				recordLastItem()
+			}
 		}
 
 		// Center: project name + " — edited" when unsaved.
@@ -425,13 +449,19 @@ func (v *Preview) drawTopBar(viewport *imgui.Viewport, compact bool) {
 				l.titleText = "Untitled.irid"
 			}
 		}
-		edited := v.unsavedEdits()
+		title := l.titleText
 		editedSuffix := ""
-		if edited {
+		if v.viewer.active {
+			name, counter := v.viewerTitle()
+			title = name
+			if counter != "" {
+				editedSuffix = "    " + counter
+			}
+		} else if v.unsavedEdits() {
 			editedSuffix = " — edited"
 		}
 		pushThemeFont(themeFontUI, 12)
-		nameSz := imgui.CalcTextSize(l.titleText)
+		nameSz := imgui.CalcTextSize(title)
 		sufSz := imgui.Vec2{}
 		if editedSuffix != "" {
 			sufSz = imgui.CalcTextSize(editedSuffix)
@@ -448,7 +478,7 @@ func (v *Preview) drawTopBar(viewport *imgui.Viewport, compact bool) {
 				tx = availRight - totalTitleW
 			}
 			ty := winPos.Y + (topH-nameSz.Y)*0.5
-			dl.AddTextVec2(imgui.Vec2{X: tx, Y: ty}, themeU32(themeColTextMuted, 1), l.titleText)
+			dl.AddTextVec2(imgui.Vec2{X: tx, Y: ty}, themeU32(themeColTextMuted, 1), title)
 			if editedSuffix != "" {
 				dl.AddTextVec2(imgui.Vec2{X: tx + nameSz.X, Y: ty}, themeU32(themeColTextFaint, 1), editedSuffix)
 			}

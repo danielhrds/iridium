@@ -26,6 +26,7 @@ const (
 func (v *Preview) openPreferencesTab(tab int) {
 	v.layout.prefsTab = tab
 	v.layout.prefsRequested = true
+	v.openWith.checked = false
 	if tab == prefsTabShortcuts {
 		v.initShortcutsDraft()
 	}
@@ -691,6 +692,7 @@ func (v *Preview) drawPreferencesWindowsTab() {
 	s := uiScale()
 	u := &v.sendTo
 
+	v.drawOpenWithSection()
 	drawSectionLabel(`WINDOWS FILE EXPLORER "SEND TO"`)
 	imgui.Dummy(imgui.Vec2{Y: 6 * s})
 	imgui.TextWrapped("Add an Iridium shortcut to Windows Send To so you can right-click any video in File Explorer and open it directly in the editor.")
