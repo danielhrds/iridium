@@ -10,6 +10,7 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/preferences"
+	"video-editor/internal/update"
 )
 
 type editorLayout struct {
@@ -73,6 +74,7 @@ func (v *Preview) DrawEditor() {
 		l.initialized, l.rebuild, l.compact = true, true, compact
 		l.showInspector = l.focusInspector || v.preferredInspectorVisible()
 	}
+	v.syncUpdates()
 	v.syncTimeline()
 	v.drawPreferencesModal()
 	v.drawDestinationVerification()
@@ -80,6 +82,7 @@ func (v *Preview) DrawEditor() {
 	v.drawLocateMediaDialog()
 	v.drawImportAudioDialog()
 	v.drawAboutDialog()
+	v.drawUpdateDialog()
 	if !v.shortcutInputBlocked() && imgui.CurrentIO().KeyCtrl() && !imgui.CurrentIO().KeyShift() && !imgui.CurrentIO().KeyAlt() && imgui.IsKeyPressedBoolV(imgui.KeyComma, false) {
 		v.openPreferencesTab(l.prefsTab)
 	}
@@ -394,6 +397,8 @@ func (v *Preview) drawTopBar(viewport *imgui.Viewport, compact bool) {
 			popThemeFont()
 			rightX -= 6 * s
 
+			rightX = v.drawUpdateChip(rightX, btnY, btnH, recordLastItem)
+
 			// Redo & Undo icon buttons (28×28 transparent).
 			iconBtnW := 28 * s
 			rightX -= iconBtnW
@@ -547,6 +552,14 @@ func (v *Preview) drawHelpMenuItems() {
 		v.diagnostic.open = !v.diagnostic.open
 	}
 	imgui.Separator()
+	imgui.BeginDisabledV(!update.Available())
+	if imgui.MenuItemBool("Check for updates…###help_check_updates") {
+		v.requestUpdateCheck()
+	}
+	imgui.EndDisabled()
+	if !update.Available() && imgui.IsItemHoveredV(imgui.HoveredFlagsAllowWhenDisabled) {
+		imgui.SetTooltip("Development builds do not update. Release builds check GitHub for new versions.")
+	}
 	if imgui.MenuItemBool("About Iridium###help_about") {
 		v.layout.aboutOpen = true
 	}
@@ -577,6 +590,11 @@ func (v *Preview) drawAboutDialog() {
 	pushThemeFont(themeFontUIBold, 15)
 	imgui.TextUnformatted("Iridium")
 	popThemeFont()
+	if version := update.CurrentVersion(); version == "dev" {
+		imgui.TextDisabled("Development build")
+	} else {
+		imgui.TextDisabled("Version " + version)
+	}
 	imgui.Dummy(imgui.Vec2{Y: 6 * s})
 	imgui.TextWrapped("Lightweight, low-latency, non-destructive video editor for Windows 11 x64.")
 	imgui.TextDisabled("GPU preview via libmpv on D3D11 · Lossless, precise, and hardware export via FFmpeg.")

@@ -23,6 +23,10 @@ param(
     [string]$FFmpegExecutable,
     [string]$FFprobeExecutable,
 
+    # Release version built into iridium.exe (major.minor.patch); development builds report "dev".
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string]$Version,
+
     [ValidateSet('Quick', 'Standard', 'Full')]
     [string]$CheckMode = 'Standard'
 )
@@ -176,9 +180,10 @@ try {
         $sysoPath = Join-Path $projectRoot 'cmd\video-editor\iridium_windows_amd64.syso'
         & $windres -O coff -i $rcPath -o $sysoPath
         if ($LASTEXITCODE -ne 0) { throw "windres failed with exit code $LASTEXITCODE." }
+        $versionFlag = if ($Version) { " -X video-editor/internal/update.version=$Version" } else { '' }
         $outputPath = Join-Path $outputDirectory 'iridium.exe'
         Invoke-Go -Arguments @(
-            'build', '-mod=readonly', '-trimpath', '-ldflags=-s -w -H=windowsgui',
+            'build', '-mod=readonly', '-trimpath', "-ldflags=-s -w -H=windowsgui$versionFlag",
             '-o', $outputPath, './cmd/video-editor'
         )
         Write-Output "Built $outputPath"
@@ -188,6 +193,10 @@ try {
             '-o', $diagnosticPath, './cmd/media-tools'
         )
         Write-Output "Built $diagnosticPath"
+        # Maintainer tool for the release key; not part of the release package.
+        $releaseKeyPath = Join-Path $outputDirectory 'release-key.exe'
+        Invoke-Go -Arguments @('build', '-mod=readonly', '-trimpath', '-ldflags=-s -w', '-o', $releaseKeyPath, './cmd/release-key')
+        Write-Output "Built $releaseKeyPath"
     }
 } finally {
     foreach ($name in $previousEnvironment.Keys) {

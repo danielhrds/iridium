@@ -835,6 +835,7 @@ func (v *Preview) drawViewerTopActions(right, barBottom, y, height float32, reco
 		}
 		imgui.EndPopup()
 	}
+	right = v.drawUpdateChip(right, y, height, record)
 	right -= 6 * s
 	label := "Open in editor"
 	w := imgui.CalcTextSize(label).X + 20*s

@@ -87,6 +87,7 @@ type Preview struct {
 	playStart        playStart
 	viewer           viewerControls
 	openWith         openWithControls
+	updates          updateControls
 	textScalePending bool
 	redrawNextFrame  bool
 	destination      destinationControls
@@ -134,6 +135,9 @@ func newPreview(options *VideoOptions) *Preview {
 			}
 		}
 		v.importError = launchNotice
+	}
+	if options != nil {
+		v.startUpdates()
 	}
 	return v
 }
@@ -437,6 +441,7 @@ func (v *Preview) softwareDecodedPreview() bool {
 }
 
 func (v *Preview) close() (err error) {
+	v.stopUpdates()
 	v.diagnostic.stop()
 	v.clearTimelineScrubRefine()
 	v.closing = true
