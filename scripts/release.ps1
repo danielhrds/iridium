@@ -70,7 +70,18 @@ try {
 
     $zipName = 'iridium-windows-x64.zip'
     $zip = Join-Path $assets $zipName
-    Compress-Archive -Path $package -DestinationPath $zip -CompressionLevel Optimal
+    # Compress-Archive in Windows PowerShell 5.1 stores "\" in entry names; zip entries use "/".
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $packageParent = (Resolve-Path -LiteralPath (Split-Path -Parent $package)).Path.TrimEnd('\') + '\'
+    $archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in Get-ChildItem -LiteralPath $package -Recurse -File | Sort-Object FullName) {
+            $entry = $file.FullName.Substring($packageParent.Length).Replace('\', '/')
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $entry, [System.IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally {
+        $archive.Dispose()
+    }
 
     $lines = New-Object System.Collections.Generic.List[string]
     $packageRoot = (Resolve-Path -LiteralPath $package).Path.TrimEnd('\') + '\'
