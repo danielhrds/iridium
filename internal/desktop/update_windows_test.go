@@ -11,11 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"video-editor/internal/releasenotes"
 	"video-editor/internal/update"
 )
 
 // TestUpdateDialogStates draws the update chip and dialog in each state. With
 // VIDEO_EDITOR_UPDATE_CAPTURE set to a folder it also saves screenshots for review.
+// releaseNotes are the v1.1.1 notes as GitHub returns them.
+const releaseNotes = "## Viewer mode\r\n\r\n- **Volume slider.** Viewer mode now has a speaker button and a volume slider next to the timecode. The speaker mutes and restores the previous level. The volume only changes what you hear: edits and exports keep their audio. It is remembered between sessions.\r\n\r\n## Fixes\r\n\r\n- Toggling \"Stopping returns to where playback started\" in Preferences no longer resets other playback settings.\r\n\r\n## Updating\r\n\r\nIridium 1.1.0 and later update themselves: open the app and click **Update 1.1.1**. Only the changed files are downloaded, and the signed checksums are verified before anything is installed."
+
 func TestUpdateDialogStates(t *testing.T) {
 	h := selectionHarness(t)
 	h.editor = true
@@ -59,7 +63,7 @@ func TestUpdateDialogStates(t *testing.T) {
 	u.writable = true
 	u.state = updateAvailable
 	u.plan = update.Plan{
-		Release: update.Release{Version: update.Version{Major: 1, Minor: 1}, Tag: "v1.1.0", Notes: "- Viewer mode with a trim strip\n- Play/stop returns to the start point"},
+		Release: update.Release{Version: update.Version{Major: 1, Minor: 1}, Tag: "v1.1.0", Notes: releaseNotes},
 		Files:   []update.File{{Path: "iridium.exe", Size: 10 << 20}},
 		Bytes:   10 << 20,
 	}
@@ -69,6 +73,16 @@ func TestUpdateDialogStates(t *testing.T) {
 	}
 	u.open = true
 	capture("update_available.png")
+	if len(u.notes.blocks) != 6 || u.notes.blocks[0].kind != releasenotes.Heading || !u.notes.blocks[1].words[0].bold {
+		t.Fatalf("release notes were not formatted: %+v", u.notes.blocks)
+	}
+	for _, block := range u.notes.blocks {
+		for _, word := range block.words {
+			if strings.ContainsAny(word.text, "*#`") {
+				t.Fatalf("markdown left in the notes: %q", word.text)
+			}
+		}
+	}
 	if !strings.Contains(u.sizeText, "10.0 MB (1 file)") {
 		t.Fatalf("size text %q", u.sizeText)
 	}

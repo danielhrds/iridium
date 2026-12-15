@@ -57,6 +57,7 @@ type updateControls struct {
 	chipVersion update.Version
 	chipText    string
 	sizeText    string
+	notes       releaseNotesView
 }
 
 type updateResult struct {
@@ -320,7 +321,7 @@ func (v *Preview) drawUpdateDialog() {
 			imgui.Dummy(imgui.Vec2{Y: 6 * s})
 			drawSectionLabel("WHAT'S NEW")
 			imgui.BeginChildStrV("##update_notes", imgui.Vec2{X: 440 * s, Y: 180 * s}, imgui.ChildFlagsBorders, 0)
-			imgui.TextWrapped(release.Notes)
+			u.notes.draw(release.Notes, imgui.ContentRegionAvail().X)
 			imgui.EndChild()
 		}
 		imgui.Dummy(imgui.Vec2{Y: 8 * s})
