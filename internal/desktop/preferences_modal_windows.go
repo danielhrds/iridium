@@ -243,7 +243,9 @@ func (v *Preview) drawPreferencesGeneralTab() {
 	imgui.Dummy(imgui.Vec2{Y: 4 * s})
 	returns := v.playback.StopReturnsToStart
 	if imgui.Checkbox("Stopping returns to where playback started###prefs_stop_returns", &returns) {
-		v.setPlayback(preferences.Playback{StopReturnsToStart: returns})
+		settings := v.playback
+		settings.StopReturnsToStart = returns
+		v.setPlayback(settings)
 	}
 	drawMutedWrapped(v.shortcuts.bindings.PlayPause.String() + " plays and stops. " + v.shortcuts.bindings.PauseHere.String() + " pauses where playback is.")
 

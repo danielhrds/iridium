@@ -632,6 +632,35 @@ func (v *Preview) drawViewerTransport(pos, size imgui.Vec2, start, end time.Dura
 	}
 	imgui.EndDisabled()
 
+	// Listening volume: mute toggle and a neutral slider. It never changes the export.
+	// It sits after the timecode, where the left side has room at every window width.
+	cx = x + mainSz.X + fracSz.X + 8*s + subSz.X + 24*s
+	volumeIcon, volumeColor := iconVolume, themeU32(themeColTextMuted, 1)
+	if v.playback.Volume == 0 {
+		volumeIcon, volumeColor = iconVolumeMute, themeU32(themeColText, 1)
+	}
+	imgui.SetCursorScreenPos(imgui.Vec2{X: cx, Y: iconY})
+	if drawTransparentButton("###viewer_mute", volumeIcon, imgui.Vec2{X: iconBtn, Y: iconBtn}, volumeColor, false) {
+		v.toggleListeningMute()
+	}
+	if imgui.IsItemHovered() {
+		imgui.SetTooltip("Mute or unmute (listening only; exports keep their audio)")
+	}
+	cx += iconBtn + 4*s
+	sliderW := 90 * s
+	sliderH := 16 * s
+	imgui.SetCursorScreenPos(imgui.Vec2{X: cx, Y: pos.Y + (size.Y-sliderH)*0.5})
+	volume := float32(v.playback.Volume)
+	if drawNeutralSlider("###viewer_volume", &volume, 0, 100, sliderW, 12*s, 0) {
+		v.setListeningVolume(int(math.Round(float64(volume))), false)
+	}
+	if imgui.IsItemDeactivated() {
+		v.setListeningVolume(v.playback.Volume, true)
+	}
+	if imgui.IsItemHovered() || imgui.IsItemActive() {
+		imgui.SetTooltip(fmt.Sprintf("Volume %d%%", v.playback.Volume))
+	}
+
 	// Right: trim range, Mark in / Mark out, and the Save trim split button.
 	pushThemeFont(themeFontUIBold, 13)
 	saveW := imgui.CalcTextSize("Save trim").X + 22*s

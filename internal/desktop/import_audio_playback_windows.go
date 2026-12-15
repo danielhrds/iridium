@@ -129,6 +129,7 @@ func (v *Preview) updateImportedAudio(now time.Time) {
 		}
 		if track.player == nil && span.ID != 0 && onTimeline && (span.Offset <= 0 || position >= span.Offset-audioPreviewPreroll) {
 			track.player = playback.New(playback.Options{MediaPath: span.Path, SharedLibrary: v.library, AudioOnly: true, AudioStream: span.Stream, Notify: func() { C.host_wake() }})
+			track.player.SetVolume(v.playback.Volume)
 			track.player.Start()
 		}
 		if track.player == nil {

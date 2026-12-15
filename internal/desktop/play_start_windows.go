@@ -109,3 +109,41 @@ func drawPlayStartMarker(draw *imgui.DrawList, x, top, bottom float32) {
 	draw.AddQuadFilled(points[0], points[1], points[2], points[3], themeU32(themeColBg, 1))
 	draw.AddQuad(points[0], points[1], points[2], points[3], themeU32(0xECEEED, 0.75))
 }
+
+// setListeningVolume changes what the person hears on every player, without touching the edit.
+// persist saves it to preferences; a slider drag persists only on release.
+func (v *Preview) setListeningVolume(percent int, persist bool) {
+	percent = min(100, max(0, percent))
+	if percent > 0 {
+		v.lastVolume = percent
+	}
+	v.playback.Volume = percent
+	if v.player != nil {
+		v.player.SetVolume(percent)
+	}
+	for i := range v.importedAudio.tracks {
+		if player := v.importedAudio.tracks[i].player; player != nil {
+			player.SetVolume(percent)
+		}
+	}
+	if persist && v.preferences != nil {
+		config := v.preferences.Snapshot().Config
+		if config.Playback != v.playback {
+			config.Playback = v.playback
+			v.preferences.Submit(config)
+		}
+	}
+}
+
+// toggleListeningMute switches between silence and the last audible volume.
+func (v *Preview) toggleListeningMute() {
+	if v.playback.Volume > 0 {
+		v.setListeningVolume(0, true)
+		return
+	}
+	restore := v.lastVolume
+	if restore == 0 {
+		restore = 100
+	}
+	v.setListeningVolume(restore, true)
+}

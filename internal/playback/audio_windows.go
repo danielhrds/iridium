@@ -129,3 +129,13 @@ func setAudioProperty(client *C.video_client, name, value string) error {
 	}
 	return nil
 }
+
+// setListeningVolume sets mpv's software volume. While the output is muted for an edit, the
+// volume is kept and applied when the output is unmuted.
+func (w *audioWorker) setListeningVolume(client *C.video_client, percent float64) error {
+	if w.outputMuted {
+		w.outputVolume = percent
+		return nil
+	}
+	return setAudioProperty(client, "volume", strconv.FormatFloat(percent, 'f', -1, 64))
+}

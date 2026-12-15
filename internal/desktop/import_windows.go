@@ -225,6 +225,7 @@ func (v *Preview) startPending() {
 		return
 	}
 	v.player = playback.New(playback.Options{MediaPath: v.pendingPath, SharedLibrary: v.library, Notify: func() { C.host_wake() }})
+	v.player.SetVolume(v.playback.Volume)
 	v.pendingPath = ""
 	v.state = playback.State{}
 	v.failure = nil

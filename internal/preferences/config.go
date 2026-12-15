@@ -16,7 +16,7 @@ import (
 	"video-editor/internal/shortcuts"
 )
 
-const Version = 8
+const Version = 9
 
 var ErrNewerVersion = errors.New("preferences use a newer version; the file was preserved; restore defaults to replace it with a backup")
 
@@ -41,9 +41,11 @@ func (c Config) Equal(other Config) bool {
 type Playback struct {
 	// StopReturnsToStart makes Play/stop return to where playback started; Pause here keeps the position.
 	StopReturnsToStart bool `json:"stop_returns_to_start"`
+	// Volume is the listening volume in percent (0–100); it does not change exports.
+	Volume int `json:"volume"`
 }
 
-func DefaultPlayback() Playback { return Playback{StopReturnsToStart: true} }
+func DefaultPlayback() Playback { return Playback{StopReturnsToStart: true, Volume: 100} }
 
 type Destination struct {
 	Directory string                     `json:"directory"`
@@ -136,6 +138,9 @@ func (c Config) Validate() error {
 	}
 	if err := c.Proxy.Validate(); err != nil {
 		return err
+	}
+	if c.Playback.Volume < 0 || c.Playback.Volume > 100 {
+		return errors.New("listening volume must be between 0 and 100")
 	}
 	return validateProfiles(c.Profiles)
 }

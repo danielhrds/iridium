@@ -85,6 +85,7 @@ type Preview struct {
 	appearance       preferences.Appearance
 	playback         preferences.Playback
 	playStart        playStart
+	lastVolume       int
 	viewer           viewerControls
 	openWith         openWithControls
 	updates          updateControls

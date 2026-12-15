@@ -74,7 +74,10 @@ type Player struct {
 	transport           transport
 	audioEdit           atomic.Pointer[audioEditRequest]
 	audioEditID         atomic.Uint64
-	ownsLibrary         bool
+	// volume is the listening volume in percent; volumePending asks the worker to apply it.
+	volume        atomic.Int64
+	volumePending atomic.Bool
+	ownsLibrary   bool
 }
 
 func New(options Options) *Player {
@@ -473,6 +476,11 @@ func (p *Player) worker() {
 						fail(err)
 					}
 				}
+				if p.volumePending.Swap(false) {
+					if err := audio.setListeningVolume(client, float64(p.volume.Load())); err != nil {
+						s.AudioError = err.Error()
+					}
+				}
 				if request := p.audioEdit.Swap(nil); request != nil {
 					s.AudioError = ""
 					changed, err := audio.apply(client, request.edit)
@@ -490,7 +498,7 @@ func (p *Player) worker() {
 		s.Moving, s.CompletedMove = p.transport.status()
 		p.publish(s)
 		controlsReady := !stopping && s.Loaded && controls.ready(p, s)
-		audioReady := !stopping && s.Loaded && !s.Seeking && controls.move.id == 0 && p.audioEdit.Load() != nil
+		audioReady := !stopping && s.Loaded && !s.Seeking && controls.move.id == 0 && (p.audioEdit.Load() != nil || p.volumePending.Load())
 		if p.context.Err() == nil && !p.begin.Load() && !p.resume.Load() && !p.stop.Load() && !controlsReady && !audioReady {
 			if C.video_wait(client, ^C.uint(0)) != 0 {
 				fail(errors.New("libmpv wake event failed"))
@@ -553,4 +561,27 @@ func (r *Renderer) Close() {
 		r.player.clientUsers.Done()
 		r.player = nil
 	}
+}
+
+// SetVolume sets the listening volume in percent (0–100). It changes what the person hears, not
+// the edit or the export.
+func (p *Player) SetVolume(percent int) {
+	p.volume.Store(int64(min(100, max(0, percent))))
+	p.volumePending.Store(true)
+	p.signal()
+}
+
+// OutputVolume reads mpv's current software volume in percent, for diagnostics and tests.
+// mpv property reads are thread-safe; clientMu keeps the client alive during the call.
+func (p *Player) OutputVolume() (float64, error) {
+	p.clientMu.Lock()
+	defer p.clientMu.Unlock()
+	if p.client == nil {
+		return 0, errors.New("libmpv player has closed")
+	}
+	var volume C.double
+	if result := C.video_output_volume(p.client, &volume); result < 0 {
+		return 0, clientError(p.client, result)
+	}
+	return float64(volume), nil
 }

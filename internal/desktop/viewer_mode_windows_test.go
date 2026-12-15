@@ -210,3 +210,33 @@ func TestViewerSwitchLatency(t *testing.T) {
 	t.Logf("viewer switch to first frame over %d switches: p50 %.1f ms, p95 %.1f ms, max %.1f ms", len(samples),
 		float64(at(0.50))/1e6, float64(at(0.95))/1e6, float64(samples[len(samples)-1])/1e6)
 }
+
+func TestViewerListeningVolume(t *testing.T) {
+	h := newPreviewHarnessOptions(t, VideoOptions{MediaPath: require.SmokeVideo(t), ViewerMode: true})
+	h.editor = true
+	v := h.v
+	v.project.startPaused = true
+	h.wait(func() bool { return v.controlsAvailable() && v.state.Loaded })
+	volume := func() float64 {
+		got, err := v.player.OutputVolume()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if v.playback.Volume != 100 {
+		t.Fatalf("default listening volume %d", v.playback.Volume)
+	}
+	v.setListeningVolume(35, false)
+	h.wait(func() bool { return volume() == 35 })
+	v.toggleListeningMute()
+	h.wait(func() bool { return volume() == 0 })
+	if v.playback.Volume != 0 {
+		t.Fatalf("mute left the volume at %d", v.playback.Volume)
+	}
+	v.toggleListeningMute()
+	h.wait(func() bool { return volume() == 35 })
+	v.setListeningVolume(140, false)
+	h.wait(func() bool { return volume() == 100 })
+	h.step()
+}
