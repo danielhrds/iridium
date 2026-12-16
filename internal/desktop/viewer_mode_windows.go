@@ -99,6 +99,7 @@ func (v *Preview) endViewerGestures() {
 	}
 	if vw.scrubbing {
 		vw.scrubbing, v.scrubbing, v.seekResume = false, false, false
+		v.clearScrubRefine()
 	}
 }
 
@@ -485,9 +486,9 @@ func (v *Preview) drawViewerTrimPanel(pos, size imgui.Vec2) {
 			v.followViewerHandle()
 		} else if vw.scrubbing && at != vw.scrubAt {
 			vw.scrubAt = at
-			if id := v.player.SeekApproximate(at); id != 0 {
-				v.trackSeek(id, at)
-			}
+			v.scrubTo(at)
+		} else if vw.scrubbing {
+			v.refineScrub(at)
 		}
 	} else if vw.handle != selectionNone || vw.scrubbing {
 		if vw.scrubbing {
@@ -527,9 +528,8 @@ func (v *Preview) beginViewerScrub(at time.Duration) {
 		v.player.SetPaused(true)
 	}
 	v.seekResume, v.scrubbing, vw.scrubbing, vw.scrubAt = playing, true, true, at
-	if id := v.player.SeekApproximate(at); id != 0 {
-		v.trackSeek(id, at)
-	}
+	v.beginScrub()
+	v.scrubTo(at)
 }
 
 // followViewerHandle moves the playhead to the dragged trim handle: the in point, or the out
@@ -543,9 +543,9 @@ func (v *Preview) followViewerHandle() {
 	}
 	if vw.scrubbing && edge != vw.scrubAt {
 		vw.scrubAt = edge
-		if id := v.player.SeekApproximate(edge); id != 0 {
-			v.trackSeek(id, edge)
-		}
+		v.scrubTo(edge)
+	} else if vw.scrubbing {
+		v.refineScrub(edge)
 	}
 }
 
@@ -554,6 +554,12 @@ func (v *Preview) followViewerHandle() {
 func (v *Preview) finishViewerScrub(at time.Duration) {
 	resume := v.seekResume
 	v.scrubbing = false
+	refined := v.scrubRefinedAt(at)
+	v.clearScrubRefine()
+	if refined && !resume {
+		// Resting before the release already showed the exact frame there.
+		return
+	}
 	if resume {
 		v.movePlayStartToSource(at)
 	}

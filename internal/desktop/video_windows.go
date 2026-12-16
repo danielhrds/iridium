@@ -62,6 +62,7 @@ type Preview struct {
 	scrubbing          bool
 	seekResume         bool
 	seekFinish         uint64
+	scrub              scrubPreview
 	sequence           sequencePlayback
 	sequenceStep       sequenceStep
 	importedAudio      importedAudioControls
@@ -444,7 +445,7 @@ func (v *Preview) softwareDecodedPreview() bool {
 func (v *Preview) close() (err error) {
 	v.stopUpdates()
 	v.diagnostic.stop()
-	v.clearTimelineScrubRefine()
+	v.clearScrubRefine()
 	v.closing = true
 	v.resetProxySource()
 	if v.preferences != nil {

@@ -12,16 +12,10 @@ import (
 	"video-editor/internal/ffmpeg"
 )
 
-const timelineScrubRefineDelay = 100 * time.Millisecond
-
 type timelineControls struct {
 	index             editing.Timeline
 	viewport          timelineViewport
 	dragging          bool
-	scrubMovedAt      time.Time
-	scrubRefined      bool
-	scrubRefinedPos   time.Duration
-	scrubTimer        *time.Timer
 	focused           bool
 	wholeSelected     bool
 	escapeHandled     bool
@@ -98,20 +92,11 @@ func (v *Preview) seekTimelineAt(position time.Duration, resume bool) {
 	}
 }
 
-func (v *Preview) clearTimelineScrubRefine() {
-	u := &v.timeline
-	if u.scrubTimer != nil {
-		u.scrubTimer.Stop()
-		u.scrubTimer = nil
-	}
-	u.scrubMovedAt, u.scrubRefined, u.scrubRefinedPos = time.Time{}, false, 0
-}
-
 func (v *Preview) finishTimelineScrub(source time.Duration, clip int) {
 	u := &v.timeline
 	u.dragging, v.scrubbing = false, false
-	refined := u.scrubRefined && u.scrubRefinedPos == source
-	v.clearTimelineScrubRefine()
+	refined := v.scrubRefinedAt(source)
+	v.clearScrubRefine()
 	if v.seekResume {
 		// Releasing a scrub made during playback moves the start point to the release position.
 		if v.inAudioTail() && clip < 0 {
@@ -288,9 +273,10 @@ func (v *Preview) DrawTimeline() {
 						u.beginMark(min(mousePosDur, u.index.Duration()), selectionNone)
 					} else {
 						v.seekTarget = v.cursorPosition()
+						v.beginScrub()
 						v.seekResume = v.seekResume || v.timelinePlaying()
 						v.clearSequencePlayback()
-						v.clearTimelineScrubRefine()
+						v.clearScrubRefine()
 						v.scrubbing, u.dragging = true, true
 						v.player.SetPaused(true)
 					}
@@ -328,25 +314,13 @@ func (v *Preview) DrawTimeline() {
 			tail := mousePosDur >= u.index.Duration() && duration > u.index.Duration()
 			if available && focused && active && imgui.IsMouseDown(imgui.MouseButtonLeft) {
 				if tail {
-					v.clearTimelineScrubRefine()
+					v.clearScrubRefine()
 					v.importedAudio.tail = audioTail{active: true, position: mousePosDur}
 				} else if mapped && (v.inAudioTail() || srcPos != v.seekTarget && imgui.IsMouseDragging(imgui.MouseButtonLeft)) {
 					v.importedAudio.tail = audioTail{}
-					if id := v.player.SeekApproximate(srcPos); id != 0 {
-						v.trackSeek(id, srcPos)
-						v.clearTimelineScrubRefine()
-						u.scrubMovedAt = time.Now()
-						u.scrubTimer = time.AfterFunc(timelineScrubRefineDelay, requestRedraw)
-					}
-				} else if mapped && !u.scrubRefined && !u.scrubMovedAt.IsZero() && time.Since(u.scrubMovedAt) >= timelineScrubRefineDelay {
-					if v.Seek(srcPos) != 0 {
-						if u.scrubTimer != nil {
-							u.scrubTimer.Stop()
-							u.scrubTimer = nil
-						}
-						u.scrubRefined = true
-						u.scrubRefinedPos = srcPos
-					}
+					v.scrubTo(srcPos)
+				} else if mapped {
+					v.refineScrub(srcPos)
 				}
 			} else if available && focused && tail && imgui.IsMouseReleased(imgui.MouseButtonLeft) {
 				v.importedAudio.tail = audioTail{active: true, position: mousePosDur}
