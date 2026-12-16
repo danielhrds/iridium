@@ -6,7 +6,6 @@ import (
 	"github.com/AllenDang/cimgui-go/imgui"
 	"video-editor/internal/domain"
 	"video-editor/internal/probe"
-	"video-editor/internal/reencode"
 )
 
 func (v *Preview) drawAudioExportSettings(metadata probe.Metadata) bool {
@@ -95,24 +94,8 @@ func (v *Preview) drawAudioCodecSettings() (changed, manual bool) {
 	return
 }
 
-// useSourceVideoSettings clears the video conversions that hybrid export cannot apply.
-func (v *Preview) useSourceVideoSettings() {
-	e := &v.encoding
-	e.fps, e.limitSize, e.customResolution = 0, false, false
-	e.profile.Resolution = reencode.Resolution{}
-	v.encodeSettingsChanged()
-	v.rememberExportPreferences()
-}
-
 func (v *Preview) drawHybridSettings() {
-	e := &v.encoding
-	imgui.TextWrapped("Copies video without re-encoding; encodes audio edits and mixing. Cuts require verified video boundaries.")
-	if e.fps != 0 || e.limitSize || !e.profile.Resolution.Source() {
-		imgui.TextWrapped("Hybrid requires Source FPS, Source resolution and no size limit.")
-		if imgui.Button("Use Source video settings") {
-			v.useSourceVideoSettings()
-		}
-	}
+	imgui.TextWrapped("Copies video at the source resolution and frame rate without re-encoding; encodes audio edits and mixing. Cuts require verified video boundaries.")
 	changed, _ := v.drawAudioCodecSettings()
 	if v.drawAudioExportSettings(v.Source().Metadata) {
 		changed = true

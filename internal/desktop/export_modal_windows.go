@@ -93,10 +93,6 @@ func (v *Preview) hybridModeBlocked() (bool, string) {
 	if v.imageEditsActive() {
 		return true, "Video has crop, rotate, or flip"
 	}
-	e := &v.encoding
-	if e.fps != 0 || e.limitSize || !e.profile.Resolution.Source() {
-		return true, "Requires Source FPS, resolution, and no size limit"
-	}
 	return false, ""
 }
 
@@ -938,16 +934,6 @@ func (v *Preview) drawExportHybridOptions(focused bool) {
 
 	if v.imageEditsActive() {
 		drawNoticeCard("Crop, rotate, and flip are active. Switch to Precise mode to export image edits.", themeColWarn)
-		imgui.Dummy(imgui.Vec2{Y: 6 * s})
-	}
-	if e.fps != 0 || e.limitSize || !e.profile.Resolution.Source() {
-		drawNoticeCard("Hybrid mode requires Source FPS, Source resolution, and no file-size limit.", themeColWarn)
-		imgui.Dummy(imgui.Vec2{Y: 4 * s})
-		imgui.BeginDisabledV(!focused || v.exportBusy())
-		if imgui.Button("Use Source video settings###hybrid_source_video") {
-			v.useSourceVideoSettings()
-		}
-		imgui.EndDisabled()
 		imgui.Dummy(imgui.Vec2{Y: 6 * s})
 	}
 

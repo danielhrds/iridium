@@ -26,7 +26,7 @@ func (v *Preview) invalidateVisualSettings() {
 }
 
 func (v *Preview) imageEditsActive() bool {
-	return v.videoTransform().Active() || !v.encoding.profile.Resolution.Source()
+	return v.videoTransform().Active()
 }
 
 func (v *Preview) previewProjection(viewport, clip videogeometry.Rect) (videogeometry.Projection, bool) {

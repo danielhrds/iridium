@@ -218,12 +218,26 @@ func TestHybridNativeWorkflow(t *testing.T) {
 	if e.mode != domain.Hybrid {
 		t.Fatal("hybrid mode was not selected")
 	}
-	if _, err := v.encodeRequest(true); err == nil {
-		t.Fatal("hybrid silently ignored FPS, resolution or size settings")
+	// Precise output settings neither block Hybrid and Lossless nor read as image edits; Hybrid
+	// copies the source video and the Precise choices stay saved for the next Precise export.
+	if v.imageEditsActive() {
+		t.Fatal("a Precise output resolution counted as crop, rotate or flip")
 	}
-	v.useSourceVideoSettings()
-	if e.fps != 0 || e.limitSize || !e.profile.Resolution.Source() {
-		t.Fatal("Source settings were not applied")
+	if blocked, reason := v.hybridModeBlocked(); blocked {
+		t.Fatalf("Precise settings blocked Hybrid: %s", reason)
+	}
+	if blocked, reason := v.losslessCopyBlocked(true); blocked {
+		t.Fatalf("Precise settings blocked Lossless: %s", reason)
+	}
+	request, err := v.encodeRequest(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.Settings.FrameRate != nil || request.Settings.MaxBytes != nil || !v.exportProfile().Resolution.Source() {
+		t.Fatalf("Hybrid received Precise output settings: %+v", request.Settings)
+	}
+	if e.fps != 60 || !e.limitSize || e.profile.Resolution.Width != 1280 {
+		t.Fatal("Hybrid discarded the saved Precise settings")
 	}
 	v.prepareEncode(false)
 	h.wait(func() bool { return e.worker != nil && !e.worker.Snapshot().Busy })
@@ -382,16 +396,15 @@ func TestBackgroundExportProgressAndCancellation(t *testing.T) {
 	if state := e.worker.Snapshot(); !state.Cancelled || state.Error != "" || state.Result.Path != "" {
 		t.Fatalf("cancellation did not stop re-encoding: %+v", state)
 	}
+	// The Precise output resize does not apply to stream copy: the copy is prepared and the
+	// resize stays saved for the next Precise export.
 	v.setExportMode(domain.StreamCopy)
 	v.prepareTrim()
-	if v.trim.worker != nil || v.trim.error == "" {
-		t.Fatal("stream copy accepted the previous output resize")
-	}
-	e.profile.Resolution = reencode.Resolution{}
-	v.visualChanged()
-	v.prepareTrim()
 	if v.trim.worker == nil {
-		t.Fatalf("stream copy with Source resolution was not prepared: %s", v.trim.error)
+		t.Fatalf("a saved Precise resize blocked stream copy: %s", v.trim.error)
+	}
+	if e.profile.Resolution.Source() {
+		t.Fatal("stream copy discarded the saved Precise resize")
 	}
 	h.wait(func() bool { return !v.trim.worker.Snapshot().Busy })
 	if state := v.trim.worker.Snapshot(); state.Error != "" || state.Plan == nil {

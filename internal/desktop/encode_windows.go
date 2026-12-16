@@ -193,10 +193,11 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	if r.Settings.Container == "" {
 		r.Settings.Container = domain.MP4
 	}
-	if e.fps != 0 {
+	// Frame rate and size limit are Precise settings; Hybrid copies the source video as is.
+	if e.fps != 0 && e.mode != domain.Hybrid {
 		r.Settings.FrameRate = &domain.Rational{Numerator: e.fps, Denominator: 1}
 	}
-	if e.limitSize {
+	if e.limitSize && e.mode != domain.Hybrid {
 		megabytes := fmt.Sprint(e.sizePresetMB)
 		if e.customSizeLimit {
 			megabytes = e.customMaxMB
@@ -243,7 +244,7 @@ func (v *Preview) encodeRequest(all bool) (domain.ExportRequest, error) {
 	if err := r.Validate(); err != nil {
 		return r, err
 	}
-	if err := e.profile.ValidateExport(r.Settings, r.AudioCount() > 0); err != nil {
+	if err := v.exportProfile().ValidateExport(r.Settings, r.AudioCount() > 0); err != nil {
 		return r, err
 	}
 	if r.Settings.Mode == domain.Reencode && e.profile.Hardware() && !v.encoders.supports(e.profile.VideoEncoder) {
@@ -270,7 +271,7 @@ func (v *Preview) prepareEncode(all bool) {
 		e.worker = reencode.NewWorker(mediatools.Paths{FFmpeg: v.options.FFmpegPath, FFprobe: v.options.FFprobePath}, func() { C.host_wake() })
 	}
 	resources := reencode.Resources{BufferedFrames: 128, Threads: min(16, runtime.NumCPU())}
-	if e.worker.Prepare(r, e.profile, resources) {
+	if e.worker.Prepare(r, v.exportProfile(), resources) {
 		e.error = ""
 		e.lastError = ""
 		e.source = v.Source().Generation
@@ -335,4 +336,15 @@ func durationText(value domain.Timestamp) string {
 func megabytesText(bytes int64) string {
 	text := fmt.Sprintf("%d.%06d", bytes/1_000_000, bytes%1_000_000)
 	return strings.TrimSuffix(strings.TrimRight(text, "0"), ".")
+}
+
+// exportProfile is the profile an export runs with. Output resolution is a Precise setting:
+// Lossless and Hybrid copy the source video, so they always get Source resolution, and the
+// Precise choice stays saved for the next Precise export.
+func (v *Preview) exportProfile() reencode.Profile {
+	profile := v.encoding.profile
+	if v.encoding.mode != domain.Reencode {
+		profile.Resolution = reencode.Resolution{}
+	}
+	return profile
 }

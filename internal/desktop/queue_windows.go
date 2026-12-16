@@ -177,7 +177,7 @@ func (v *Preview) requestQueueEncode(all bool) {
 		v.queue.visible = true
 		return
 	}
-	v.requestQueueSave(queuedExport{input: exportqueue.Input{Request: r, Profile: v.encoding.profile}})
+	v.requestQueueSave(queuedExport{input: exportqueue.Input{Request: r, Profile: v.exportProfile()}})
 }
 
 func (v *Preview) requestQueueCopy() {
