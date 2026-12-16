@@ -63,6 +63,7 @@ type Preview struct {
 	seekResume         bool
 	seekFinish         uint64
 	scrub              scrubPreview
+	openTimes          openTimes
 	sequence           sequencePlayback
 	sequenceStep       sequenceStep
 	importedAudio      importedAudioControls
@@ -106,9 +107,11 @@ func newPreview(options *VideoOptions) *Preview {
 		textScalePending: true,
 		proxy:            proxyControls{settings: preferences.DefaultProxy()},
 		destination:      destinationControls{settings: preferences.DefaultDestination()},
+		openTimes:        openTimes{done: true},
 	}
 	if options != nil {
 		v.options = *options
+		v.openTimes = newOpenTimes(options.PreferencesPath)
 		launchNotice := options.StartupNotice
 		if options.preferences != nil {
 			v.preferences = options.preferences
@@ -206,6 +209,7 @@ func (v *Preview) update(skip bool) {
 		return
 	}
 	v.state = v.player.Snapshot()
+	v.observeOpenTimes()
 	if v.state.Closing {
 		if v.state.Error != "" {
 			v.failVideo(errors.New(v.state.Error), false)
@@ -319,6 +323,7 @@ func (v *Preview) update(skip bool) {
 }
 func (v *Preview) presented() {
 	submitted := v.submitted
+	v.presentedOpenTimes(submitted)
 	if submitted {
 		v.renderer.ReportSwap()
 		v.submitted = false
@@ -446,6 +451,7 @@ func (v *Preview) close() (err error) {
 	v.stopUpdates()
 	v.diagnostic.stop()
 	v.clearScrubRefine()
+	v.openTimes.wait()
 	v.closing = true
 	v.resetProxySource()
 	if v.preferences != nil {

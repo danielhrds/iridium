@@ -630,3 +630,25 @@ func TestPreviewWindowTransitions(t *testing.T) {
 		t.Fatal("minimized unload/reopen restarted shared device")
 	}
 }
+
+// TestOpenTimesLogFirstFrame opens a video and checks that open-times.log beside the preferences
+// gets one line with every stage measured, and that a second frame adds nothing.
+func TestOpenTimesLogFirstFrame(t *testing.T) {
+	dir := t.TempDir()
+	h := newPreviewHarnessOptions(t, VideoOptions{MediaPath: lifecycleVideo(t), PreferencesPath: filepath.Join(dir, "settings.json")})
+	v := h.v
+	h.waitFor(20*time.Second, func() bool { return v.openTimes.done && v.frames > 0 })
+	v.openTimes.wait()
+	data, err := os.ReadFile(filepath.Join(dir, "open-times.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := string(data)
+	if strings.Count(line, "\n") != 1 || strings.Contains(line, " - ") || !strings.Contains(line, "open→first frame ") || !strings.Contains(line, filepath.Base(lifecycleVideo(t))) {
+		t.Fatalf("open-times.log: %q", line)
+	}
+	h.move(v.Seek(500*time.Millisecond), v.frames)
+	if again, _ := os.ReadFile(filepath.Join(dir, "open-times.log")); string(again) != line {
+		t.Fatalf("later frames changed open-times.log: %q", again)
+	}
+}

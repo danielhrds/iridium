@@ -53,6 +53,7 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata, identity 
 	v.waveforms.hide()
 	v.importedAudio.clear()
 	v.resetEditBaseline()
+	v.openTimes.noteOpen(path)
 	if metadata == nil {
 		v.source.Load(path)
 	} else {
