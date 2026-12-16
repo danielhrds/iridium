@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AllenDang/cimgui-go/imgui"
+
 	"video-editor/internal/testmedia/require"
 )
 
@@ -239,4 +241,66 @@ func TestViewerListeningVolume(t *testing.T) {
 	v.setListeningVolume(140, false)
 	h.wait(func() bool { return volume() == 100 })
 	h.step()
+}
+
+// TestViewerTrimHandlesMovePlayhead drags both trim handles with the mouse: like the Windows
+// viewer, the playhead follows the dragged handle and lands exactly on it when released.
+func TestViewerTrimHandlesMovePlayhead(t *testing.T) {
+	h := newPreviewHarnessOptions(t, VideoOptions{MediaPath: require.SmokeVideo(t), ViewerMode: true})
+	h.editor = true
+	v := h.v
+	vw := &v.viewer
+	v.project.startPaused = true
+	h.wait(func() bool {
+		return v.controlsAvailable() && v.selection.rangeValue.ready() && v.state.Paused && vw.folder.path == v.Source().Path && vw.stripMax.X > vw.stripMin.X
+	})
+	duration := v.selection.rangeValue.duration
+	if !v.setViewerTrim(duration/4, duration*3/4) {
+		t.Fatal("the trim was not set")
+	}
+	h.step()
+	mouse := func(at time.Duration, button *bool) {
+		io := imgui.CurrentIO()
+		x := vw.stripMin.X + (vw.stripMax.X-vw.stripMin.X)*float32(float64(at)/float64(duration))
+		io.AddMousePosEvent(x, (vw.stripMin.Y+vw.stripMax.Y)/2)
+		if button != nil {
+			io.AddMouseButtonEvent(0, *button)
+		}
+	}
+	press, release := true, false
+	tolerance := duration / 50
+	near := func(a, b time.Duration) bool { return a-b <= tolerance && b-a <= tolerance }
+	drag := func(edge selectionEdge, from, to time.Duration) time.Duration {
+		h.input = func() { mouse(from, nil) }
+		h.step()
+		h.input = func() { mouse(from, &press) }
+		h.wait(func() bool { return vw.handle == edge })
+		h.input = func() { mouse(to, nil) }
+		h.wait(func() bool {
+			start, end, _, _ := v.viewerTrim()
+			moved := end
+			if edge == selectionIn {
+				moved = start
+			}
+			return near(moved, to) && v.cursorPosition() == moved
+		})
+		start, end, _, _ := v.viewerTrim()
+		cut := end
+		if edge == selectionIn {
+			cut = start
+		}
+		h.input = func() { mouse(to, &release) }
+		h.wait(func() bool { return vw.handle == selectionNone })
+		h.input = nil
+		h.wait(func() bool { return v.seekFinish == 0 && !v.state.Seeking && near(v.state.Position, cut) })
+		if !v.state.Paused {
+			t.Fatal("playback resumed after a handle drag")
+		}
+		return cut
+	}
+	out := drag(selectionOut, duration*3/4, duration*3/5)
+	in := drag(selectionIn, duration/4, duration*2/5)
+	if start, end, _, _ := v.viewerTrim(); start != in || end != out {
+		t.Fatalf("trim %v-%v, dragged to %v-%v", start, end, in, out)
+	}
 }

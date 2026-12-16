@@ -33,8 +33,10 @@ type viewerControls struct {
 	scrubbing bool
 	scrubAt   time.Duration
 	handle    selectionEdge
-	slots     []thumbnailSlot
-	folder    viewerFolder
+	// stripMin and stripMax are the trim strip bounds from the last frame, for tests.
+	stripMin, stripMax imgui.Vec2
+	slots              []thumbnailSlot
+	folder             viewerFolder
 
 	tcPos               time.Duration
 	tcValid             bool
@@ -379,6 +381,7 @@ func (v *Preview) drawViewerTrimPanel(pos, size imgui.Vec2) {
 	stripMin := imgui.Vec2{X: pos.X + 16*s, Y: pos.Y + 18*s}
 	stripMax := imgui.Vec2{X: pos.X + size.X - 16*s, Y: stripMin.Y + viewerStripHeight*s}
 	stripW := stripMax.X - stripMin.X
+	vw.stripMin, vw.stripMax = stripMin, stripMax
 	project := func(at time.Duration) float32 {
 		if duration <= 0 {
 			return stripMin.X
@@ -437,8 +440,18 @@ func (v *Preview) drawViewerTrimPanel(pos, size imgui.Vec2) {
 		default:
 			v.beginViewerScrub(unproject(mouseX))
 		}
-		if vw.handle != selectionNone && v.segments.list.Len() == 1 {
-			v.segments.list.BeginUpdate(0)
+		if vw.handle != selectionNone {
+			if v.segments.list.Len() == 1 {
+				v.segments.list.BeginUpdate(0)
+			}
+			// Like the Windows viewer, the playhead follows the dragged handle so the frame at the
+			// cut stays visible; playback pauses and stays paused after the drag.
+			edge := start
+			if vw.handle == selectionOut {
+				edge = end
+			}
+			v.beginViewerScrub(edge)
+			v.seekResume = false
 		}
 	}
 	if imgui.IsItemHovered() && editable && (abs32(mouseX-project(start)) <= handleW || abs32(mouseX-project(end)) <= handleW) || vw.handle != selectionNone {
@@ -450,10 +463,12 @@ func (v *Preview) drawViewerTrimPanel(pos, size imgui.Vec2) {
 			if at < end && v.setViewerTrim(at, end) && v.segments.list.Len() == 1 {
 				v.segments.list.BeginUpdate(0)
 			}
+			v.followViewerHandle()
 		} else if vw.handle == selectionOut {
 			if at > start && v.setViewerTrim(start, at) && v.segments.list.Len() == 1 {
 				v.segments.list.BeginUpdate(0)
 			}
+			v.followViewerHandle()
 		} else if vw.scrubbing && at != vw.scrubAt {
 			vw.scrubAt = at
 			if id := v.player.SeekApproximate(at); id != 0 {
@@ -500,6 +515,23 @@ func (v *Preview) beginViewerScrub(at time.Duration) {
 	v.seekResume, v.scrubbing, vw.scrubbing, vw.scrubAt = playing, true, true, at
 	if id := v.player.SeekApproximate(at); id != 0 {
 		v.trackSeek(id, at)
+	}
+}
+
+// followViewerHandle moves the playhead to the dragged trim handle: the in point, or the out
+// point, the same position Mark out uses.
+func (v *Preview) followViewerHandle() {
+	vw := &v.viewer
+	start, end, _, _ := v.viewerTrim()
+	edge := start
+	if vw.handle == selectionOut {
+		edge = end
+	}
+	if vw.scrubbing && edge != vw.scrubAt {
+		vw.scrubAt = edge
+		if id := v.player.SeekApproximate(edge); id != 0 {
+			v.trackSeek(id, edge)
+		}
 	}
 }
 
