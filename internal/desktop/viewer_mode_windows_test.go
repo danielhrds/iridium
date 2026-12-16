@@ -11,11 +11,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/AllenDang/cimgui-go/imgui"
 
+	"video-editor/internal/domain"
+	"video-editor/internal/reencode"
 	"video-editor/internal/testmedia/require"
 )
 
@@ -303,4 +306,29 @@ func TestViewerTrimHandlesMovePlayhead(t *testing.T) {
 	if start, end, _, _ := v.viewerTrim(); start != in || end != out {
 		t.Fatalf("trim %v-%v, dragged to %v-%v", start, end, in, out)
 	}
+
+	// Saving a trim defaults to Precise, which is frame-exact; the card names export settings
+	// that differ from the source.
+	if vw.saveMode != domain.Reencode {
+		t.Fatalf("viewer save mode %q, want Precise", vw.saveMode)
+	}
+	e := &v.encoding
+	e.profile.Resolution, e.fps = reencode.Resolution{Width: 1280, Height: 720}, 60
+	if text := v.viewerPreciseText(); !strings.Contains(text, "1280×720, 60 fps") {
+		t.Fatalf("Precise text does not name the export settings: %q", text)
+	}
+	e.profile.Resolution, e.fps = reencode.Resolution{}, 0
+	if text := v.viewerPreciseText(); !strings.Contains(text, "source resolution and frame rate") {
+		t.Fatalf("Precise text with source settings: %q", text)
+	}
+	v.saveViewerTrim()
+	v.layout.exportAutoSave = false // keep the system save dialog closed in tests
+	if e.mode != domain.Reencode || !v.layout.showExport || vw.saveNotice != "" {
+		t.Fatalf("Save trim did not start a Precise export: mode=%q notice=%q", e.mode, vw.saveNotice)
+	}
+	h.wait(func() bool { return e.worker != nil && !e.worker.Snapshot().Busy })
+	if state := e.worker.Snapshot(); state.Error != "" || state.Plan == nil || state.Plan.Timeline().Mode() != domain.Reencode {
+		t.Fatalf("Precise trim preparation: %+v", state)
+	}
+	v.resetEncode()
 }

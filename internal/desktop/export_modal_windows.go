@@ -289,9 +289,9 @@ func (v *Preview) drawExportModeColumn(focused, scopeAll bool) {
 		}
 		drawRadioCard("###scope_whole_video", "Whole video", durText, true, false, "")
 	} else {
-		wholeSub := fmt.Sprintf("%d clips · %s", clipCount, boundaryTimecode(v.timelineDuration()))
+		wholeSub := fmt.Sprintf("%d clips · %s", clipCount, timecode(v.timelineDuration(), true))
 		if clipCount == 1 {
-			wholeSub = fmt.Sprintf("1 clip · %s", boundaryTimecode(v.timelineDuration()))
+			wholeSub = fmt.Sprintf("1 clip · %s", timecode(v.timelineDuration(), true))
 		}
 		if drawRadioCard("###scope_whole_edit", "Whole edit", wholeSub, scopeAll, false, "") {
 			v.layout.exportScopeSingle = false
@@ -301,7 +301,7 @@ func (v *Preview) drawExportModeColumn(focused, scopeAll bool) {
 		selSub := "Select a clip on the timeline"
 		if hasSel {
 			a, b := v.segments.list.At(v.segments.selected)
-			selSub = fmt.Sprintf("Clip #%d · %s", v.segments.selected+1, boundaryTimecode(b-a))
+			selSub = fmt.Sprintf("Clip #%d · %s", v.segments.selected+1, timecode(b-a, true))
 		}
 		imgui.BeginDisabledV(!hasSel)
 		if drawRadioCard("###scope_selected_clip", "Selected clip", selSub, !scopeAll && hasSel, !hasSel, "") {

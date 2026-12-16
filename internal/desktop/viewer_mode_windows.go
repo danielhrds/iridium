@@ -73,7 +73,7 @@ const viewerStripHeight = 36
 // enterViewerMode switches to the viewer layout. The edit, player and selection stay as they are.
 func (v *Preview) enterViewerMode() {
 	if v.viewer.saveMode == "" {
-		v.viewer.saveMode = domain.Hybrid
+		v.viewer.saveMode = domain.Reencode
 	}
 	v.viewer.active = true
 	v.timeline.dragging = false
@@ -175,12 +175,6 @@ func (v *Preview) saveViewerTrim() {
 		vw.saveNotice = "Wait for the current export to finish."
 		return
 	}
-	if vw.saveMode == domain.Hybrid {
-		if blocked, reason := v.hybridModeBlocked(); blocked {
-			vw.saveNotice = "Hybrid is unavailable: " + reason + ". Choose another mode."
-			return
-		}
-	}
 	vw.saveNotice, vw.saveMenu = "", false
 	vw.savedRevision = v.segments.list.Revision()
 	l := &v.layout
@@ -191,6 +185,26 @@ func (v *Preview) saveViewerTrim() {
 	} else {
 		v.prepareEncode(true)
 	}
+}
+
+// viewerPreciseText says what a Precise save does, naming the export settings it uses when they
+// differ from the source.
+func (v *Preview) viewerPreciseText() string {
+	e := &v.encoding
+	var changes []string
+	if r := e.profile.Resolution; !r.Source() {
+		changes = append(changes, fmt.Sprintf("%d×%d", r.Width, r.Height))
+	}
+	if e.fps != 0 {
+		changes = append(changes, fmt.Sprintf("%d fps", e.fps))
+	}
+	if e.limitSize {
+		changes = append(changes, "size limit")
+	}
+	if len(changes) == 0 {
+		return "Frame-exact cut. Re-encodes the trim at the source resolution and frame rate; takes longer than Lossless."
+	}
+	return "Frame-exact cut. Re-encodes the trim with your export settings (" + strings.Join(changes, ", ") + "); change them in the editor."
 }
 
 // stepVideo opens the previous (-1) or next (1) video in the folder, asking first when the
@@ -774,20 +788,20 @@ func (v *Preview) drawViewerSaveMenu(anchor imgui.Vec2) {
 		}
 		drawSectionLabel("HOW TO SAVE THE TRIM")
 		imgui.Dummy(imgui.Vec2{Y: 4 * s})
-		hybridBlocked, hybridReason := v.hybridModeBlocked()
 		lossless := "Instant, no re-encoding. The cut snaps to the nearest keyframes."
 		if interval := v.Source().KeyframeInterval; interval > 0 {
 			lossless = fmt.Sprintf("Instant, no re-encoding. The cut snaps to keyframes, up to %.1f s from your marks in this video.", interval.Seconds())
 		}
+		// Hybrid stays in the editor: it copies the video and only re-encodes audio, so it needs
+		// cuts on verified keyframes and adds nothing to a plain trim.
 		for _, mode := range [...]struct {
 			mode           domain.ExportMode
 			id, title, sub string
 			blocked        bool
 			reason         string
 		}{
-			{domain.Hybrid, "###viewer_mode_hybrid", "Hybrid (recommended)", "Frame-exact cut. Re-encodes only the first and last seconds; the rest is copied as is.", hybridBlocked, hybridReason},
+			{domain.Reencode, "###viewer_mode_precise", "Precise (recommended)", v.viewerPreciseText(), false, ""},
 			{domain.StreamCopy, "###viewer_mode_lossless", "Lossless", lossless, false, ""},
-			{domain.Reencode, "###viewer_mode_precise", "Precise", "Re-encodes the whole trim. Frame-exact and slower.", false, ""},
 		} {
 			if drawRadioCard(mode.id, mode.title, mode.sub, vw.saveMode == mode.mode, mode.blocked, mode.reason) && !mode.blocked {
 				vw.saveMode = mode.mode
