@@ -17,7 +17,7 @@ func TestTimelineScrubRefinesAfterPauseAndPreemptsOnResume(t *testing.T) {
 	h.editor = true
 	v := h.v
 	h.wait(func() bool {
-		return v.controlsAvailable() && v.state.Seekable && v.timeline.rulerMax.X > v.timeline.rulerMin.X
+		return v.controlsAvailable() && v.state.Seekable && v.timeline.rulerMax.X > v.timeline.rulerMin.X && v.timelineDuration() > 0
 	})
 	v.player.SetPaused(true)
 	h.wait(func() bool { return v.state.Paused })

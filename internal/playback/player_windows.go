@@ -46,6 +46,10 @@ type State struct {
 	AudioError                                  string
 	AudioEdit                                   uint64
 	DefaultAudioStream                          int
+	// LibraryVerify and LibraryLoad are how long hashing and mapping the shared libmpv DLL
+	// took when it was loaded; Initialize is how long this player took from the loaded DLL
+	// to a ready client.
+	LibraryVerify, LibraryLoad, Initialize time.Duration
 }
 
 type Options struct {
@@ -285,6 +289,8 @@ func (p *Player) worker() {
 		fail(err)
 		return
 	}
+	acquired := time.Now()
+	s.LibraryVerify, s.LibraryLoad = p.options.SharedLibrary.loadTimes()
 	defer func() {
 		if err := p.options.SharedLibrary.release(); err != nil {
 			fail(err)
@@ -338,6 +344,7 @@ func (p *Player) worker() {
 		return
 	}
 	s.Ready = true
+	s.Initialize = time.Since(acquired)
 	p.publish(s)
 	var native nativeVideoState
 	started, stopping := false, false

@@ -55,8 +55,12 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata, identity 
 	v.resetEditBaseline()
 	v.openTimes.noteOpen(path)
 	if metadata == nil {
-		v.source.Load(path)
+		// ffprobe waits until mpv is ready (see releaseHeldProbe): on a cold start both would
+		// read large executables from the same disk and the first frame would wait for both.
+		v.source.Hold(path)
+		v.probeHeld, v.probeHeldAt = true, time.Now()
 	} else {
+		v.probeHeld = false
 		v.source.Use(path, *metadata, identity)
 	}
 	v.pendingPath = path
@@ -79,6 +83,28 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata, identity 
 		v.player.Stop()
 	}
 	C.host_wake()
+}
+
+// probeHoldLimit bounds how long the source probe waits for mpv.
+const probeHoldLimit = 15 * time.Second
+
+// releaseHeldProbe starts the held source probe once mpv has loaded its library and is ready,
+// failed or is not coming, or after probeHoldLimit.
+func (v *Preview) releaseHeldProbe() {
+	if !v.probeHeld {
+		return
+	}
+	waiting := v.retiring || v.pendingPath != ""
+	if v.player != nil {
+		s := v.player.Snapshot()
+		waiting = !s.Ready && !s.Closing && s.Error == ""
+	}
+	if waiting && time.Since(v.probeHeldAt) < probeHoldLimit {
+		return
+	}
+	v.probeHeld = false
+	v.source.Release()
+	v.openTimes.noteProbeStart()
 }
 
 func (v *Preview) RequestOpen() {

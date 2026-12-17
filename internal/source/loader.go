@@ -27,6 +27,7 @@ type Loader struct {
 	state            State
 	cancel           context.CancelFunc
 	closed           bool
+	held             bool // Loading is published but the probe waits for Release
 	wake             chan struct{}
 	done             chan struct{}
 	notify           func()
@@ -63,15 +64,29 @@ func newLoader(read func(context.Context, string) (probe.Metadata, error), notif
 }
 
 func (l *Loader) Load(path string) {
+	l.Hold(path)
+	l.Release()
+}
+
+// Hold publishes path as loading without starting the probe yet, so the probe can wait for
+// other startup work that reads the same disk. Release starts it.
+func (l *Loader) Hold(path string) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.closed {
-		l.mu.Unlock()
 		return
 	}
 	if l.cancel != nil {
 		l.cancel()
 	}
 	l.state = State{Generation: l.state.Generation + 1, Path: path, Loading: true}
+	l.held = true
+}
+
+// Release starts the probe of a held path.
+func (l *Loader) Release() {
+	l.mu.Lock()
+	l.held = false
 	l.mu.Unlock()
 	l.signal()
 }
@@ -86,6 +101,7 @@ func (l *Loader) Use(path string, metadata probe.Metadata, identity string) {
 		l.cancel()
 	}
 	l.state = State{Generation: l.state.Generation + 1, Path: path, Metadata: metadata, Identity: identity}
+	l.held = false
 }
 
 func (l *Loader) Snapshot() State {
@@ -127,7 +143,7 @@ func (l *Loader) worker() {
 			return
 		}
 		s := l.state
-		if !s.Loading {
+		if !s.Loading || l.held {
 			l.mu.Unlock()
 			continue
 		}

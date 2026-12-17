@@ -64,6 +64,8 @@ type Preview struct {
 	seekFinish         uint64
 	scrub              scrubPreview
 	openTimes          openTimes
+	probeHeld          bool
+	probeHeldAt        time.Time
 	sequence           sequencePlayback
 	sequenceStep       sequenceStep
 	importedAudio      importedAudioControls
@@ -205,6 +207,7 @@ func (v *Preview) update(skip bool) {
 		return
 	}
 	v.startPending()
+	v.releaseHeldProbe()
 	if v.player == nil || v.stopped {
 		return
 	}

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 	"unsafe"
 )
 
@@ -24,6 +25,8 @@ type Library struct {
 	loading      chan struct{}
 	users        int
 	closed       bool
+	// verified and loaded are how long hashing and mapping the DLL took when it was loaded.
+	verified, loaded time.Duration
 }
 
 func NewLibrary(path string) *Library { return &Library{path: path} }
@@ -58,13 +61,16 @@ func (library *Library) acquire(ctx context.Context) (string, error) {
 		library.mu.Unlock()
 
 		path, err := libraryPath(library.path)
+		started := time.Now()
 		if err == nil {
 			err = verifyLibrary(ctx, path)
 		}
+		verified := time.Since(started)
 		var module uintptr
 		if err == nil {
 			module, err = loadLibrary(path)
 		}
+		loaded := time.Since(started) - verified
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -75,6 +81,7 @@ func (library *Library) acquire(ctx context.Context) (string, error) {
 		if err == nil {
 			library.module = module
 			library.resolvedPath = path
+			library.verified, library.loaded = verified, loaded
 			library.users++
 			module = 0
 		}
@@ -86,6 +93,13 @@ func (library *Library) acquire(ctx context.Context) (string, error) {
 		}
 		return path, err
 	}
+}
+
+// loadTimes reports how long verifying and loading the DLL took when it was loaded.
+func (library *Library) loadTimes() (verified, loaded time.Duration) {
+	library.mu.Lock()
+	defer library.mu.Unlock()
+	return library.verified, library.loaded
 }
 
 func (library *Library) release() error {

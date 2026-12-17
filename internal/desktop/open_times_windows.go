@@ -22,7 +22,11 @@ type openTimes struct {
 	log                          string // open-times.log; empty disables the measurement
 	window, open                 time.Time
 	media                        string
+	probeStart                   time.Time
 	probed, ready, loaded, frame time.Time
+	verify, library, initialize  time.Duration
+	firstRead                    chan time.Duration // time to read the start of the video
+	firstReadTime                time.Duration
 	done                         bool
 	written                      chan struct{}
 }
@@ -39,7 +43,26 @@ func (o *openTimes) noteOpen(path string) {
 	if o.done {
 		return
 	}
-	*o = openTimes{log: o.log, window: o.window, open: time.Now(), media: path}
+	*o = openTimes{log: o.log, window: o.window, open: time.Now(), media: path, firstRead: make(chan time.Duration, 1), firstReadTime: -1}
+	// Reading the first 64 KiB of the video tells how quickly the disk answered at this moment.
+	go func(path string, result chan<- time.Duration) {
+		started := time.Now()
+		file, err := os.Open(path)
+		if err != nil {
+			result <- -1
+			return
+		}
+		defer file.Close()
+		_, _ = file.Read(make([]byte, 64<<10))
+		result <- time.Since(started)
+	}(path, o.firstRead)
+}
+
+// noteProbeStart records when the held source probe was released.
+func (o *openTimes) noteProbeStart() {
+	if !o.done && !o.open.IsZero() && o.probeStart.IsZero() {
+		o.probeStart = time.Now()
+	}
 }
 
 // observe records the probe, player and load stages from the current frame's state.
@@ -56,6 +79,7 @@ func (v *Preview) observeOpenTimes() {
 	}
 	if o.ready.IsZero() && v.state.Ready {
 		o.ready = now
+		o.verify, o.library, o.initialize = v.state.LibraryVerify, v.state.LibraryLoad, v.state.Initialize
 	}
 	if o.loaded.IsZero() && v.state.Loaded {
 		o.loaded = now
@@ -86,6 +110,10 @@ func (o *openTimes) finish() {
 		return
 	}
 	o.done = true
+	select {
+	case o.firstReadTime = <-o.firstRead:
+	default:
+	}
 	line := o.line(processStart(), systemUptime())
 	o.written = make(chan struct{})
 	go func(path string, line []byte, written chan struct{}) {
@@ -111,10 +139,17 @@ func (o *openTimes) line(process time.Time, uptime time.Duration) []byte {
 		}
 		return to.Sub(from).Round(time.Millisecond).String()
 	}
-	return fmt.Appendf(nil, "%s  uptime %s  process→window %s  open→mpv ready %s  open→loaded %s  open→first frame %s  open→metadata %s  process→first frame %s  %s\n",
+	duration := func(d time.Duration) string {
+		if d < 0 {
+			return "-"
+		}
+		return d.Round(time.Millisecond).String()
+	}
+	return fmt.Appendf(nil, "%s  uptime %s  process→window %s  open→mpv ready %s (dll hash %s, dll load %s, init %s)  open→loaded %s  open→first frame %s  open→ffprobe start %s  ffprobe %s  open→metadata %s  video first 64KiB %s  process→first frame %s  %s\n",
 		o.frame.Format("2006-01-02 15:04:05"), uptime.Round(time.Second), since(process, o.window),
-		since(o.open, o.ready), since(o.open, o.loaded), since(o.open, o.frame), since(o.open, o.probed), since(process, o.frame),
-		filepath.Base(o.media))
+		since(o.open, o.ready), duration(o.verify), duration(o.library), duration(o.initialize),
+		since(o.open, o.loaded), since(o.open, o.frame), since(o.open, o.probeStart), since(o.probeStart, o.probed), since(o.open, o.probed),
+		duration(o.firstReadTime), since(process, o.frame), filepath.Base(o.media))
 }
 
 func appendOpenTimes(path string, line []byte) {

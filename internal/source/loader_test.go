@@ -103,3 +103,39 @@ func await(t *testing.T, signal <-chan struct{}) {
 		t.Fatal("worker did not signal")
 	}
 }
+
+func TestHeldSourceWaitsForRelease(t *testing.T) {
+	read := make(chan string, 2)
+	notified := make(chan struct{}, 4)
+	l := newLoader(func(_ context.Context, path string) (probe.Metadata, error) {
+		read <- filepath.Base(path)
+		return probe.Metadata{Path: path, Format: "mp4"}, nil
+	}, func() { notified <- struct{}{} }, nil)
+	defer func() {
+		l.Close()
+		await(t, l.Done())
+	}()
+	l.Hold("held.mp4")
+	if s := l.Snapshot(); !s.Loading || s.Path != "held.mp4" {
+		t.Fatalf("held source not published as loading: %+v", s)
+	}
+	l.signal() // a stray wake must not start a held probe
+	select {
+	case path := <-read:
+		t.Fatalf("held source %s was probed before release", path)
+	case <-time.After(100 * time.Millisecond):
+	}
+	l.Release()
+	select {
+	case path := <-read:
+		if path != "held.mp4" {
+			t.Fatalf("released probe read %s", path)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("released source was not probed")
+	}
+	<-notified
+	if s := l.Snapshot(); s.Loading || s.Metadata.Format != "mp4" {
+		t.Fatalf("released source did not finish: %+v", s)
+	}
+}
