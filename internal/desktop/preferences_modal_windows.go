@@ -27,6 +27,7 @@ func (v *Preview) openPreferencesTab(tab int) {
 	v.layout.prefsTab = tab
 	v.layout.prefsRequested = true
 	v.openWith.checked = false
+	v.startMenu.checked = false
 	if tab == prefsTabShortcuts {
 		v.initShortcutsDraft()
 	}
@@ -694,6 +695,7 @@ func (v *Preview) drawPreferencesWindowsTab() {
 	s := uiScale()
 	u := &v.sendTo
 
+	v.drawStartMenuSection()
 	v.drawOpenWithSection()
 	drawSectionLabel(`WINDOWS FILE EXPLORER "SEND TO"`)
 	imgui.Dummy(imgui.Vec2{Y: 6 * s})

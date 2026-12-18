@@ -92,6 +92,7 @@ type Preview struct {
 	lastVolume       int
 	viewer           viewerControls
 	openWith         openWithControls
+	startMenu        startMenuControls
 	updates          updateControls
 	textScalePending bool
 	redrawNextFrame  bool
