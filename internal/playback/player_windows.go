@@ -47,17 +47,27 @@ type State struct {
 	AudioEdit                                   uint64
 	DefaultAudioStream                          int
 	// LibraryVerify and LibraryLoad are how long hashing and mapping the shared libmpv DLL
-	// took when it was loaded; Initialize is how long this player took from the loaded DLL
-	// to a ready client.
-	LibraryVerify, LibraryLoad, Initialize time.Duration
+	// took when it was loaded (LibraryOpen is the part of LibraryVerify spent opening the file);
+	// Initialize is how long this player took from the loaded DLL to a ready client.
+	LibraryOpen, LibraryVerify, LibraryLoad, Initialize time.Duration
 }
 
 type Options struct {
 	MediaPath, LibraryPath string
+	ShaderCacheDir         string // compiled D3D11 shaders; empty disables the cache
 	Notify                 func()
 	SharedLibrary          *Library
 	AudioOnly              bool
 	AudioStream            int
+}
+
+// DefaultShaderCacheDir returns the per-user directory for libmpv's compiled D3D11 shader cache.
+func DefaultShaderCacheDir() string {
+	dir, err := os.UserCacheDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "GoVideoEditor", "ShaderCache")
 }
 
 // Player owns one immutable media request. The render thread owns its renderer
@@ -209,15 +219,30 @@ func libraryPath(path string) (string, error) {
 	return filepath.Abs(path)
 }
 func verifyLibrary(ctx context.Context, path string) error {
+	file, err := openLibraryFile(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return verifyLibraryFile(ctx, file)
+}
+
+// openLibraryFile opens the DLL for verification. It is timed on its own because the first open
+// of a large executable can wait for the antivirus scan.
+func openLibraryFile(path string) (*os.File, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open libmpv-2.dll at %q: %w; provide -mpv with its location", path, err)
+	}
+	return file, nil
+}
+
+// verifyLibraryFile hashes the DLL and compares it with the pinned build.
+func verifyLibraryFile(ctx context.Context, file *os.File) error {
 	var pin struct{ Version, SHA256 string }
 	if err := json.Unmarshal(runtimeJSON, &pin); err != nil {
 		return err
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("open libmpv-2.dll at %q: %w; provide -mpv with its location", path, err)
-	}
-	defer file.Close()
 	digest := sha256.New()
 	buffer := make([]byte, 64<<10)
 	for {
@@ -240,6 +265,7 @@ func verifyLibrary(ctx context.Context, path string) error {
 	}
 	return nil
 }
+
 func clientError(client *C.video_client, code C.int) error {
 	var message [256]C.char
 	C.video_error(client, code, &message[0], C.int(len(message)))
@@ -290,7 +316,7 @@ func (p *Player) worker() {
 		return
 	}
 	acquired := time.Now()
-	s.LibraryVerify, s.LibraryLoad = p.options.SharedLibrary.loadTimes()
+	s.LibraryOpen, s.LibraryVerify, s.LibraryLoad = p.options.SharedLibrary.loadTimes()
 	defer func() {
 		if err := p.options.SharedLibrary.release(); err != nil {
 			fail(err)
@@ -332,6 +358,11 @@ func (p *Player) worker() {
 	} else {
 		// libmpv otherwise initializes unused interop backends when creating the renderer.
 		options = append(options, [2]string{"gpu-hwdec-interop", "d3d11va"})
+		if cacheDir := p.options.ShaderCacheDir; cacheDir != "" {
+			if os.MkdirAll(cacheDir, 0o700) == nil {
+				options = append(options, [2]string{"gpu-shader-cache", "yes"}, [2]string{"gpu-shader-cache-dir", cacheDir})
+			}
+		}
 	}
 	for _, pair := range options {
 		if err := option(client, pair[0], pair[1]); err != nil {

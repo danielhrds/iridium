@@ -40,11 +40,11 @@ func New(ffprobe string, notify func(), identify func(context.Context, string) (
 	var executable string
 	l := newLoader(func(ctx context.Context, path string) (probe.Metadata, error) {
 		if executable == "" {
-			binary, err := mediatools.DiscoverFFprobe(ctx, ffprobe)
+			resolved, err := mediatools.ResolveFFprobe(ffprobe)
 			if err != nil {
 				return probe.Metadata{}, err
 			}
-			executable = binary.Path
+			executable = resolved
 		}
 		return probe.Read(ctx, executable, path)
 	}, notify, identify)

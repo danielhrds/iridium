@@ -10,6 +10,7 @@ package desktop
 import "C"
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"unsafe"
 
 	"github.com/AllenDang/cimgui-go/imgui"
+	"video-editor/internal/playback"
 	"video-editor/internal/preferences"
 )
 
@@ -87,6 +89,30 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 			}
 		}()
 	}
+	var preloadCancel context.CancelFunc
+	var preloadDone chan struct{}
+	var preloadedLibrary *playback.Library
+	if options != nil && options.MediaPath != "" && options.sharedLibrary == nil {
+		// Overlap libmpv verification/mapping with D3D11/ImGui window startup.
+		var preloadCtx context.Context
+		preloadCtx, preloadCancel = context.WithCancel(context.Background())
+		preloadDone = make(chan struct{})
+		preloadedLibrary = playback.NewLibrary(options.LibraryPath)
+		options.sharedLibrary = preloadedLibrary
+		go func() {
+			defer close(preloadDone)
+			preloadedLibrary.Preload(preloadCtx)
+		}()
+	}
+	defer func() {
+		if preloadCancel != nil {
+			preloadCancel()
+			<-preloadDone
+		}
+		if preloadedLibrary != nil {
+			err = errors.Join(err, preloadedLibrary.Close())
+		}
+	}()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	context := imgui.CreateContext()
@@ -110,11 +136,20 @@ func run(options *VideoOptions, draw func(*Preview)) (err error) {
 		mediaAt = time.Now()
 	}
 	preview := newPreview(options)
+	// Preview now owns preloadedLibrary and closes it in preview.close().
+	preloadedLibrary = nil
 	if !windowAt.IsZero() {
 		preview.startDiagnostics()
 		preview.diagnostic.windowAt, preview.diagnostic.mediaAt = windowAt, mediaAt
 	}
 	defer func() { err = errors.Join(err, preview.close()) }()
+	defer func() {
+		if preloadCancel != nil {
+			preloadCancel()
+			<-preloadDone
+			preloadCancel = nil
+		}
+	}()
 	rendering := false
 	frameAvailable := true
 	render := func() {

@@ -127,11 +127,8 @@ func (w *waveformWorker) run(configuredPath string, wake func()) {
 		case <-timer.C:
 		}
 		if executable == "" {
-			ctx, cancel := context.WithTimeout(batch.ctx, 8*time.Second)
-			binary, err := mediatools.DiscoverFFmpeg(ctx, configuredPath)
-			cancel()
-			if err == nil {
-				executable = binary.Path
+			if resolved, err := mediatools.ResolveFFmpeg(configuredPath); err == nil {
+				executable = resolved
 			}
 		}
 		for remaining := batch.requests; len(remaining) > 0 && batch.ctx.Err() == nil; {

@@ -165,11 +165,8 @@ func (w *thumbnailWorker) run(ffmpegPath string, wake func()) {
 		case <-timer.C:
 		}
 		if executable == "" {
-			ctx, cancel := context.WithTimeout(batch.ctx, 8*time.Second)
-			binary, err := mediatools.DiscoverFFmpeg(ctx, ffmpegPath)
-			cancel()
-			if err == nil {
-				executable = binary.Path
+			if resolved, err := mediatools.ResolveFFmpeg(ffmpegPath); err == nil {
+				executable = resolved
 			}
 		}
 		for _, at := range batch.times {

@@ -644,7 +644,7 @@ func TestOpenTimesLogFirstFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := string(data)
-	if strings.Count(line, "\n") != 1 || strings.Contains(line, " - ") || !strings.Contains(line, "open→first frame ") || !strings.Contains(line, filepath.Base(lifecycleVideo(t))) {
+	if strings.Count(line, "\n") != 1 || strings.Contains(strings.Replace(line, "open→closed -", "", 1), " - ") || !strings.Contains(line, "open→first frame ") || !strings.Contains(line, filepath.Base(lifecycleVideo(t))) {
 		t.Fatalf("open-times.log: %q", line)
 	}
 	h.move(v.Seek(500*time.Millisecond), v.frames)

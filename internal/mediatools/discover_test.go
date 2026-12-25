@@ -107,3 +107,17 @@ func TestRejectImplicitCurrentDirectory(t *testing.T) {
 		t.Fatalf("expected current-directory lookup rejection, got %v", err)
 	}
 }
+
+func TestResolveSkipsInspection(t *testing.T) {
+	directory := t.TempDir()
+	ffprobe := discoveryFixture(t, directory, "ffprobe")
+	ffmpeg := discoveryFixture(t, directory, "ffmpeg")
+	gotProbe, err := ResolveFFprobe(ffprobe)
+	if err != nil || gotProbe != ffprobe {
+		t.Fatalf("ResolveFFprobe: got %q, %v; want %q", gotProbe, err, ffprobe)
+	}
+	gotFFmpeg, err := ResolveFFmpeg(ffmpeg)
+	if err != nil || gotFFmpeg != ffmpeg {
+		t.Fatalf("ResolveFFmpeg: got %q, %v; want %q", gotFFmpeg, err, ffmpeg)
+	}
+}

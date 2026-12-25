@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 	"unsafe"
@@ -25,11 +26,20 @@ type Library struct {
 	loading      chan struct{}
 	users        int
 	closed       bool
-	// verified and loaded are how long hashing and mapping the DLL took when it was loaded.
-	verified, loaded time.Duration
+	// opened, verified and loaded are how long opening, verifying (opening included) and mapping
+	// the DLL took when it was loaded.
+	opened, verified, loaded time.Duration
 }
 
 func NewLibrary(path string) *Library { return &Library{path: path} }
+
+// Preload verifies and maps the shared library in the background so a player created after
+// window initialization does not wait for disk I/O. The module stays mapped until Close.
+func (library *Library) Preload(ctx context.Context) {
+	if _, err := library.acquire(ctx); err == nil {
+		_ = library.release()
+	}
+}
 
 func (library *Library) acquire(ctx context.Context) (string, error) {
 	for {
@@ -62,8 +72,15 @@ func (library *Library) acquire(ctx context.Context) (string, error) {
 
 		path, err := libraryPath(library.path)
 		started := time.Now()
+		var opened time.Duration
 		if err == nil {
-			err = verifyLibrary(ctx, path)
+			var file *os.File
+			file, err = openLibraryFile(path)
+			opened = time.Since(started)
+			if err == nil {
+				err = verifyLibraryFile(ctx, file)
+				file.Close()
+			}
 		}
 		verified := time.Since(started)
 		var module uintptr
@@ -81,7 +98,7 @@ func (library *Library) acquire(ctx context.Context) (string, error) {
 		if err == nil {
 			library.module = module
 			library.resolvedPath = path
-			library.verified, library.loaded = verified, loaded
+			library.opened, library.verified, library.loaded = opened, verified, loaded
 			library.users++
 			module = 0
 		}
@@ -95,11 +112,11 @@ func (library *Library) acquire(ctx context.Context) (string, error) {
 	}
 }
 
-// loadTimes reports how long verifying and loading the DLL took when it was loaded.
-func (library *Library) loadTimes() (verified, loaded time.Duration) {
+// loadTimes reports how long opening, verifying and loading the DLL took when it was loaded.
+func (library *Library) loadTimes() (opened, verified, loaded time.Duration) {
 	library.mu.Lock()
 	defer library.mu.Unlock()
-	return library.verified, library.loaded
+	return library.opened, library.verified, library.loaded
 }
 
 func (library *Library) release() error {

@@ -42,6 +42,16 @@ type Report struct {
 	Capabilities Capabilities `json:"ffmpeg_capabilities"`
 }
 
+// ResolveFFprobe locates ffprobe without spawning it to query version and license.
+func ResolveFFprobe(explicit string) (string, error) {
+	return resolveBinary("ffprobe", explicit)
+}
+
+// ResolveFFmpeg locates ffmpeg without spawning it to query version and license.
+func ResolveFFmpeg(explicit string) (string, error) {
+	return resolveBinary("ffmpeg", explicit)
+}
+
 // DiscoverFFprobe resolves and validates ffprobe without inventorying FFmpeg.
 func DiscoverFFprobe(ctx context.Context, explicit string) (Binary, error) {
 	return discoverBinary(ctx, "ffprobe", explicit)
@@ -49,6 +59,14 @@ func DiscoverFFprobe(ctx context.Context, explicit string) (Binary, error) {
 
 func DiscoverFFmpeg(ctx context.Context, explicit string) (Binary, error) {
 	return discoverBinary(ctx, "ffmpeg", explicit)
+}
+
+func resolveBinary(name, explicit string) (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return findTool(name, explicit, filepath.Dir(executable))
 }
 
 func Encoders(ctx context.Context, ffmpeg string) ([]Capability, error) {
@@ -64,11 +82,7 @@ func Encoders(ctx context.Context, ffmpeg string) ([]Capability, error) {
 }
 
 func discoverBinary(ctx context.Context, name, explicit string) (Binary, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return Binary{}, err
-	}
-	path, err := findTool(name, explicit, filepath.Dir(executable))
+	path, err := resolveBinary(name, explicit)
 	if err != nil {
 		return Binary{}, err
 	}

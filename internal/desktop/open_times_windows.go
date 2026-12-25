@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -20,11 +21,13 @@ var getTickCount64 = syscall.NewLazyDLL("kernel32.dll").NewProc("GetTickCount64"
 // finish after the frame) are in, and nothing afterwards; the file is written off the UI thread.
 type openTimes struct {
 	log                          string // open-times.log; empty disables the measurement
-	window, open                 time.Time
+	window, open, closed         time.Time
 	media                        string
+	failure                      string // why the video failed
 	probeStart                   time.Time
 	probed, ready, loaded, frame time.Time
-	verify, library, initialize  time.Duration
+	dllOpen, verify, library     time.Duration
+	initialize                   time.Duration
 	firstRead                    chan time.Duration // time to read the start of the video
 	firstReadTime                time.Duration
 	done                         bool
@@ -65,6 +68,13 @@ func (o *openTimes) noteProbeStart() {
 	}
 }
 
+// noteFailure records the error shown instead of the video.
+func (o *openTimes) noteFailure(err error) {
+	if !o.done && !o.open.IsZero() && o.failure == "" {
+		o.failure = err.Error()
+	}
+}
+
 // observe records the probe, player and load stages from the current frame's state.
 func (v *Preview) observeOpenTimes() {
 	o := &v.openTimes
@@ -79,7 +89,7 @@ func (v *Preview) observeOpenTimes() {
 	}
 	if o.ready.IsZero() && v.state.Ready {
 		o.ready = now
-		o.verify, o.library, o.initialize = v.state.LibraryVerify, v.state.LibraryLoad, v.state.Initialize
+		o.dllOpen, o.verify, o.library, o.initialize = v.state.LibraryOpen, v.state.LibraryVerify, v.state.LibraryLoad, v.state.Initialize
 	}
 	if o.loaded.IsZero() && v.state.Loaded {
 		o.loaded = now
@@ -109,6 +119,11 @@ func (o *openTimes) finish() {
 	if o.done || o.frame.IsZero() || o.probed.IsZero() {
 		return
 	}
+	o.write()
+}
+
+// write appends the line off the UI thread; stages that never happened show as "-".
+func (o *openTimes) write() {
 	o.done = true
 	select {
 	case o.firstReadTime = <-o.firstRead:
@@ -122,8 +137,13 @@ func (o *openTimes) finish() {
 	}(o.log, line, o.written)
 }
 
-// wait lets a pending log write finish before the app exits.
+// wait records a measurement still running when the app closes, so a slow open is logged even
+// if the window is closed before the metadata arrives, and lets the write finish before exit.
 func (o *openTimes) wait() {
+	if !o.done && !o.open.IsZero() {
+		o.closed = time.Now()
+		o.write()
+	}
 	if o.written != nil {
 		select {
 		case <-o.written:
@@ -145,12 +165,23 @@ func (o *openTimes) line(process time.Time, uptime time.Duration) []byte {
 		}
 		return d.Round(time.Millisecond).String()
 	}
-	return fmt.Appendf(nil, "%s  uptime %s  process→window %s  open→mpv ready %s (dll hash %s, dll load %s, init %s)  open→loaded %s  open→first frame %s  open→ffprobe start %s  ffprobe %s  open→metadata %s  video first 64KiB %s  process→first frame %s  %s\n",
-		o.frame.Format("2006-01-02 15:04:05"), uptime.Round(time.Second), since(process, o.window),
-		since(o.open, o.ready), duration(o.verify), duration(o.library), duration(o.initialize),
+	// Without a first frame the line is dated by when the app closed.
+	at := o.frame
+	if at.IsZero() {
+		at = o.closed
+	}
+	media := filepath.Base(o.media)
+	if o.failure != "" {
+		media = "error (" + singleLine(o.failure) + ")  " + media
+	}
+	return fmt.Appendf(nil, "%s  uptime %s  process→window %s  open→mpv ready %s (dll open %s, dll read+hash %s, dll load %s, init %s)  open→loaded %s  open→first frame %s  open→ffprobe start %s  ffprobe %s  open→metadata %s  video first 64KiB %s  process→first frame %s  open→closed %s  %s\n",
+		at.Format("2006-01-02 15:04:05"), uptime.Round(time.Second), since(process, o.window),
+		since(o.open, o.ready), duration(o.dllOpen), duration(o.verify-o.dllOpen), duration(o.library), duration(o.initialize),
 		since(o.open, o.loaded), since(o.open, o.frame), since(o.open, o.probeStart), since(o.probeStart, o.probed), since(o.open, o.probed),
-		duration(o.firstReadTime), since(process, o.frame), filepath.Base(o.media))
+		duration(o.firstReadTime), since(process, o.frame), since(o.open, o.closed), media)
 }
+
+func singleLine(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 func appendOpenTimes(path string, line []byte) {
 	data, _ := os.ReadFile(path)

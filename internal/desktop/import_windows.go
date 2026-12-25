@@ -55,8 +55,8 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata, identity 
 	v.resetEditBaseline()
 	v.openTimes.noteOpen(path)
 	if metadata == nil {
-		// ffprobe waits until mpv is ready (see releaseHeldProbe): on a cold start both would
-		// read large executables from the same disk and the first frame would wait for both.
+		// ffprobe waits until mpv has loaded the video (see releaseHeldProbe): on a cold start both
+		// would read large executables from the same disk and delay the first frame.
 		v.source.Hold(path)
 		v.probeHeld, v.probeHeldAt = true, time.Now()
 	} else {
@@ -88,8 +88,8 @@ func (v *Preview) replaceSource(path string, metadata *probe.Metadata, identity 
 // probeHoldLimit bounds how long the source probe waits for mpv.
 const probeHoldLimit = 15 * time.Second
 
-// releaseHeldProbe starts the held source probe once mpv has loaded its library and is ready,
-// failed or is not coming, or after probeHoldLimit.
+// releaseHeldProbe starts the held source probe once mpv has loaded the video, playback failed
+// or is not coming, or after probeHoldLimit.
 func (v *Preview) releaseHeldProbe() {
 	if !v.probeHeld {
 		return
@@ -97,7 +97,7 @@ func (v *Preview) releaseHeldProbe() {
 	waiting := v.retiring || v.pendingPath != ""
 	if v.player != nil {
 		s := v.player.Snapshot()
-		waiting = !s.Ready && !s.Closing && s.Error == ""
+		waiting = !s.Loaded && !s.Closing && s.Error == "" && v.failure == nil
 	}
 	if waiting && time.Since(v.probeHeldAt) < probeHoldLimit {
 		return
@@ -251,7 +251,12 @@ func (v *Preview) startPending() {
 	if v.pendingPath == "" || v.player != nil || v.closing {
 		return
 	}
-	v.player = playback.New(playback.Options{MediaPath: v.pendingPath, SharedLibrary: v.library, Notify: func() { C.host_wake() }})
+	v.player = playback.New(playback.Options{
+		MediaPath:      v.pendingPath,
+		ShaderCacheDir: v.options.ShaderCacheDir,
+		SharedLibrary:  v.library,
+		Notify:         func() { C.host_wake() },
+	})
 	v.player.SetVolume(v.playback.Volume)
 	v.pendingPath = ""
 	v.state = playback.State{}

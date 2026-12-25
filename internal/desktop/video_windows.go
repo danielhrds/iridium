@@ -23,11 +23,13 @@ type VideoOptions struct {
 	ThumbnailCacheCapacity                          int
 	QueuePath                                       string
 	ProxyCachePath                                  string
+	ShaderCacheDir                                  string
 	PreferencesPath                                 string
 	StartupProfile, StartupNotice                   string
 	// ViewerMode opens MediaPath in viewer mode, as "Open with" does.
-	ViewerMode  bool
-	preferences *preferences.Worker
+	ViewerMode    bool
+	preferences   *preferences.Worker
+	sharedLibrary *playback.Library
 }
 
 type Preview struct {
@@ -114,6 +116,9 @@ func newPreview(options *VideoOptions) *Preview {
 	}
 	if options != nil {
 		v.options = *options
+		if v.options.ShaderCacheDir == "" && v.options.PreferencesPath != "" {
+			v.options.ShaderCacheDir = playback.DefaultShaderCacheDir()
+		}
 		v.openTimes = newOpenTimes(options.PreferencesPath)
 		launchNotice := options.StartupNotice
 		if options.preferences != nil {
@@ -133,7 +138,11 @@ func newPreview(options *VideoOptions) *Preview {
 		if options.QueuePath != "" {
 			v.ensureQueue()
 		}
-		v.library = playback.NewLibrary(options.LibraryPath)
+		if options.sharedLibrary != nil {
+			v.library = options.sharedLibrary
+		} else {
+			v.library = playback.NewLibrary(options.LibraryPath)
+		}
 		v.source = source.New(options.FFprobePath, func() { C.host_wake() }, source.FileIdentity)
 		if options.MediaPath != "" {
 			v.Open(options.MediaPath)
@@ -154,6 +163,7 @@ func (v *Preview) Frames() uint64           { return v.frames }
 func (v *Preview) fail(err error) {
 	if v.failure == nil {
 		v.failure = err
+		v.openTimes.noteFailure(err)
 		if v.player != nil {
 			v.player.Stop()
 		}
