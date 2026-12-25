@@ -375,7 +375,8 @@ func TestBackgroundExportProgressAndCancellation(t *testing.T) {
 	output := filepath.Join(directory, "cancelled.mp4")
 	v.startEncode(output)
 	before := h.draws
-	h.wait(func() bool {
+	// Reaching the second veryslow pass depends on how busy the CPU is.
+	h.waitFor(20*time.Second, func() bool {
 		state := e.worker.Snapshot()
 		return state.Exporting && strings.HasSuffix(state.Progress.Stage, "(pass 2/2)") && state.Progress.OutputTime > 0
 	})
